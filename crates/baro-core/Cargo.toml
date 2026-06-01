@@ -33,10 +33,21 @@ bh1750-embedded = { git = "https://github.com/trevorflahardy/bh1750-embedded", f
 bmp388-embedded = { git = "https://github.com/trevorflahardy/bmp388-embedded", features = [
     "async",
 ], optional = true }
+ds3231-embedded = { git = "https://github.com/trevorflahardy/ds3231-embedded", features = [
+    "async",
+], optional = true }
+chrono = { version = "0.4", default-features = false, optional = true }
 
 [features]
-default = ["sensor-sht40", "sensor-scd41", "sensor-bh1750", "sensor-bmp388"]
+default = [
+    "sensor-sht40",
+    "sensor-scd41",
+    "sensor-bh1750",
+    "sensor-bmp388",
+    "rtc-ds3231",
+]
 sensor-sht40 = ["dep:sht4x"]
 sensor-scd41 = ["dep:scd41-embedded"]
 sensor-bh1750 = ["dep:bh1750-embedded"]
 sensor-bmp388 = ["dep:bmp388-embedded"]
+rtc-ds3231 = ["dep:ds3231-embedded", "dep:chrono"]

@@ -2,6 +2,8 @@
 mod bh1750;
 #[cfg(feature = "sensor-bmp388")]
 mod bmp388;
+#[cfg(feature = "rtc-ds3231")]
+mod ds3231;
 #[cfg(feature = "sensor-scd41")]
 mod scd41;
 #[cfg(feature = "sensor-sht40")]
@@ -11,6 +13,8 @@ mod sht40;
 pub use bh1750::*;
 #[cfg(feature = "sensor-bmp388")]
 pub use bmp388::*;
+#[cfg(feature = "rtc-ds3231")]
+pub use ds3231::{Ds3231Rtc, RTC_MUX_CHANNEL};
 #[cfg(feature = "sensor-scd41")]
 pub use scd41::*;
 #[cfg(feature = "sensor-sht40")]

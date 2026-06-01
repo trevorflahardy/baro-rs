@@ -554,40 +554,99 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Display now showing WiFi connecting page");
 
-    // === Network Stack & Time Sync (only if WiFi connected) ===
+    // === Resolve a usable time source ===
+    //
+    //   * WiFi up  -> NTP-sync, and persist the result to the DS3231 RTC.
+    //   * No WiFi  -> fall back to the time the RTC kept across power cycles.
+    //   * Neither  -> show the WiFi error page; sensing does not start.
+    //
+    // The DS3231 lives on TCA9548A mux channel 4. We take a borrow of the mux to
+    // talk to it (via its channel() proxy, exactly like the sensors do), so all
+    // RTC work happens in a scope that ends before the mux moves into the sensor
+    // task. The mux binding is made mutable only when the RTC feature is enabled.
     let display_sender = get_display_sender();
+    #[cfg(feature = "rtc-ds3231")]
+    let mut i2c_mux = i2c_mux;
+    let mut time: Option<u32> = None;
 
-    if wifi_connected {
-        let stack_ref = setup_network_stack(interfaces, &spawner).await;
-        let time = sync_time(stack_ref).await;
-        let initial_time = time.unwrap_or(0);
+    {
+        #[cfg(feature = "rtc-ds3231")]
+        let mut rtc = {
+            use baro_core::sensors::{Ds3231Rtc, RTC_MUX_CHANNEL};
+            match i2c_mux.channel(RTC_MUX_CHANNEL) {
+                Ok(channel) => match Ds3231Rtc::new(channel).await {
+                    Ok(rtc) => Some(rtc),
+                    Err(e) => {
+                        error!("DS3231 RTC init failed: {:?}", e);
+                        None
+                    }
+                },
+                Err(e) => {
+                    error!("Failed to select RTC mux channel: {:?}", e);
+                    None
+                }
+            }
+        };
 
-        // Update app state with WiFi + time info
+        // Whatever the RTC kept across the last power cycle is our default time.
+        #[cfg(feature = "rtc-ds3231")]
+        if let Some(rtc) = rtc.as_mut() {
+            match rtc.read_unix().await {
+                Ok(Some(t)) => {
+                    info!("RTC holds a valid time: {}", t);
+                    time = Some(t);
+                }
+                Ok(None) => info!("RTC has no valid time yet (never synced)"),
+                Err(e) => error!("Failed to read RTC: {:?}", e),
+            }
+        }
+
+        // When WiFi is up, NTP is authoritative: sync and write it back to the RTC.
+        if wifi_connected {
+            let stack_ref = setup_network_stack(interfaces, &spawner).await;
+            if let Some(ntp_time) = sync_time(stack_ref).await {
+                time = Some(ntp_time);
+                #[cfg(feature = "rtc-ds3231")]
+                if let Some(rtc) = rtc.as_mut() {
+                    match rtc.set_unix(ntp_time).await {
+                        Ok(()) => info!("RTC updated from NTP: {}", ntp_time),
+                        Err(e) => error!("Failed to set RTC from NTP: {:?}", e),
+                    }
+                }
+            }
+        }
+        // `rtc` is dropped here, releasing the borrow of the mux.
+    }
+
+    // We can operate when WiFi is up (live) or the RTC gave us a valid time
+    // (offline). With neither, we have no trustworthy clock -- show the error.
+    let can_run = wifi_connected || time.is_some();
+    let initial_time = time.unwrap_or(0);
+
+    if can_run {
         #[cfg(any(feature = "sensor-sht40", feature = "sensor-scd41"))]
         {
             let mut state = app_state_ref.lock().await;
-            state.wifi_connected = true;
+            state.wifi_connected = wifi_connected;
             state.time_known = time.is_some();
             state.run_state = AppRunState::WifiConnected;
 
-            // Re-init storage with the real time if available
+            // Re-initialize storage with the real time when we have one.
             if let Some(t) = time
                 && let Some(storage) = state.storage_manager_mut()
             {
                 match storage.init(t).await {
-                    Ok(_) => info!("Storage re-initialized with synced time: {}", t),
-                    Err(e) => error!("Storage re-init failed: {:?}", e),
+                    Ok(_) => info!("Storage initialized with time: {}", t),
+                    Err(e) => error!("Storage init failed: {:?}", e),
                 }
             }
         }
 
-        // Navigate to Home page now that WiFi is up
-        info!("WiFi connected — navigating to Home page");
+        info!("Time source available -- navigating to Home page");
         display_sender
             .send(DisplayRequest::NavigateToPage(PageId::Home))
             .await;
 
-        // Spawn sensor + storage tasks
         #[cfg(any(feature = "sensor-sht40", feature = "sensor-scd41"))]
         if sd_card_size > 0 {
             info!("Starting sensor and storage tasks...");
@@ -614,11 +673,17 @@ async fn main(spawner: Spawner) -> ! {
 
             info!("Sensor and storage tasks started");
         } else {
-            info!("Skipping sensor tasks — SD card unavailable");
+            info!("Skipping sensor tasks -- SD card unavailable");
         }
     } else {
-        // WiFi failed — navigate to WifiStatus(Error)
-        info!("WiFi connection failed — navigating to WiFi error page");
+        info!("No WiFi and no valid RTC time -- showing WiFi error page");
+        #[cfg(any(feature = "sensor-sht40", feature = "sensor-scd41"))]
+        {
+            let mut state = app_state_ref.lock().await;
+            state.wifi_connected = false;
+            state.time_known = false;
+            state.run_state = AppRunState::Error;
+        }
         display_sender
             .send(DisplayRequest::NavigateToPage(PageId::WifiStatus))
             .await;
