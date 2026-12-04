@@ -20,6 +20,9 @@ export const Power = () => (
     <connector
       name="J1" {...P.J1}
       standard="usb_c"
+      // Pinned: without a part number the connector is looked up on JLCPCB at
+      // build time, and a different search result changes the footprint.
+      supplierPartNumbers={{ jlcpcb: ["C2765186"] }}
       connections={{
         VBUS1: "net.VBUS",
         VBUS2: "net.VBUS",
