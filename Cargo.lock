@@ -121,7 +121,9 @@ version = "0.1.0"
 dependencies = [
  "bh1750-embedded",
  "bmp388-embedded",
+ "chrono",
  "critical-section",
+ "ds3231-embedded",
  "embassy-sync 0.7.2",
  "embassy-time",
  "embedded-graphics",
@@ -279,6 +281,15 @@ name = "cfg-if"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+
+[[package]]
+name = "chrono"
+version = "0.4.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "cobs"
@@ -469,6 +480,16 @@ name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
+
+[[package]]
+name = "ds3231-embedded"
+version = "0.1.0"
+source = "git+https://github.com/trevorflahardy/ds3231-embedded#e1b7cad3cc9e65573706bb9645c0120e46f836c2"
+dependencies = [
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "rtcc",
+]
 
 [[package]]
 name = "embassy-embedded-hal"
@@ -1865,6 +1886,15 @@ dependencies = [
  "const-default",
  "libc",
  "svgbobdoc",
+]
+
+[[package]]
+name = "rtcc"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34cdafab440283cfef25f6b08e6dde7339c80efa920865c96a4e1923caae0ee7"
+dependencies = [
+ "chrono",
 ]
 
 [[package]]

@@ -470,11 +470,11 @@ impl HomeGridPage {
         }
 
         // Restore sparkline ring buffers
-        for i in 0..GRID_SENSOR_COUNT {
+        for (i, card) in self.cards.iter_mut().enumerate() {
             let (buf, count, head) = store.sparkline(i);
-            self.cards[i].sparkline = *buf;
-            self.cards[i].sparkline_count = count;
-            self.cards[i].sparkline_head = head;
+            card.sparkline = *buf;
+            card.sparkline_count = count;
+            card.sparkline_head = head;
         }
 
         self.dirty = true;

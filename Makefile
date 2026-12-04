@@ -70,6 +70,28 @@ fmt-check:    ## Check formatting (CI)
 	cargo fmt --all -- --check
 
 # ---------------------------------------------------------------------------
+# Hardware (tscircuit board-as-code, in hardware/)
+# ---------------------------------------------------------------------------
+HW_DIR := hardware
+
+.PHONY: hw-install hw-check hw-build hw-export hw-drc
+
+hw-install:   ## Install pinned hardware toolchain
+	cd $(HW_DIR) && bun install --frozen-lockfile
+
+hw-check:     ## Type-check, DRC, route and strict-check the board
+	cd $(HW_DIR) && bun run typecheck && bun run check
+
+hw-build:     ## Build + autoroute the board
+	cd $(HW_DIR) && bun run build
+
+hw-export:    ## Export Gerbers, KiCad files, netlist and PCB image to hardware/out/
+	cd $(HW_DIR) && bun run export
+
+hw-drc:       ## Independent KiCad DRC on the exported board (needs kicad-cli, run hw-export first)
+	cd $(HW_DIR) && bun run drc
+
+# ---------------------------------------------------------------------------
 # Help
 # ---------------------------------------------------------------------------
 .PHONY: help

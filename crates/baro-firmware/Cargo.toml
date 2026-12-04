@@ -101,11 +101,18 @@ postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.188", default-features = false, features = ["derive"] }
 
 [features]
-default = ["sensor-sht40", "sensor-scd41", "sensor-bh1750", "sensor-bmp388"]
+default = [
+    "sensor-sht40",
+    "sensor-scd41",
+    "sensor-bh1750",
+    "sensor-bmp388",
+    "rtc-ds3231",
+]
 sensor-sht40 = ["dep:sht4x", "baro-core/sensor-sht40"]
 sensor-scd41 = ["dep:scd41-embedded", "baro-core/sensor-scd41"]
 sensor-bh1750 = ["dep:bh1750-embedded", "baro-core/sensor-bh1750"]
 sensor-bmp388 = ["dep:bmp388-embedded", "baro-core/sensor-bmp388"]
+rtc-ds3231 = ["baro-core/rtc-ds3231"]
 
 [build-dependencies]
 dotenvy = "0.15"

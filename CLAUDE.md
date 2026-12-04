@@ -148,11 +148,17 @@ type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1, 3>;  // pressure   
 | `CO2`         | 2     | SCD41  | 1          | ppm      |
 | `LUX`         | 3     | BH1750 | 2          | lux      |
 | `PRESSURE`    | 4     | BMP388 | 3          | hPa      |
+| —             | —     | DS3231 | 4          | time     |
+
+The DS3231 is a real-time clock used as a **time source only** — it is not part
+of the `values[]` array and has no index. It keeps Unix time across power cycles
+so the device can run offline (no WiFi/NTP); see `bin/main.rs` for the time
+resolution flow.
 
 `SensorType` (in `sensors/mod.rs`) is the canonical enum used by UI surfaces. Its `ALL` slice drives anything that enumerates sensors (e.g. `MonitorPage`) — extend `ALL` when adding a new sensor so those surfaces pick it up automatically.
 
 Feature flags (all enabled by default):
-`sensor-sht40`, `sensor-scd41`, `sensor-bh1750`, `sensor-bmp388`.
+`sensor-sht40`, `sensor-scd41`, `sensor-bh1750`, `sensor-bmp388`, `rtc-ds3231`.
 
 ### UI framework
 

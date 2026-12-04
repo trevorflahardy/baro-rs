@@ -1,0 +1,26 @@
+{
+  "name": "baro-hardware",
+  "version": "1.0.0",
+  "description": "baro rev A main board (tscircuit)",
+  "main": "index.circuit.tsx",
+  "keywords": [
+    "tscircuit",
+    "circuit",
+    "pcb",
+    "electronics"
+  ],
+  "scripts": {
+    "build": "tsci build",
+    "check": "tsci check source && tsci check pin_specification && tsci check placement && tsci build --ignore-errors && tsci check shorts && node scripts/strict-check.mjs",
+    "export": "mkdir -p out && tsci export -f gerbers -o out/baro-rev-a-gerbers.zip index.circuit.tsx && tsci export -f kicad_pcb -o out/baro-rev-a.kicad_pcb index.circuit.tsx && tsci export -f kicad_sch -o out/baro-rev-a.kicad_sch index.circuit.tsx && tsci export -f readable-netlist -o out/baro-rev-a.netlist index.circuit.tsx && tsci export -f pcb-png -o out/baro-rev-a-pcb.png index.circuit.tsx && node scripts/fab-outputs.mjs",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsci dev",
+    "drc": "node scripts/kicad-drc.mjs"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "tscircuit": "0.0.3313",
+    "typescript": "^5.0.0"
+  },
+  "private": true
+}
