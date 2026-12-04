@@ -7,7 +7,7 @@ use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use heapless::Vec as HeaplessVec;
 
 use crate::metrics::QualityLevel;
@@ -27,18 +27,21 @@ use core::fmt::Write;
 extern crate alloc;
 use alloc::{boxed::Box, string::String};
 
-use crate::ui::{FONT_6X10_CHAR_HEIGHT_PX, FONT_6X10_CHAR_WIDTH_PX};
+use crate::ui::FONT_6X10_CHAR_HEIGHT_PX;
+use crate::ui::styling::proportional_height;
 
 use super::constants::{
-    BACK_TOUCH_WIDTH_PX, COLOR_FOREGROUND, CURRENT_VALUE_OFFSET_X_PX, CURRENT_VALUE_OFFSET_Y_PX,
-    FAINT_GRAY, GRADIENT_FILL_HEIGHT_PX, GRADIENT_FILL_OPACITY, HEADER_HEIGHT_PX,
-    HEADER_TITLE_PADDING_LEFT_PX, LIGHT_GRAY, MAX_DATA_POINTS, QUALITY_INDICATOR_BORDER_WIDTH_PX,
+    BACK_ARROW_OFFSET_X_PX, BACK_TOUCH_WIDTH_PX, COLOR_FOREGROUND, CURRENT_VALUE_OFFSET_X_PX,
+    CURRENT_VALUE_OFFSET_Y_PX, FAINT_GRAY, GRADIENT_FILL_HEIGHT_PX, GRADIENT_FILL_OPACITY,
+    HEADER_HEIGHT_PERCENT, HEADER_HEIGHT_PX, HEADER_TITLE_PADDING_LEFT_PX,
+    HEADER_TITLE_PILL_GAP_PX, LIGHT_GRAY, MAX_DATA_POINTS, QUALITY_INDICATOR_BORDER_WIDTH_PX,
     QUALITY_INDICATOR_CORNER_RADIUS_PX, QUALITY_INDICATOR_HEIGHT_PX,
     QUALITY_INDICATOR_MARGIN_RIGHT_PX, QUALITY_INDICATOR_PADDING_HORIZONTAL_PX,
     QUALITY_INDICATOR_PADDING_VERTICAL_PX, QUALITY_INDICATOR_TEXT_PADDING_PX, SERIES_LINE_WIDTH_PX,
-    STATS_HEIGHT_PX, WINDOW_GROWTH_CHUNK_SECS,
+    STATS_HEIGHT_PERCENT, STATS_HEIGHT_PX, STATS_STACKED_LINE_PITCH_PX, WINDOW_GROWTH_CHUNK_SECS,
 };
 use super::data::TrendDataBuffer;
+use super::layout::{StatText, choose_header_text, stat_text, text_width_px};
 use super::stats::TrendStats;
 
 /// Trend page displaying time-series graph and statistics
@@ -69,30 +72,29 @@ pub struct TrendPage {
 impl TrendPage {
     /// Create a new trend page for a specific sensor and time window
     pub fn new(bounds: Rectangle, sensor: SensorType, window: TimeWindow) -> Self {
+        let header_height =
+            proportional_height(bounds.size.height, HEADER_HEIGHT_PERCENT, HEADER_HEIGHT_PX);
+        let stats_height =
+            proportional_height(bounds.size.height, STATS_HEIGHT_PERCENT, STATS_HEIGHT_PX);
         let graph_height = bounds
             .size
             .height
-            .saturating_sub(HEADER_HEIGHT_PX + STATS_HEIGHT_PX);
+            .saturating_sub(header_height + stats_height);
 
-        let header_bounds = Rectangle::new(
-            bounds.top_left,
-            Size::new(bounds.size.width, HEADER_HEIGHT_PX),
-        );
+        let header_bounds =
+            Rectangle::new(bounds.top_left, Size::new(bounds.size.width, header_height));
 
         let graph_bounds = Rectangle::new(
-            Point::new(
-                bounds.top_left.x,
-                bounds.top_left.y + HEADER_HEIGHT_PX as i32,
-            ),
+            Point::new(bounds.top_left.x, bounds.top_left.y + header_height as i32),
             Size::new(bounds.size.width, graph_height),
         );
 
         let stats_bounds = Rectangle::new(
             Point::new(
                 bounds.top_left.x,
-                bounds.top_left.y + (HEADER_HEIGHT_PX + graph_height) as i32,
+                bounds.top_left.y + (header_height + graph_height) as i32,
             ),
-            Size::new(bounds.size.width, STATS_HEIGHT_PX),
+            Size::new(bounds.size.width, stats_height),
         );
 
         // Create graph with default configuration matching image design
@@ -187,8 +189,30 @@ impl TrendPage {
     fn back_touch_bounds(&self) -> Rectangle {
         Rectangle::new(
             self.header_bounds.top_left,
-            Size::new(BACK_TOUCH_WIDTH_PX, HEADER_HEIGHT_PX),
+            Size::new(BACK_TOUCH_WIDTH_PX, self.header_bounds.size.height),
         )
+    }
+
+    /// Bounds of the quality pill holding `label`, right-aligned in the header.
+    fn quality_pill_bounds(&self, label: &str) -> Rectangle {
+        let header = self.header_bounds;
+        let width = text_width_px(label) + QUALITY_INDICATOR_TEXT_PADDING_PX;
+        let y = header.top_left.y
+            + (header.size.height as i32 - QUALITY_INDICATOR_HEIGHT_PX as i32) / 2;
+        let x = header.top_left.x + header.size.width as i32
+            - width as i32
+            - QUALITY_INDICATOR_MARGIN_RIGHT_PX;
+        Rectangle::new(
+            Point::new(x, y),
+            Size::new(width, QUALITY_INDICATOR_HEIGHT_PX),
+        )
+    }
+
+    /// Horizontal room for the title when the pill holds `label`.
+    fn title_room_px(&self, label: &str) -> u32 {
+        let title_x = self.header_bounds.top_left.x + HEADER_TITLE_PADDING_LEFT_PX;
+        let pill_x = self.quality_pill_bounds(label).top_left.x;
+        (pill_x - title_x - HEADER_TITLE_PILL_GAP_PX).max(0) as u32
     }
 
     /// Draw the header with back button, title and quality indicator
@@ -202,26 +226,29 @@ impl TrendPage {
             .draw(display)?;
 
         let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
+        let header_text =
+            choose_header_text(self.sensor, self.window, self.current_quality, |label| {
+                self.title_room_px(label)
+            });
 
         // Center text vertically in header
         let title_y = self.header_bounds.top_left.y
-            + (HEADER_HEIGHT_PX as i32 - FONT_6X10_CHAR_HEIGHT_PX as i32) / 2;
+            + (self.header_bounds.size.height as i32 - FONT_6X10_CHAR_HEIGHT_PX as i32) / 2;
 
         // Back arrow
         Text::with_alignment(
             "<",
-            Point::new(self.header_bounds.top_left.x + 12, title_y),
+            Point::new(
+                self.header_bounds.top_left.x + BACK_ARROW_OFFSET_X_PX,
+                title_y,
+            ),
             text_style,
             Alignment::Left,
         )
         .draw(display)?;
 
-        // Draw sensor name and time window
-        let mut title = String::new();
-        let _ = write!(title, "{} - {}", self.sensor.name(), self.window.label());
-
         Text::with_alignment(
-            &title,
+            &header_text.title,
             Point::new(
                 self.header_bounds.top_left.x + HEADER_TITLE_PADDING_LEFT_PX,
                 title_y,
@@ -232,23 +259,9 @@ impl TrendPage {
         .draw(display)?;
 
         // Draw quality indicator on the right - round pill-shaped with two-tone color
-        let quality_text = self.current_quality.label();
-        let text_width = quality_text.len() as u32 * FONT_6X10_CHAR_WIDTH_PX;
-        let indicator_width = text_width + QUALITY_INDICATOR_TEXT_PADDING_PX;
-
-        // Center indicator vertically in header
-        let indicator_y = self.header_bounds.top_left.y
-            + (HEADER_HEIGHT_PX as i32 - QUALITY_INDICATOR_HEIGHT_PX as i32) / 2;
-
-        let quality_bounds = Rectangle::new(
-            Point::new(
-                self.header_bounds.top_left.x + self.header_bounds.size.width as i32
-                    - indicator_width as i32
-                    - QUALITY_INDICATOR_MARGIN_RIGHT_PX,
-                indicator_y,
-            ),
-            Size::new(indicator_width, QUALITY_INDICATOR_HEIGHT_PX),
-        );
+        let quality_text = header_text.quality;
+        let quality_bounds = self.quality_pill_bounds(quality_text);
+        let indicator_width = quality_bounds.size.width;
 
         // Use two-tone color scheme: darker background, brighter foreground border
         let quality_style = Style::new()
@@ -426,56 +439,65 @@ impl TrendPage {
             return Ok(());
         }
 
-        let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
         let section_width = self.stats_bounds.size.width / 3;
-        let stats_text_y = self.stats_bounds.top_left.y + STATS_HEIGHT_PX as i32 / 2;
-
-        // Format stats with sensor unit
         let unit = self.sensor.unit();
-        let mut avg_str = String::new();
-        let mut min_str = String::new();
-        let mut max_str = String::new();
+        let stats = [
+            ("Avg", self.stats.avg_f32()),
+            ("Min", self.stats.min_f32()),
+            ("Max", self.stats.max_f32()),
+        ];
 
-        let _ = write!(avg_str, "Avg: {:.1}{}", self.stats.avg_f32(), unit);
-        let _ = write!(min_str, "Min: {:.1}{}", self.stats.min_f32(), unit);
-        let _ = write!(max_str, "Max: {:.1}{}", self.stats.max_f32(), unit);
+        for (column, (label, value)) in stats.into_iter().enumerate() {
+            let center_x = self.stats_bounds.top_left.x
+                + column as i32 * section_width as i32
+                + section_width as i32 / 2;
+            let text = stat_text(label, value, unit, section_width);
+            self.draw_stat(display, &text, center_x)?;
+        }
 
-        // Draw AVG
-        Text::with_alignment(
-            &avg_str,
-            Point::new(
-                self.stats_bounds.top_left.x + section_width as i32 / 2,
-                stats_text_y,
-            ),
-            text_style,
-            Alignment::Center,
-        )
-        .draw(display)?;
+        Ok(())
+    }
 
-        // Draw MIN
-        Text::with_alignment(
-            &min_str,
-            Point::new(
-                self.stats_bounds.top_left.x + section_width as i32 + section_width as i32 / 2,
-                stats_text_y,
-            ),
-            text_style,
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        // Draw MAX
-        Text::with_alignment(
-            &max_str,
-            Point::new(
-                self.stats_bounds.top_left.x + 2 * section_width as i32 + section_width as i32 / 2,
-                stats_text_y,
-            ),
-            text_style,
-            Alignment::Center,
-        )
-        .draw(display)?;
-
+    /// Draw one statistic centered on `center_x` in the stats bar.
+    fn draw_stat<D>(&self, display: &mut D, text: &StatText, center_x: i32) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        match text {
+            StatText::Inline(line) => {
+                let baseline_y =
+                    self.stats_bounds.top_left.y + self.stats_bounds.size.height as i32 / 2;
+                Text::with_alignment(
+                    line,
+                    Point::new(center_x, baseline_y),
+                    MonoTextStyle::new(&FONT_6X10, WHITE),
+                    Alignment::Center,
+                )
+                .draw(display)?;
+            }
+            StatText::Stacked { label, value } => {
+                let middle_y = self.stats_bounds.center().y;
+                let half_pitch = STATS_STACKED_LINE_PITCH_PX / 2;
+                let centered = TextStyleBuilder::new()
+                    .alignment(Alignment::Center)
+                    .baseline(Baseline::Middle)
+                    .build();
+                Text::with_text_style(
+                    label,
+                    Point::new(center_x, middle_y - half_pitch),
+                    MonoTextStyle::new(&FONT_6X10, LIGHT_GRAY),
+                    centered,
+                )
+                .draw(display)?;
+                Text::with_text_style(
+                    value,
+                    Point::new(center_x, middle_y + half_pitch),
+                    MonoTextStyle::new(&FONT_6X10, WHITE),
+                    centered,
+                )
+                .draw(display)?;
+            }
+        }
         Ok(())
     }
 }

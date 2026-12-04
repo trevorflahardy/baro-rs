@@ -211,6 +211,13 @@ impl Page for DisplaySettingsPage {
 
                 self.update_selector_origins();
 
+                // Option cards scrolled out of the viewport are not on screen,
+                // so they cannot be tapped.
+                if !self.scroll.viewport().contains(pt) {
+                    self.scroll.handle_touch(event);
+                    return None;
+                }
+
                 // Home page mode selector
                 let mode_result = self.mode_selector.handle_touch(event);
                 if self.mode_selector.is_dirty() {
@@ -247,6 +254,8 @@ impl Page for DisplaySettingsPage {
                 self.mode_selector.handle_touch(event);
                 self.temp_selector.handle_touch(event);
                 self.scroll.handle_touch(event);
+                // Scrolling moves the cards; keep their origins in step.
+                self.update_selector_origins();
                 if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
                     self.dirty = true;
                 }
@@ -256,6 +265,7 @@ impl Page for DisplaySettingsPage {
                 self.mode_selector.handle_touch(event);
                 self.temp_selector.handle_touch(event);
                 self.scroll.handle_touch(event);
+                self.update_selector_origins();
                 if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
                     self.dirty = true;
                 }
@@ -307,8 +317,11 @@ impl Drawable for DisplaySettingsPage {
         display.clear(COLOR_BACKGROUND)?;
         self.draw_header(display)?;
 
-        self.mode_selector.draw(display)?;
-        self.temp_selector.draw(display)?;
+        // Cards scrolled partly out of the viewport must not spill over the
+        // header or past the page.
+        let mut list_area = display.clipped(&self.scroll.viewport());
+        self.mode_selector.draw(&mut list_area)?;
+        self.temp_selector.draw(&mut list_area)?;
 
         // Scrollbar indicators
         self.scroll.draw(display)?;

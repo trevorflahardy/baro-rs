@@ -17,7 +17,7 @@ use crate::pages::page::Page;
 use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent, Touchable};
 use crate::ui::layouts::{ScrollDirection, ScrollableContainer};
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE, is_compact_width};
 
 // ---------------------------------------------------------------------------
 // Layout constants
@@ -38,8 +38,23 @@ const ROW_GAP_PX: u32 = 2;
 /// Touch target width for the back button
 const BACK_TOUCH_WIDTH: u32 = 44;
 
-/// Horizontal padding for the list area
-const LIST_PADDING_X: u32 = 8;
+/// Horizontal spacing of the rows on regular and compact (narrow) pages.
+const REGULAR_ROW_INSETS: RowInsets = RowInsets {
+    list_padding_x: 8,
+    text_inset_x: 12,
+    chevron_inset_x: 14,
+};
+const COMPACT_ROW_INSETS: RowInsets = RowInsets {
+    list_padding_x: 4,
+    text_inset_x: 8,
+    chevron_inset_x: 6,
+};
+
+/// Baseline of the row label below the row top
+const ROW_LABEL_BASELINE_PX: i32 = 16;
+
+/// Baseline distance from the label to the subtitle
+const ROW_SUBTITLE_OFFSET_PX: i32 = 14;
 
 /// Vertical padding at top of scroll content
 const LIST_PADDING_TOP: u32 = 4;
@@ -52,6 +67,26 @@ const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
 
 /// Muted text for secondary labels
 const COLOR_MUTED_TEXT: Rgb565 = Rgb565::new(18, 36, 18);
+
+/// Horizontal spacing of a row, chosen from the page width.
+struct RowInsets {
+    /// Gap between the page edge and the row pill
+    list_padding_x: u32,
+    /// Gap between the pill edge and the label / subtitle
+    text_inset_x: i32,
+    /// Gap between the pill's right edge and the chevron
+    chevron_inset_x: i32,
+}
+
+impl RowInsets {
+    fn for_width(width_px: u32) -> &'static Self {
+        if is_compact_width(width_px) {
+            &COMPACT_ROW_INSETS
+        } else {
+            &REGULAR_ROW_INSETS
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Category definition
@@ -84,6 +119,7 @@ const CATEGORIES: &[SettingsCategory] = &[
 /// Settings page displaying a vertical list of tappable category rows.
 pub struct SettingsPage {
     bounds: Rectangle,
+    insets: &'static RowInsets,
     scroll: ScrollableContainer,
     dirty: bool,
 }
@@ -100,6 +136,7 @@ impl SettingsPage {
 
         Self {
             bounds,
+            insets: RowInsets::for_width(bounds.size.width),
             scroll,
             dirty: true,
         }
@@ -138,9 +175,10 @@ impl SettingsPage {
     fn row_screen_bounds(&self, index: usize) -> Rectangle {
         let viewport = self.scroll.viewport();
         let scroll_y = self.scroll.scroll_offset().y;
-        let x = viewport.top_left.x + LIST_PADDING_X as i32;
+        let padding_x = self.insets.list_padding_x;
+        let x = viewport.top_left.x + padding_x as i32;
         let y = viewport.top_left.y + self.row_content_y(index) - scroll_y;
-        let width = viewport.size.width.saturating_sub(LIST_PADDING_X * 2);
+        let width = viewport.size.width.saturating_sub(padding_x * 2);
         Rectangle::new(Point::new(x, y), Size::new(width, ROW_HEIGHT_PX))
     }
 
@@ -209,27 +247,28 @@ impl SettingsPage {
         .draw(display)?;
 
         // Label (left)
-        let label_y = bounds.top_left.y + 16;
+        let text_x = bounds.top_left.x + self.insets.text_inset_x;
+        let label_y = bounds.top_left.y + ROW_LABEL_BASELINE_PX;
         Text::with_alignment(
             category.label,
-            Point::new(bounds.top_left.x + 12, label_y),
+            Point::new(text_x, label_y),
             MonoTextStyle::new(&FONT_6X10, WHITE),
             Alignment::Left,
         )
         .draw(display)?;
 
         // Subtitle (below label)
-        let subtitle_y = label_y + 14;
+        let subtitle_y = label_y + ROW_SUBTITLE_OFFSET_PX;
         Text::with_alignment(
             category.subtitle,
-            Point::new(bounds.top_left.x + 12, subtitle_y),
+            Point::new(text_x, subtitle_y),
             MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
             Alignment::Left,
         )
         .draw(display)?;
 
         // Chevron ">" on right
-        let right_x = bounds.top_left.x + bounds.size.width as i32 - 14;
+        let right_x = bounds.top_left.x + bounds.size.width as i32 - self.insets.chevron_inset_x;
         Text::with_alignment(
             ">",
             Point::new(right_x, bounds.top_left.y + (ROW_HEIGHT_PX / 2 + 4) as i32),
@@ -274,8 +313,9 @@ impl Page for SettingsPage {
                 }
 
                 // Check each category row (using screen bounds)
+                let in_list = self.scroll.viewport().contains(pt);
                 for (i, category) in CATEGORIES.iter().enumerate() {
-                    if self.row_screen_bounds(i).contains(pt) {
+                    if in_list && self.row_screen_bounds(i).contains(pt) {
                         return Some(Action::NavigateToPage(category.target));
                     }
                 }
@@ -338,8 +378,11 @@ impl Drawable for SettingsPage {
 
         self.draw_header(display)?;
 
+        // Rows scrolled partly out of the viewport must not spill over the
+        // header or past the page.
+        let mut list_area = display.clipped(&self.scroll.viewport());
         for (i, category) in CATEGORIES.iter().enumerate() {
-            self.draw_row(display, i, category)?;
+            self.draw_row(&mut list_area, i, category)?;
         }
 
         // Draw scrollbar indicators

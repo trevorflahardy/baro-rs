@@ -34,9 +34,7 @@ use alloc::boxed::Box;
 
 use crate::pages::page::Page;
 use crate::ui::core::{Action, Drawable, PageId, TouchEvent};
-use crate::ui::styling::{
-    COLOR_BACKGROUND, COLOR_FOREGROUND, DISPLAY_HEIGHT_PX, DISPLAY_WIDTH_PX, WHITE,
-};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 use crate::ui::{
     Alignment as UiAlignment, Button, ButtonVariant, ColorPalette, Container, Direction, Element,
     MAX_CONTAINER_CHILDREN, MainAxisAlignment, Padding, SizeConstraint, Style, TextComponent,
@@ -61,6 +59,13 @@ const BODY_CONTENT_GAP_PX: u32 = 4;
 
 /// Height of the button element.
 const BUTTON_HEIGHT_PX: u32 = 34;
+
+/// Space between the subtitle and the button.
+const BUTTON_SPACER_PX: u32 = 8;
+
+/// Horizontal room kept free beside body text (both sides together); text
+/// that does not fit the remaining width is set one size smaller.
+const BODY_TEXT_MARGIN_PX: u32 = 8;
 
 /// Grid icon square size in the header.
 const GRID_ICON_SQUARE_PX: u32 = 6;
@@ -135,30 +140,24 @@ impl WifiState {
 // WifiStatusPage
 // ---------------------------------------------------------------------------
 
-/// Full-screen bounds for the page.
-fn page_bounds() -> Rectangle {
-    Rectangle::new(
-        Point::zero(),
-        Size::new(DISPLAY_WIDTH_PX as u32, DISPLAY_HEIGHT_PX as u32),
-    )
-}
-
 /// A combined WiFi connecting / error page.
 ///
 /// Uses the [`Container`] layout system for automatic positioning and
 /// centering. Icons (grid, wifi) are drawn as overlays.
 pub struct WifiStatusPage {
+    bounds: Rectangle,
     state: WifiState,
     root: Container<2>,
     dirty: bool,
 }
 
 impl WifiStatusPage {
-    /// Create the page in the given initial state.
-    pub fn new(state: WifiState) -> Self {
+    /// Create the page in the given initial state, laid out inside `bounds`.
+    pub fn new(bounds: Rectangle, state: WifiState) -> Self {
         let mut page = Self {
+            bounds,
             state,
-            root: Container::new(page_bounds(), Direction::Vertical),
+            root: Container::new(bounds, Direction::Vertical),
             dirty: true,
         };
         page.rebuild_layout();
@@ -183,7 +182,7 @@ impl WifiStatusPage {
 
     /// Rebuild the root container tree for the current state.
     fn rebuild_layout(&mut self) {
-        let bounds = page_bounds();
+        let bounds = self.bounds;
 
         let mut root =
             Container::<2>::new(bounds, Direction::Vertical).with_alignment(UiAlignment::Stretch);
@@ -194,7 +193,7 @@ impl WifiStatusPage {
 
         let header = Container::<MAX_CONTAINER_CHILDREN>::new(
             Rectangle::new(
-                Point::zero(),
+                bounds.top_left,
                 Size::new(bounds.size.width, HEADER_HEIGHT_PX),
             ),
             Direction::Horizontal,
@@ -226,25 +225,32 @@ impl WifiStatusPage {
             .with_main_axis_alignment(MainAxisAlignment::Center)
             .with_gap(BODY_CONTENT_GAP_PX);
 
+        let text_width = bounds.size.width.saturating_sub(BODY_TEXT_MARGIN_PX);
+        let fitted =
+            |text: &str, size: TextSize| TextComponent::auto(text, size.fit(text, text_width));
+
         // Status text
-        let status = TextComponent::auto(self.state.status_text(), TextSize::Large)
+        let status = fitted(self.state.status_text(), TextSize::Large)
             .with_style(Style::new().with_foreground(self.state.accent_color()));
         let _ = body.add_child(Element::Text(Box::new(status)), SizeConstraint::Fit);
 
         // Title
-        let title = TextComponent::auto(self.state.title_text(), TextSize::Large)
+        let title = fitted(self.state.title_text(), TextSize::Large)
             .with_style(Style::new().with_foreground(WHITE));
         let _ = body.add_child(Element::Text(Box::new(title)), SizeConstraint::Fit);
 
         // Subtitle
-        let subtitle = TextComponent::auto(self.state.subtitle(), TextSize::Small)
+        let subtitle = fitted(self.state.subtitle(), TextSize::Small)
             .with_style(Style::new().with_foreground(COLOR_TEXT_MUTED));
         let _ = body.add_child(Element::Text(Box::new(subtitle)), SizeConstraint::Fit);
 
         // Button (only in error state)
         if self.state == WifiState::Error {
             // Small spacer before button
-            let _ = body.add_child(Element::spacer(Rectangle::zero()), SizeConstraint::Fixed(8));
+            let _ = body.add_child(
+                Element::spacer(Rectangle::zero()),
+                SizeConstraint::Fixed(BUTTON_SPACER_PX),
+            );
 
             let palette = ColorPalette {
                 surface: COLOR_FOREGROUND,
@@ -283,10 +289,12 @@ impl WifiStatusPage {
         for row in 0..2i32 {
             for col in 0..2i32 {
                 Rectangle::new(
-                    Point::new(
-                        GRID_ICON_LEFT_PX + col * (GRID_ICON_SQUARE_PX as i32 + GRID_ICON_GAP_PX),
-                        icon_top + row * (GRID_ICON_SQUARE_PX as i32 + GRID_ICON_GAP_PX),
-                    ),
+                    self.bounds.top_left
+                        + Point::new(
+                            GRID_ICON_LEFT_PX
+                                + col * (GRID_ICON_SQUARE_PX as i32 + GRID_ICON_GAP_PX),
+                            icon_top + row * (GRID_ICON_SQUARE_PX as i32 + GRID_ICON_GAP_PX),
+                        ),
                     Size::new(GRID_ICON_SQUARE_PX, GRID_ICON_SQUARE_PX),
                 )
                 .into_styled(sq_style)
@@ -375,7 +383,7 @@ impl Drawable for WifiStatusPage {
     }
 
     fn bounds(&self) -> Rectangle {
-        page_bounds()
+        self.bounds
     }
 
     fn is_dirty(&self) -> bool {

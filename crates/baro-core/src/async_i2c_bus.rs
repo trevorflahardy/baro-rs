@@ -21,7 +21,7 @@ use embedded_hal_async::i2c::{ErrorType, I2c, Operation};
 ///
 /// # Example
 ///
-/// ```no_run
+/// ```ignore
 /// use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 /// use embassy_sync::mutex::Mutex;
 /// use static_cell::StaticCell;

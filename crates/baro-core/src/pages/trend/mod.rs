@@ -5,6 +5,7 @@
 
 mod constants;
 mod data;
+mod layout;
 mod page;
 mod stats;
 

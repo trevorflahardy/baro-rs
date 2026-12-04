@@ -31,6 +31,36 @@ impl TextSize {
             TextSize::Large => &embedded_graphics::mono_font::ascii::FONT_10X20,
         }
     }
+
+    /// Width of `text` rendered at this size, in pixels.
+    pub fn text_width_px(&self, text: &str) -> u32 {
+        let font = self.font();
+        let glyphs = text.chars().count() as u32;
+        let advance = font.character_size.width + font.character_spacing;
+        (glyphs * advance).saturating_sub(font.character_spacing)
+    }
+
+    /// The next size down, or `None` for the smallest.
+    pub const fn smaller(self) -> Option<TextSize> {
+        match self {
+            TextSize::Large => Some(TextSize::Medium),
+            TextSize::Medium => Some(TextSize::Small),
+            TextSize::Small => None,
+        }
+    }
+
+    /// `self` if `text` fits in `max_width_px`, otherwise the largest smaller
+    /// size that does (the smallest size if none fits).
+    pub fn fit(self, text: &str, max_width_px: u32) -> TextSize {
+        let mut size = self;
+        while size.text_width_px(text) > max_width_px {
+            match size.smaller() {
+                Some(smaller) => size = smaller,
+                None => break,
+            }
+        }
+        size
+    }
 }
 
 /// Text component for displaying styled text
@@ -342,5 +372,31 @@ impl Drawable for MultiLineText {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_keeps_size_when_text_fits() {
+        assert_eq!(
+            TextSize::Large.fit("Connecting to Wi-Fi", 300),
+            TextSize::Large
+        );
+    }
+
+    #[test]
+    fn fit_steps_down_until_text_fits() {
+        // 19 glyphs: 190 px large, 114 px medium.
+        assert_eq!(
+            TextSize::Large.fit("Connecting to Wi-Fi", 169),
+            TextSize::Medium
+        );
+        assert_eq!(
+            TextSize::Large.fit("Connecting to Wi-Fi", 10),
+            TextSize::Small
+        );
     }
 }

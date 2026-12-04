@@ -22,7 +22,7 @@ impl SensorReadings<1> for BMP388Readings {
 /// Unlike other sensors, `Bmp388Async::new()` is async and fallible, so the
 /// driver is constructed and configured on each `read()` call. This matches
 /// the firmware pattern where a fresh `BMP388Sensor` is created per read
-/// cycle (the I2C mux channel is re-selected each time).
+/// cycle.
 pub struct BMP388Sensor<I> {
     i2c: Option<I>,
 }
@@ -117,7 +117,7 @@ impl<I: I2c> Sensor<1> for BMP388Sensor<I> {
         if pressure.abs() < f64::EPSILON {
             if temperature.abs() < f64::EPSILON {
                 warn!(
-                    "BMP388: both temperature and pressure read as 0 — DRDY likely never asserted (library wait_for_data silently times out) or I2C mux channel is wrong",
+                    "BMP388: both temperature and pressure read as 0 — DRDY likely never asserted (library wait_for_data silently times out) or the I2C address is wrong",
                 );
             } else {
                 warn!(

@@ -14,10 +14,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use log::debug;
 
-use crate::ui::{DISPLAY_HEIGHT_PX, DISPLAY_WIDTH_PX};
-
-/// Total number of pixels in the framebuffer (320 x 240 = 76,800).
-const PIXEL_COUNT: usize = DISPLAY_WIDTH_PX as usize * DISPLAY_HEIGHT_PX as usize;
+use crate::display_profile::DisplayProfile;
 
 /// Bounding box of pixels that have changed since the last flush.
 #[derive(Debug, Clone, Copy)]
@@ -50,27 +47,26 @@ impl DirtyRect {
 
 /// PSRAM-backed framebuffer implementing `DrawTarget<Color = Rgb565>`.
 ///
-/// Heap-allocates a 320x240x2 = 153,600-byte pixel buffer (1.8% of 8MB PSRAM).
-/// Tracks a dirty bounding box so that only changed pixels are flushed to the
-/// hardware display.
+/// Heap-allocates two bytes per pixel of the given [`DisplayProfile`]
+/// (153,600 bytes for 320x240, 115,200 bytes for 240x240). Tracks a dirty
+/// bounding box so that only changed pixels are flushed to the hardware
+/// display.
 pub struct FrameBuffer {
     pixels: Vec<Rgb565>,
+    width: usize,
+    height: usize,
     dirty: Option<DirtyRect>,
 }
 
-impl Default for FrameBuffer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl FrameBuffer {
-    /// Allocate a new framebuffer filled with black pixels.
+    /// Allocate a framebuffer for `profile`, filled with black pixels.
     ///
     /// The allocation lands in PSRAM via the global allocator.
-    pub fn new() -> Self {
+    pub fn new(profile: &DisplayProfile) -> Self {
         Self {
-            pixels: vec![Rgb565::BLACK; PIXEL_COUNT],
+            pixels: vec![Rgb565::BLACK; profile.pixel_count()],
+            width: profile.width_px() as usize,
+            height: profile.height_px() as usize,
             dirty: None,
         }
     }
@@ -78,7 +74,7 @@ impl FrameBuffer {
     /// Write a single pixel, expanding the dirty rect only if the color changed.
     #[inline]
     fn set_pixel(&mut self, x: usize, y: usize, color: Rgb565) {
-        let idx = y * DISPLAY_WIDTH_PX as usize + x;
+        let idx = y * self.width + x;
         if self.pixels[idx] != color {
             self.pixels[idx] = color;
             match &mut self.dirty {
@@ -116,7 +112,7 @@ impl FrameBuffer {
         // Borrow the pixel slice so the closure captures a shared reference,
         // avoiding the `FnMut` escaping-reference issue with `&mut self`.
         let pixels = &self.pixels;
-        let stride = DISPLAY_WIDTH_PX as usize;
+        let stride = self.width;
         let pixel_iter = (rect.min_y..=rect.max_y).flat_map(move |y| {
             let row_start = y * stride + rect.min_x;
             pixels[row_start..row_start + width].iter().copied()
@@ -128,7 +124,7 @@ impl FrameBuffer {
 
 impl OriginDimensions for FrameBuffer {
     fn size(&self) -> Size {
-        Size::new(DISPLAY_WIDTH_PX as u32, DISPLAY_HEIGHT_PX as u32)
+        Size::new(self.width as u32, self.height as u32)
     }
 }
 
@@ -140,8 +136,8 @@ impl DrawTarget for FrameBuffer {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        let w = DISPLAY_WIDTH_PX as usize;
-        let h = DISPLAY_HEIGHT_PX as usize;
+        let w = self.width;
+        let h = self.height;
 
         for Pixel(coord, color) in pixels {
             let x = coord.x;
@@ -157,8 +153,8 @@ impl DrawTarget for FrameBuffer {
     where
         I: IntoIterator<Item = Self::Color>,
     {
-        let w = DISPLAY_WIDTH_PX as usize;
-        let h = DISPLAY_HEIGHT_PX as usize;
+        let w = self.width;
+        let h = self.height;
 
         // Clamp the area to display bounds
         let area_x = area.top_left.x.max(0) as usize;
@@ -183,13 +179,19 @@ impl DrawTarget for FrameBuffer {
     }
 
     fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
-        let w = DISPLAY_WIDTH_PX as usize;
-        let h = DISPLAY_HEIGHT_PX as usize;
+        let w = self.width;
+        let h = self.height;
 
-        let x_start = (area.top_left.x.max(0) as usize).min(w);
-        let y_start = (area.top_left.y.max(0) as usize).min(h);
-        let x_end = ((area.top_left.x as usize).saturating_add(area.size.width as usize)).min(w);
-        let y_end = ((area.top_left.y as usize).saturating_add(area.size.height as usize)).min(h);
+        // Clamp in i64 so areas starting off the top/left edge keep only
+        // their visible part instead of wrapping around.
+        let clamp = |start: i32, len: u32, limit: usize| -> (usize, usize) {
+            let limit = limit as i64;
+            let first = (start as i64).clamp(0, limit);
+            let last = (start as i64 + len as i64).clamp(0, limit);
+            (first as usize, last as usize)
+        };
+        let (x_start, x_end) = clamp(area.top_left.x, area.size.width, w);
+        let (y_start, y_end) = clamp(area.top_left.y, area.size.height, h);
 
         for y in y_start..y_end {
             for x in x_start..x_end {
@@ -200,8 +202,8 @@ impl DrawTarget for FrameBuffer {
     }
 
     fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
-        let w = DISPLAY_WIDTH_PX as usize;
-        let h = DISPLAY_HEIGHT_PX as usize;
+        let w = self.width;
+        let h = self.height;
 
         for y in 0..h {
             for x in 0..w {

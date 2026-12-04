@@ -1,4 +1,5 @@
 pub mod constants;
+pub mod factory;
 pub mod home;
 pub mod monitor;
 pub mod page;
@@ -7,6 +8,8 @@ pub mod settings;
 pub mod trend;
 pub mod wifi_status;
 
+pub use factory::{PageContext, trend_page_spec};
+pub use home::dial::DialPage;
 pub use home::grid::HomeGridPage;
 pub use home::outdoor::HomePage;
 pub use monitor::MonitorPage;

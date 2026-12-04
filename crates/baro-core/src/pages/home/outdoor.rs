@@ -219,7 +219,7 @@ impl SensorRow {
         .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
         .draw(display)?;
 
-        let row_center_y = bounds.top_left.y + (ROW_HEIGHT_PX / 2) as i32 + 4;
+        let row_center_y = bounds.top_left.y + (bounds.size.height / 2) as i32 + 4;
         let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
 
         // Alert indicator for Poor/Bad
@@ -282,8 +282,8 @@ impl SensorRow {
             QUALITY_BAR_SEGMENTS as u32 * (QUALITY_BAR_SEG_WIDTH + QUALITY_BAR_GAP);
         let right_x = bounds.top_left.x + bounds.size.width as i32 - 10;
         let bar_x = right_x - quality_total_width as i32 - 30;
-        let bar_y =
-            bounds.top_left.y + (ROW_HEIGHT_PX / 2) as i32 - (QUALITY_BAR_SEG_HEIGHT / 2) as i32;
+        let bar_y = bounds.top_left.y + (bounds.size.height / 2) as i32
+            - (QUALITY_BAR_SEG_HEIGHT / 2) as i32;
 
         self.draw_quality_bar(display, bar_x, bar_y)?;
 
@@ -655,7 +655,7 @@ impl HomePage {
 
         let row_count = 5;
         let list_viewport = Self::list_viewport(bounds);
-        let content_height = Self::content_height(row_count);
+        let content_height = Self::content_height(list_viewport, row_count);
         let scroll = ScrollableContainer::new(
             list_viewport,
             Size::new(list_viewport.size.width, content_height),
@@ -723,12 +723,24 @@ impl HomePage {
         Rectangle::new(Point::new(x, y), Size::new(width, height))
     }
 
+    /// Height of each row: [`ROW_HEIGHT_PX`], stretched so the rows fill a
+    /// viewport tall enough to show all of them.
+    fn row_height(viewport: Rectangle, row_count: usize) -> u32 {
+        if row_count == 0 {
+            return ROW_HEIGHT_PX;
+        }
+        let gaps = (row_count as u32 - 1) * ROW_GAP_PX;
+        let stretched = viewport.size.height.saturating_sub(gaps) / row_count as u32;
+        stretched.max(ROW_HEIGHT_PX)
+    }
+
     /// Calculate total content height for the given number of rows
-    fn content_height(row_count: usize) -> u32 {
+    fn content_height(viewport: Rectangle, row_count: usize) -> u32 {
         if row_count == 0 {
             return 0;
         }
-        (row_count as u32 * ROW_HEIGHT_PX) + ((row_count - 1) as u32 * ROW_GAP_PX)
+        let row_height = Self::row_height(viewport, row_count);
+        (row_count as u32 * row_height) + ((row_count - 1) as u32 * ROW_GAP_PX)
     }
 
     /// Recompute the sort order (worst quality first)
@@ -755,13 +767,14 @@ impl HomePage {
         let viewport = Self::list_viewport(self.bounds);
         let scroll_y = self.scroll.scroll_offset().y;
         let width = viewport.size.width;
+        let row_height = Self::row_height(viewport, self.row_count);
 
-        let content_y = (visual_index as u32 * (ROW_HEIGHT_PX + ROW_GAP_PX)) as i32;
+        let content_y = (visual_index as u32 * (row_height + ROW_GAP_PX)) as i32;
         let screen_y = viewport.top_left.y + content_y - scroll_y;
 
         Rectangle::new(
             Point::new(viewport.top_left.x, screen_y),
-            Size::new(width, ROW_HEIGHT_PX),
+            Size::new(width, row_height),
         )
     }
 
@@ -771,7 +784,7 @@ impl HomePage {
         let screen_bounds = self.row_screen_bounds(visual_index);
 
         let row_top = screen_bounds.top_left.y;
-        let row_bottom = row_top + ROW_HEIGHT_PX as i32;
+        let row_bottom = row_top + screen_bounds.size.height as i32;
         let vp_top = viewport.top_left.y;
         let vp_bottom = vp_top + viewport.size.height as i32;
 
@@ -982,8 +995,8 @@ impl Page for HomePage {
                     .check_trigger(&self.rows, self.row_count, data.timestamp);
 
                 // Update scroll content size in case row_count changed
-                let content_height = Self::content_height(self.row_count);
                 let viewport = Self::list_viewport(self.bounds);
+                let content_height = Self::content_height(viewport, self.row_count);
                 self.scroll
                     .set_content_size(Size::new(viewport.size.width, content_height));
 
@@ -1055,13 +1068,14 @@ impl Drawable for HomePage {
         self.banner.draw(display, banner_rect)?;
 
         // Sensor rows (sorted, with scroll offset, clipped to viewport)
+        let mut list_area = display.clipped(&Self::list_viewport(self.bounds));
         for visual_idx in 0..self.row_count {
             if !self.is_row_visible(visual_idx) {
                 continue;
             }
             let data_idx = self.sort_order[visual_idx];
             let row_rect = self.row_screen_bounds(visual_idx);
-            self.rows[data_idx].draw(display, row_rect, self.temperature_unit)?;
+            self.rows[data_idx].draw(&mut list_area, row_rect, self.temperature_unit)?;
         }
 
         // Scrollbar indicator

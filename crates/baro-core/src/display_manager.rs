@@ -11,20 +11,17 @@ use embassy_sync::channel::{Channel, Receiver, Sender};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::Rectangle;
 use log::{debug, error, info};
 
 use crate::app_state::AppState;
 use crate::config::{DeviceConfig, HomePageMode, TemperatureUnit};
+use crate::display_profile::DisplayProfile;
 use crate::framebuffer::FrameBuffer;
 use crate::metrics::QualityLevel;
-use crate::pages::home::grid::HomeGridPage;
-use crate::pages::home::outdoor::HomePage;
-use crate::pages::monitor::MonitorPage;
+use crate::pages::factory::{PageContext, trend_page_spec};
 use crate::pages::page::{Page, PageWrapper};
-use crate::pages::settings::DisplaySettingsPage;
-use crate::pages::settings::SettingsPage;
 use crate::pages::wifi_status::{WifiState, WifiStatusPage};
+use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::sensors::{
@@ -33,9 +30,7 @@ use crate::sensors::{
 };
 use crate::storage::accumulator::RollupEvent;
 use crate::storage::{RollupTier, TimeWindow};
-use crate::ui::{
-    Action, DISPLAY_HEIGHT_PX, DISPLAY_WIDTH_PX, PageEvent, PageId, SensorData, TouchEvent,
-};
+use crate::ui::{Action, PageEvent, PageId, SensorData, TouchEvent};
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -66,6 +61,8 @@ pub enum DisplayRequest {
     HandleTouch(TouchEvent),
     /// Update the display with new rollup data
     UpdateData(Box<RollupEvent>),
+    /// Battery state changed; `None` means no battery is connected
+    UpdateBattery(Option<BatteryStatus>),
 }
 
 /// Global channel for display requests
@@ -80,7 +77,8 @@ where
     display: D,
     framebuffer: FrameBuffer,
     current_page: PageWrapper,
-    bounds: Rectangle,
+    /// Geometry of the panel being driven
+    profile: DisplayProfile,
     needs_redraw: bool,
     /// Current home page mode (loaded from device config)
     home_page_mode: HomePageMode,
@@ -98,6 +96,9 @@ where
     last_sensor_timestamp: u64,
     /// Centralized sensor data store — survives page navigation
     sensor_store: SensorDataStore,
+    /// Last reported battery state (`None` until the board reports one,
+    /// or when running without a battery)
+    battery: Option<BatteryStatus>,
     /// Touch debounce: skip the next Press event when true.
     ///
     /// Set after a touch that caused a page state change (dirty transition)
@@ -110,22 +111,19 @@ impl<D> DisplayManager<D>
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    /// Create a new display manager with the given display
-    pub fn new(display: D) -> Self {
-        let bounds = Rectangle::new(
-            Point::zero(),
-            Size::new(DISPLAY_WIDTH_PX as u32, DISPLAY_HEIGHT_PX as u32),
-        );
+    /// Create a display manager driving `display`, a panel described by `profile`
+    pub fn new(display: D, profile: DisplayProfile) -> Self {
+        let bounds = profile.content_bounds();
 
         // Start on the WiFi connecting page — the firmware will navigate
         // to Home once WiFi is up, or to WifiStatus(Error) on failure.
-        let wifi_page = WifiStatusPage::new(WifiState::Connecting);
+        let wifi_page = WifiStatusPage::new(bounds, WifiState::Connecting);
 
         Self {
             display,
-            framebuffer: FrameBuffer::new(),
+            framebuffer: FrameBuffer::new(&profile),
             current_page: PageWrapper::WifiStatus(Box::new(wifi_page)),
-            bounds,
+            profile,
             needs_redraw: true,
             home_page_mode: HomePageMode::default(),
             temperature_unit: TemperatureUnit::default(),
@@ -135,6 +133,7 @@ where
             all_sensors_healthy: true,
             last_sensor_timestamp: 0,
             sensor_store: SensorDataStore::new(),
+            battery: None,
             skip_next_press: false,
         }
     }
@@ -150,137 +149,48 @@ where
         TD: embedded_sdmmc::TimeSource,
     {
         debug!("Navigating to page: {:?}", page_id);
-        match page_id {
-            PageId::Home => {
-                // Navigate to the correct home page based on current mode
-                match self.home_page_mode {
-                    HomePageMode::Outdoor => {
-                        let mut page = HomePage::new(self.bounds);
-                        page.init();
-                        page.load_from_store(&self.sensor_store);
-                        self.current_page = PageWrapper::Home(Box::new(page));
-                        self.auto_cycle_enabled = false;
-                    }
-                    HomePageMode::Home => {
-                        let mut page = HomeGridPage::new(self.bounds);
-                        page.load_from_store(&self.sensor_store);
-                        self.current_page = PageWrapper::HomeGrid(Box::new(page));
+
+        let context = PageContext {
+            profile: self.profile,
+            home_page_mode: self.home_page_mode,
+            temperature_unit: self.temperature_unit,
+            sensor_store: &self.sensor_store,
+        };
+
+        match PageWrapper::create(page_id, &context) {
+            Some(mut page) => {
+                if let PageWrapper::TrendPage(trend) = &mut page
+                    && let Some((_, window)) = trend_page_spec(page_id)
+                {
+                    Self::load_trend_data(app_state, trend, window).await;
+                }
+
+                match &page {
+                    // The grid drives the auto-cycle through the trend pages.
+                    PageWrapper::HomeGrid(_) => {
                         self.auto_cycle_enabled = true;
                         self.auto_cycle_last_switch = self.last_sensor_timestamp;
                         self.auto_cycle_index = 0;
                     }
+                    // Trend and WiFi pages leave a running cycle untouched.
+                    PageWrapper::TrendPage(_) | PageWrapper::WifiStatus(_) => {}
+                    _ => self.auto_cycle_enabled = false,
                 }
-            }
-            PageId::HomeGrid => {
-                let mut page = HomeGridPage::new(self.bounds);
-                page.load_from_store(&self.sensor_store);
-                self.current_page = PageWrapper::HomeGrid(Box::new(page));
-                self.auto_cycle_enabled = true;
-                self.auto_cycle_last_switch = self.last_sensor_timestamp;
-                self.auto_cycle_index = 0;
-            }
-            PageId::Settings => {
-                let mut page = SettingsPage::new(self.bounds);
-                page.init();
-                self.current_page = PageWrapper::Settings(Box::new(page));
-                self.auto_cycle_enabled = false;
-            }
-            PageId::DisplaySettings => {
-                let page = DisplaySettingsPage::new(
-                    self.bounds,
-                    self.home_page_mode,
-                    self.temperature_unit,
-                );
-                self.current_page = PageWrapper::DisplaySettings(Box::new(page));
-                self.auto_cycle_enabled = false;
-            }
-            PageId::Monitor => {
-                let mut page = MonitorPage::new(self.bounds);
-                page.init();
-                page.load_from_store(&self.sensor_store);
-                self.current_page = PageWrapper::Monitor(Box::new(page));
-                self.auto_cycle_enabled = false;
-            }
-            PageId::Graphs => {
-                debug!(" Graphs page not yet implemented");
-            }
-            PageId::TrendPage => {
-                debug!(" TrendPage requires sensor/window parameters");
-            }
-            PageId::TrendTemperature => {
-                debug!(" Creating TrendTemperature page with historical data");
-                let mut page = crate::pages::TrendPage::new(
-                    self.bounds,
-                    SensorType::Temperature,
-                    TimeWindow::FiveMinutes,
-                );
 
-                // Load historical data directly from storage
-                Self::load_trend_data(app_state, &mut page, TimeWindow::FiveMinutes).await;
-
-                self.current_page = PageWrapper::TrendPage(Box::new(page));
+                self.current_page = page;
             }
-            PageId::TrendHumidity => {
-                debug!(" Creating TrendHumidity page with historical data");
-                let mut page = crate::pages::TrendPage::new(
-                    self.bounds,
-                    SensorType::Humidity,
-                    TimeWindow::OneHour,
-                );
-
-                // Load historical data directly from storage
-                Self::load_trend_data(app_state, &mut page, TimeWindow::OneHour).await;
-
-                self.current_page = PageWrapper::TrendPage(Box::new(page));
-            }
-            PageId::TrendCo2 => {
-                debug!(" Creating TrendCo2 page with historical data");
-                let mut page = crate::pages::TrendPage::new(
-                    self.bounds,
-                    SensorType::Co2,
-                    TimeWindow::ThirtyMinutes,
-                );
-
-                // Load historical data directly from storage
-                Self::load_trend_data(app_state, &mut page, TimeWindow::ThirtyMinutes).await;
-
-                self.current_page = PageWrapper::TrendPage(Box::new(page));
-            }
-            PageId::TrendLux => {
-                debug!(" Creating TrendLux page with historical data");
-                let mut page = crate::pages::TrendPage::new(
-                    self.bounds,
-                    SensorType::Lux,
-                    TimeWindow::ThirtyMinutes,
-                );
-
-                Self::load_trend_data(app_state, &mut page, TimeWindow::ThirtyMinutes).await;
-
-                self.current_page = PageWrapper::TrendPage(Box::new(page));
-            }
-            PageId::TrendPressure => {
-                debug!(" Creating TrendPressure page with historical data");
-                let mut page = crate::pages::TrendPage::new(
-                    self.bounds,
-                    SensorType::Pressure,
-                    TimeWindow::OneHour,
-                );
-
-                Self::load_trend_data(app_state, &mut page, TimeWindow::OneHour).await;
-
-                self.current_page = PageWrapper::TrendPage(Box::new(page));
-            }
-            PageId::WifiStatus => {
-                let page = WifiStatusPage::new(WifiState::Error);
-                self.current_page = PageWrapper::WifiStatus(Box::new(page));
-            }
+            None => debug!(" Page {:?} is not implemented", page_id),
         }
         self.needs_redraw = true;
 
-        // Deliver current config to the newly created page so it can
-        // adapt display (e.g. temperature unit) without waiting for an
+        // Deliver current config and battery state to the newly created page
+        // so it can adapt (e.g. temperature unit) without waiting for an
         // explicit settings change.
         self.broadcast_config();
+        Page::on_event(
+            &mut self.current_page,
+            &PageEvent::BatteryUpdate(self.battery),
+        );
     }
 
     /// Load historical data for a trend page from storage
@@ -503,6 +413,19 @@ where
         self.temperature_unit = unit;
     }
 
+    /// Geometry of the panel this manager drives
+    pub fn profile(&self) -> DisplayProfile {
+        self.profile
+    }
+
+    /// Record a new battery state and let the active page react to it
+    fn update_battery(&mut self, status: Option<BatteryStatus>) {
+        self.battery = status;
+        if Page::on_event(&mut self.current_page, &PageEvent::BatteryUpdate(status)) {
+            self.needs_redraw = true;
+        }
+    }
+
     /// Update the current page with new data
     fn update_data(&mut self, event: Box<RollupEvent>) {
         debug!(" Received data update: {:?}", event);
@@ -650,6 +573,10 @@ where
             DisplayRequest::UpdateData(event) => {
                 debug!(" -> UpdateData: {:?}", event);
                 self.update_data(event);
+            }
+            DisplayRequest::UpdateBattery(status) => {
+                debug!(" -> UpdateBattery: {:?}", status);
+                self.update_battery(status);
             }
         }
 
