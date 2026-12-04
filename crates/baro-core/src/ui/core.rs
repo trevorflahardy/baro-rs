@@ -70,6 +70,8 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageId {
     Home,
+    /// Single-sensor dial home page for compact and round displays
+    HomeDial,
     /// 2x2 mini-graph grid home page (stationary indoor mode)
     HomeGrid,
     Settings,
@@ -218,6 +220,8 @@ pub enum PageEvent {
     SystemEvent(SystemEvent),
     /// Device configuration changed (temperature unit, home page mode, etc.)
     ConfigChanged(DeviceConfig),
+    /// Battery state changed; `None` means no battery is connected.
+    BatteryUpdate(Option<crate::power::BatteryStatus>),
 }
 
 /// Sensor data for event system

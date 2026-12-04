@@ -11,8 +11,9 @@ on:
   workflow_dispatch:
 
 env:
-  # Newer Xtensa toolchains crash in LLVM on the LTO release build; bump deliberately.
-  ESP_RUST_VERSION: "1.93.0.0"
+  # Pinned so a new Xtensa toolchain cannot break the LTO release build unnoticed;
+  # bump deliberately.
+  ESP_RUST_VERSION: "1.100.0.0"
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -40,10 +41,12 @@ jobs:
       fail-fast: false
       matrix:
         action:
-          - name: Build
+          - name: Build (rev A)
             target: fw-release
+          - name: Build (CoreS3 prototype)
+            target: fw-release BOARD=cores3
           - name: Clippy
-            target: fw-clippy
+            target: fw-clippy-boards
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -75,6 +78,8 @@ jobs:
             target: sim-check
           - name: Clippy
             target: sim-clippy
+          - name: Test
+            target: test
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

@@ -4,24 +4,30 @@
 //! Designed for stationary indoor use. Each card shows the sensor name,
 //! current value, quality level, and a small trend sparkline. Tapping
 //! a card navigates to its full TrendPage.
+//!
+//! On round panels the title sits under the top of the bezel, each row of
+//! cards is as wide as the chord over it, and the settings gear moves to the
+//! bottom cap.
 
 use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
+use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
+use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::text::{Alignment, Text};
 
 use crate::config::TemperatureUnit;
+use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 
 // ---------------------------------------------------------------------------
@@ -55,8 +61,24 @@ const SETTINGS_TOUCH_WIDTH: u32 = 44;
 /// Maximum number of sparkline points per card
 const SPARKLINE_MAX_POINTS: usize = 30;
 
-/// Height allocated for the sparkline within a card
-const SPARKLINE_HEIGHT_PX: u32 = 40;
+/// Height of the sparkline as a share of the card height (40 px on the
+/// CoreS3's 98 px cards; taller cards get a taller sparkline)
+const SPARKLINE_HEIGHT_PERCENT: u32 = 41;
+
+/// Gap above the card's name line
+const CARD_TEXT_TOP_PADDING_PX: i32 = 4;
+
+/// Gap between the name line and the value line
+const CARD_LINE_GAP_PX: i32 = 6;
+
+/// Horizontal inset of card text from the card edges
+const CARD_TEXT_INSET_X: i32 = 8;
+
+/// Title shown in the header
+const PAGE_TITLE: &str = "HOME";
+
+/// Settings affordance (a gear stand-in)
+const SETTINGS_GLYPH: &str = "*";
 
 /// Sparkline horizontal padding within card
 const SPARKLINE_PADDING_X: u32 = 6;
@@ -90,6 +112,34 @@ const GRID_SENSORS: [SensorType; GRID_SENSOR_COUNT] = [
 // ---------------------------------------------------------------------------
 // SensorCard
 // ---------------------------------------------------------------------------
+
+/// Fonts used inside a card.
+#[derive(Clone, Copy)]
+struct CardFonts {
+    /// Sensor name, quality and unit
+    label: &'static MonoFont<'static>,
+    /// Current value
+    value: &'static MonoFont<'static>,
+}
+
+impl CardFonts {
+    const REGULAR: Self = Self {
+        label: &FONT_6X10,
+        value: &FONT_6X10,
+    };
+
+    /// Large round panels have room for bigger card text.
+    fn for_round(frame: &RoundFrame) -> Self {
+        if frame.is_large() {
+            Self {
+                label: frame.detail_font(),
+                value: &FONT_10X20,
+            }
+        } else {
+            Self::REGULAR
+        }
+    }
+}
 
 /// A single card in the 2×2 grid showing sensor data and a sparkline.
 struct SensorCard {
@@ -149,6 +199,7 @@ impl SensorCard {
         display: &mut D,
         bounds: Rectangle,
         temperature_unit: TemperatureUnit,
+        fonts: CardFonts,
     ) -> Result<(), D::Error> {
         // Card background with quality-tinted color
         RoundedRectangle::with_equal_corners(
@@ -158,12 +209,16 @@ impl SensorCard {
         .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
         .draw(display)?;
 
+        let left_x = bounds.top_left.x + CARD_TEXT_INSET_X;
+        let right_x = bounds.top_left.x + bounds.size.width as i32 - CARD_TEXT_INSET_X;
+
         // Sensor name (top-left)
-        let name_y = bounds.top_left.y + 14;
+        let name_y =
+            bounds.top_left.y + CARD_TEXT_TOP_PADDING_PX + fonts.label.character_size.height as i32;
         Text::with_alignment(
             self.sensor.short_name(),
-            Point::new(bounds.top_left.x + 8, name_y),
-            MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
+            Point::new(left_x, name_y),
+            MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
             Alignment::Left,
         )
         .draw(display)?;
@@ -171,8 +226,8 @@ impl SensorCard {
         // Quality label (top-right)
         Text::with_alignment(
             self.quality.short_label(),
-            Point::new(bounds.top_left.x + bounds.size.width as i32 - 8, name_y),
-            MonoTextStyle::new(&FONT_6X10, self.quality.foreground_color()),
+            Point::new(right_x, name_y),
+            MonoTextStyle::new(fonts.label, self.quality.foreground_color()),
             Alignment::Right,
         )
         .draw(display)?;
@@ -196,11 +251,11 @@ impl SensorCard {
                 }
             };
 
-            let val_y = name_y + 16;
+            let val_y = name_y + CARD_LINE_GAP_PX + fonts.value.character_size.height as i32;
             Text::with_alignment(
                 &buf,
-                Point::new(bounds.top_left.x + 8, val_y),
-                MonoTextStyle::new(&FONT_6X10, WHITE),
+                Point::new(left_x, val_y),
+                MonoTextStyle::new(fonts.value, WHITE),
                 Alignment::Left,
             )
             .draw(display)?;
@@ -208,8 +263,8 @@ impl SensorCard {
             // Unit
             Text::with_alignment(
                 unit_str,
-                Point::new(bounds.top_left.x + bounds.size.width as i32 - 8, val_y),
-                MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
+                Point::new(right_x, val_y),
+                MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
                 Alignment::Right,
             )
             .draw(display)?;
@@ -227,11 +282,12 @@ impl SensorCard {
         display: &mut D,
         card_bounds: Rectangle,
     ) -> Result<(), D::Error> {
+        let sparkline_height = card_bounds.size.height * SPARKLINE_HEIGHT_PERCENT / 100;
         if self.sparkline_count < 2 {
             // Show placeholder when insufficient data for a graph
             let placeholder_y = card_bounds.top_left.y + card_bounds.size.height as i32
                 - SPARKLINE_BOTTOM_MARGIN as i32
-                - (SPARKLINE_HEIGHT_PX / 2) as i32;
+                - (sparkline_height / 2) as i32;
             Text::with_alignment(
                 "Collecting data...",
                 Point::new(
@@ -307,7 +363,7 @@ impl SensorCard {
             let val = values[idx_left] * (1.0 - t) + values[idx_left + 1] * t;
 
             let line_y =
-                spark_y_bottom - ((val - min_val) / range * SPARKLINE_HEIGHT_PX as f32) as i32;
+                spark_y_bottom - ((val - min_val) / range * sparkline_height as f32) as i32;
             let fill_height = (spark_y_bottom - line_y).max(0);
 
             if fill_height <= 0 {
@@ -347,10 +403,10 @@ impl SensorCard {
             let x1 = spark_x + (i as i32 * spark_width) / (point_count as i32 - 1);
             let x2 = spark_x + ((i + 1) as i32 * spark_width) / (point_count as i32 - 1);
 
-            let y1 = spark_y_bottom
-                - ((values[i] - min_val) / range * SPARKLINE_HEIGHT_PX as f32) as i32;
+            let y1 =
+                spark_y_bottom - ((values[i] - min_val) / range * sparkline_height as f32) as i32;
             let y2 = spark_y_bottom
-                - ((values[i + 1] - min_val) / range * SPARKLINE_HEIGHT_PX as f32) as i32;
+                - ((values[i + 1] - min_val) / range * sparkline_height as f32) as i32;
 
             draw_line(display, x1, y1, x2, y2, line_color)?;
         }
@@ -415,6 +471,8 @@ fn draw_line<D: DrawTarget<Color = Rgb565>>(
 /// Home Grid page showing a 2×2 grid of sensor cards with mini sparklines.
 pub struct HomeGridPage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
     cards: [SensorCard; GRID_SENSOR_COUNT],
     settings_touch_bounds: Rectangle,
     /// Current temperature display unit (updated via `ConfigChanged` events).
@@ -423,7 +481,10 @@ pub struct HomeGridPage {
 }
 
 impl HomeGridPage {
-    pub fn new(bounds: Rectangle) -> Self {
+    /// Create the page for the panel described by `profile`.
+    pub fn new(profile: DisplayProfile) -> Self {
+        let bounds = profile.bounds();
+        let round = RoundFrame::new(profile);
         let cards = [
             SensorCard::new(GRID_SENSORS[0]),
             SensorCard::new(GRID_SENSORS[1]),
@@ -431,16 +492,20 @@ impl HomeGridPage {
             SensorCard::new(GRID_SENSORS[3]),
         ];
 
-        let settings_touch_bounds = Rectangle::new(
-            Point::new(
-                bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
-                bounds.top_left.y,
+        let settings_touch_bounds = match round {
+            Some(frame) => frame.footer_zone(),
+            None => Rectangle::new(
+                Point::new(
+                    bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
+                    bounds.top_left.y,
+                ),
+                Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
             ),
-            Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-        );
+        };
 
         Self {
             bounds,
+            round,
             cards,
             settings_touch_bounds,
             temperature_unit: TemperatureUnit::default(),
@@ -482,6 +547,9 @@ impl HomeGridPage {
 
     /// Calculate the bounding rectangle for a card at grid position (row, col).
     fn card_bounds(&self, row: usize, col: usize) -> Rectangle {
+        if let Some(frame) = self.round {
+            return Self::round_card_bounds(&frame, row, col);
+        }
         let available_width = self
             .bounds
             .size
@@ -504,6 +572,24 @@ impl HomeGridPage {
             + (row as u32 * (card_height + GRID_GAP_Y)) as i32;
 
         Rectangle::new(Point::new(x, y), Size::new(card_width, card_height))
+    }
+
+    /// Card at (row, col) on a round panel: the rows split the content area,
+    /// and each row is as wide as the chord over it.
+    fn round_card_bounds(frame: &RoundFrame, row: usize, col: usize) -> Rectangle {
+        let top = frame.content_top();
+        let height = (frame.content_bottom() - top) as u32;
+        let card_height = height.saturating_sub(GRID_GAP_Y) / 2;
+        let row_top = top + (row as u32 * (card_height + GRID_GAP_Y)) as i32;
+        let row_band = frame.band(row_top, card_height);
+        let card_width = row_band.size.width.saturating_sub(GRID_GAP_X) / 2;
+        let x = row_band.top_left.x + (col as u32 * (card_width + GRID_GAP_X)) as i32;
+        Rectangle::new(Point::new(x, row_top), Size::new(card_width, card_height))
+    }
+
+    fn card_fonts(&self) -> CardFonts {
+        self.round
+            .map_or(CardFonts::REGULAR, |frame| CardFonts::for_round(&frame))
     }
 
     /// Map a flat card index (0–3) to (row, col)
@@ -544,7 +630,7 @@ impl HomeGridPage {
 
         // Title
         Text::with_alignment(
-            "HOME",
+            PAGE_TITLE,
             Point::new(
                 self.bounds.top_left.x + 36,
                 self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32,
@@ -558,12 +644,9 @@ impl HomeGridPage {
         let gear_x = self.bounds.top_left.x + self.bounds.size.width as i32 - 24;
         let gear_y = self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32;
         Text::with_alignment(
-            "*",
+            SETTINGS_GLYPH,
             Point::new(gear_x, gear_y),
-            MonoTextStyle::new(
-                &embedded_graphics::mono_font::ascii::FONT_10X20,
-                COLOR_HEADER_TEXT,
-            ),
+            MonoTextStyle::new(&FONT_10X20, COLOR_HEADER_TEXT),
             Alignment::Center,
         )
         .draw(display)?;
@@ -676,15 +759,24 @@ impl Drawable for HomeGridPage {
             return Ok(());
         }
 
-        display.clear(COLOR_BACKGROUND)?;
-
-        self.draw_header(display)?;
+        match self.round {
+            Some(frame) => {
+                frame.draw_background(display)?;
+                frame.draw_title(display, PAGE_TITLE, false, COLOR_HEADER_TEXT)?;
+                frame.draw_footer_label(display, SETTINGS_GLYPH, COLOR_HEADER_TEXT)?;
+            }
+            None => {
+                display.clear(COLOR_BACKGROUND)?;
+                self.draw_header(display)?;
+            }
+        }
 
         // Draw 2×2 grid of sensor cards
+        let fonts = self.card_fonts();
         for i in 0..GRID_SENSOR_COUNT {
             let (row, col) = Self::card_grid_position(i);
             let card_rect = self.card_bounds(row, col);
-            self.cards[i].draw(display, card_rect, self.temperature_unit)?;
+            self.cards[i].draw(display, card_rect, self.temperature_unit, fonts)?;
         }
 
         Ok(())

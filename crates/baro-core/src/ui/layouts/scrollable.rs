@@ -117,6 +117,23 @@ impl ScrollableContainer {
         self.viewport
     }
 
+    /// Position of a vertical scroll thumb as `(start, length)` fractions of
+    /// the track, or `None` when the content fits without scrolling.
+    ///
+    /// Lets pages draw their own indicator (e.g. an arc along a round bezel)
+    /// instead of the default rectangular scrollbar.
+    pub fn vertical_thumb(&self) -> Option<(f32, f32)> {
+        if !self.can_scroll_vertical() {
+            return None;
+        }
+        let viewport = self.viewport.size.height as f32;
+        let content = self.content_size.height as f32;
+        let length = viewport / content;
+        let travel = content - viewport;
+        let start = (self.scroll_offset.y as f32 / travel) * (1.0 - length);
+        Some((start.clamp(0.0, 1.0 - length), length))
+    }
+
     /// Scroll by a relative delta amount.
     ///
     /// Positive delta scrolls right/down, negative scrolls left/up.

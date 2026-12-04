@@ -28,11 +28,21 @@ pub(super) type DataPoint = (u32, i32);
 // Layout Dimensions
 // ============================================================================
 
-/// Height of the trend page header section in pixels
+/// Height of the trend page header section in pixels (regular panels)
 pub(super) const HEADER_HEIGHT_PX: u32 = 40;
 
-/// Height of the statistics bar at the bottom in pixels
+/// Header height as a share of the page height; only matters on panels short
+/// enough that this is below [`HEADER_HEIGHT_PX`].
+pub(super) const HEADER_HEIGHT_PERCENT: u32 = 17;
+
+/// Height of the statistics bar at the bottom in pixels (regular panels)
 pub(super) const STATS_HEIGHT_PX: u32 = 55;
+
+/// Statistics bar height as a share of the page height on short panels.
+pub(super) const STATS_HEIGHT_PERCENT: u32 = 23;
+
+/// Vertical distance between the label and value lines of a stacked statistic.
+pub(super) const STATS_STACKED_LINE_PITCH_PX: i32 = 12;
 
 // ============================================================================
 // Header Layout
@@ -43,6 +53,12 @@ pub(super) const BACK_TOUCH_WIDTH_PX: u32 = 44;
 
 /// Left padding for header title text in pixels (after back button)
 pub(super) const HEADER_TITLE_PADDING_LEFT_PX: i32 = 28;
+
+/// Left offset of the back arrow from the header edge in pixels
+pub(super) const BACK_ARROW_OFFSET_X_PX: i32 = 12;
+
+/// Minimum gap between the header title and the quality pill in pixels
+pub(super) const HEADER_TITLE_PILL_GAP_PX: i32 = 4;
 
 /// Horizontal padding around quality indicator text in pixels
 pub(super) const QUALITY_INDICATOR_TEXT_PADDING_PX: u32 = 20;

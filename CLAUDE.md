@@ -13,15 +13,18 @@ make fw-release      # Release build (LTO "fat", opt-level "s", single codegen u
 make fw-check        # Type-check
 make fw-clippy       # Lint (-D warnings)
 make run / run-release  # cargo run on device
+make fw BOARD=cores3 # Any fw/run target for the CoreS3 SE prototype (default BOARD=rev-a)
 
 # Simulator (desktop, SDL2)
-make sim
+make sim             # PROFILE=round-240 (default) | cores3 | round-<N> | <W>x<H>
+make sim-shots       # Render every page of PROFILE to target/sim-shots/*.png
 make sim-check
 make sim-clippy
+make test            # Host unit tests: baro-core + baro-simulator
 
 # Cross-cutting
-make check-all       # Type-check firmware + simulator
-make clippy-all      # Lint everything
+make check-all       # Type-check firmware (both boards) + simulator
+make clippy-all      # Lint everything (both boards)
 make fmt             # cargo fmt --all
 make fmt-check       # cargo fmt --all -- --check
 
@@ -29,7 +32,7 @@ make fmt-check       # cargo fmt --all -- --check
 espflash flash --monitor target/xtensa-esp32s3-none-elf/release/baro-firmware
 ```
 
-**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.88.
+**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.95. CI pins Xtensa Rust via `ESP_RUST_VERSION` in `.github/workflows/rust_ci.yml`; keep the local `esp` toolchain (`espup`) on the same version.
 
 **WiFi secrets:** copy `.env.example` → `.env` and set `WIFI_SSID` / `WIFI_PASSWORD`. `baro-firmware/build.rs` bakes them in via `env!()` at compile time.
 
@@ -74,19 +77,22 @@ baro-rs/
 crates/baro-core/src/
 ├── lib.rs                # #![no_std], pub modules below
 ├── app_state.rs          # Shared application state containers
-├── async_i2c_bus.rs      # Shared async I2C bus + TCA9548A mux routing
+├── async_i2c_bus.rs      # Shared async I2C bus handle
 ├── config.rs             # Runtime configuration / settings persistence
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
+├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
 ├── framebuffer.rs        # PSRAM-backed framebuffer abstraction
 ├── metrics.rs            # Derived metrics & summary calculations
+├── power.rs              # BatteryStatus (LiPo voltage -> percent)
 ├── sensor_store.rs       # Cross-task sensor value storage
 ├── widgets.rs            # Small reusable drawables (not full UI components)
 ├── sensors/              # bh1750, bmp388, scd41, sht40 drivers + IndexedSensor
 ├── storage/              # accumulator, manager, rollup_storage, sd_card
 ├── pages/
-│   ├── home/             # grid.rs (HomeGridPage), outdoor.rs (HomePage)
+│   ├── home/             # grid.rs (HomeGridPage), outdoor.rs (HomePage), dial.rs (DialPage)
+│   ├── factory.rs        # PageWrapper::create: the one place pages are built
 │   ├── settings/         # list.rs (SettingsPage), display.rs (DisplaySettingsPage)
-│   ├── trend/            # page, data, stats, constants
+│   ├── trend/            # page, layout, data, stats, constants
 │   ├── monitor.rs        # Live sensor log
 │   ├── wifi_status.rs    # WifiState / WifiStatusPage
 │   ├── page.rs           # Page trait + PageWrapper enum
@@ -97,6 +103,7 @@ crates/baro-core/src/
     ├── components/       # button, text, graph/, option_selector
     ├── layouts/          # container, scrollable
     ├── styling/          # colors, layout, style, theme
+    ├── scaled.rs         # Integer up-scaling of bitmap text for large readouts
     └── elements.rs
 ```
 
@@ -105,8 +112,12 @@ crates/baro-core/src/
 ```
 crates/baro-firmware/src/
 ├── bin/main.rs           # Embassy entry point; spawns long-lived tasks
-├── app_state/            # hardware.rs (peripheral bring-up), sensors_state.rs
-├── dual_mode_pin.rs      # Runtime input/output register flipping for GPIO35
+├── app_state/            # sensors_state.rs (reads every sensor off the shared bus)
+├── board/                # mod.rs (shared types), rev_a.rs, cores3.rs, dual_mode_pin.rs
+├── drivers/              # cst816s.rs (rev A touch controller)
+├── touch.rs              # TouchInput trait every board's touch chip implements
+├── ntp.rs                # NTP over UDP
+├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
 ├── wifi_secrets.rs       # env!() WIFI_SSID / WIFI_PASSWORD
 └── lib.rs
 ```
@@ -132,23 +143,27 @@ Sensors → shared [i32; MAX_SENSORS] values array
 
 ### Type-safe sensor indexing
 
-Sensors use const generics to guarantee correct array indices at compile time. Read the comment block in `sensors/mod.rs` — **there is no runtime check** that a sensor's readings land at the right indices, only the type-level guarantee through `IndexedSensor<S, START, COUNT, MUX_CHANNEL>`.
+Sensors use const generics to guarantee correct array indices at compile time. Read the comment block in `sensors/mod.rs` — **there is no runtime check** that a sensor's readings land at the right indices, only the type-level guarantee through `IndexedSensor<S, START, COUNT>`.
 
 ```rust
-type SHT40Indexed<I>  = IndexedSensor<SHT40Sensor<I>,  0, 2, 0>;  // temp+humidity @ [0..2], mux ch 0
-type SCD41Indexed<I>  = IndexedSensor<SCD41Sensor<I>,  2, 1, 1>;  // CO2           @ [2],    mux ch 1
-type BH1750Indexed<I> = IndexedSensor<BH1750Sensor<I>, 3, 1, 2>;  // lux           @ [3],    mux ch 2
-type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1, 3>;  // pressure      @ [4],    mux ch 3
+type SHT40Indexed<I>  = IndexedSensor<SHT40Sensor<I>,  0, 2>;  // temp+humidity @ [0..2]
+type SCD41Indexed<I>  = IndexedSensor<SCD41Sensor<I>,  2, 1>;  // CO2           @ [2]
+type BH1750Indexed<I> = IndexedSensor<BH1750Sensor<I>, 3, 1>;  // lux           @ [3]
+type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1>;  // pressure      @ [4]
 ```
 
-| Constant      | Index | Sensor | I2C Mux Ch | Unit     |
-|---------------|-------|--------|------------|----------|
-| `TEMPERATURE` | 0     | SHT40  | 0          | °C       |
-| `HUMIDITY`    | 1     | SHT40  | 0          | %        |
-| `CO2`         | 2     | SCD41  | 1          | ppm      |
-| `LUX`         | 3     | BH1750 | 2          | lux      |
-| `PRESSURE`    | 4     | BMP388 | 3          | hPa      |
-| —             | —     | DS3231 | 4          | time     |
+| Constant      | Index | Sensor | I2C address | Unit     |
+|---------------|-------|--------|-------------|----------|
+| `TEMPERATURE` | 0     | SHT40  | 0x44        | °C       |
+| `HUMIDITY`    | 1     | SHT40  | 0x44        | %        |
+| `CO2`         | 2     | SCD41  | 0x62        | ppm      |
+| `LUX`         | 3     | BH1750 | 0x23        | lux      |
+| `PRESSURE`    | 4     | BMP388 | 0x76        | hPa      |
+| —             | —     | DS3231 | 0x68        | time     |
+
+There is **no I2C multiplexer** in the code: every device has its own address
+on one shared bus. The CoreS3 prototype still has a TCA9548A physically; its
+board module opens every channel once at boot so it is transparent.
 
 The DS3231 is a real-time clock used as a **time source only** — it is not part
 of the `values[]` array and has no index. It keeps Unix time across power cycles
@@ -162,7 +177,7 @@ Feature flags (all enabled by default):
 
 ### UI framework
 
-Custom component UI in `ui/`. Display is **320×240** (`DISPLAY_WIDTH_PX`, `DISPLAY_HEIGHT_PX`).
+Custom component UI in `ui/`, drawn with `embedded-graphics`. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (the rev A 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
 
 - **Core** (`ui/core.rs`) — `Action`, `PageEvent`, `PageId`, `SensorData`, `TouchEvent`.
 - **Components** — `TextComponent`, `Button`, `Graph` (series/axis/grid/viewport/interpolation), `OptionSelector`.
@@ -177,6 +192,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 |------------------------|------------------------------|---------------------------------------------------|
 | `HomePage`             | `pages/home/outdoor.rs`      | Outdoor dashboard view                            |
 | `HomeGridPage`         | `pages/home/grid.rs`         | Grid-style home dashboard                         |
+| `DialPage`             | `pages/home/dial.rs`         | One reading + gauge ring; home on small/round panels |
 | `TrendPage`            | `pages/trend/page.rs`        | Time-series graphs (switchable windows + stats)   |
 | `MonitorPage`          | `pages/monitor.rs`           | Live sensor log using ASCII-safe formatting       |
 | `SettingsPage`         | `pages/settings/list.rs`     | Settings index                                    |
@@ -188,13 +204,16 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 - NTP over UDP (pool.ntp.org, time.google.com fallback).
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
-### Hardware quirks worth remembering
-- **Shared SPI bus** — LCD (ILI9342C) and microSD share one SPI peripheral; access must be serialized.
-- **GPIO35 dual-mode** — also acts as LCD DC while sharing the SPI MISO line. `DualModePin<const PIN: u8>` uses raw register writes to flip direction at runtime; wrapped by `OutputModeSpiDevice` / `InputModeSpiDevice`.
-- **I²C mux** — TCA9548A on the internal I²C bus (GPIO12 SDA, GPIO11 SCL) routes to sensor channels. `async_i2c_bus` owns the routing.
-- **Board** — M5Stack CoreS3 SE: AXP2101 PMIC, AW9523 GPIO expander, FT6336U touch, 8 MB PSRAM.
+### Boards
+Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Nothing outside `board/` may name a pin, display controller or touch chip.
+
+- **Rev A** (default; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. Not yet run on real hardware.
+- **CoreS3 SE prototype** (`board-cores3` feature / `BOARD=cores3`): AXP2101 PMIC, AW9523 GPIO expander, FT6336U touch, ILI9342C 320×240.
+  - **GPIO35 dual-mode** — LCD DC shares the SPI MISO line. `DualModePin<const PIN: u8>` flips direction with raw register writes; wrapped by `OutputModeSpiDevice` / `InputModeSpiDevice`.
+- **Shared SPI bus** (both) — LCD and microSD share one SPI peripheral; access must be serialized.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
+- **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2. Synthetic sensor data via `MockSensorGenerator`, keyboard page navigation (digits + `Q`), mouse clicks forwarded as touch events, ~30 FPS pacing. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile cores3 | round-<N> | <W>x<H>`, `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. This is the primary place to iterate on UI changes without flashing.

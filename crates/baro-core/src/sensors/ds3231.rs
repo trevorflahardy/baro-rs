@@ -6,9 +6,7 @@
 //! boot it is read back so the device can keep timestamping sensor data across
 //! power cycles even when offline.
 //!
-//! It is wired to TCA9548A mux channel [`RTC_MUX_CHANNEL`]; callers must route the
-//! mux to that channel (e.g. via the mux `channel()` proxy) before invoking any
-//! method here.
+//! It sits on the shared sensor I2C bus at its fixed address (0x68).
 
 use chrono::DateTime;
 use ds3231_embedded::Error as Ds3231Error;
@@ -16,9 +14,6 @@ use ds3231_embedded::r#async::Ds3231Async;
 use embedded_hal_async::i2c::I2c;
 
 use super::SensorError;
-
-/// I2C multiplexer channel the DS3231 is connected to.
-pub const RTC_MUX_CHANNEL: u8 = 4;
 
 /// Name used in [`SensorError`] values originating from the RTC.
 const RTC_NAME: &str = "DS3231";
@@ -34,7 +29,7 @@ pub struct Ds3231Rtc<I> {
 
 impl<I: I2c> Ds3231Rtc<I> {
     /// Create the RTC wrapper, reading the control register to confirm the
-    /// device responds. The mux must already be routed to [`RTC_MUX_CHANNEL`].
+    /// device responds.
     pub async fn new(i2c: I) -> Result<Self, SensorError> {
         let inner = Ds3231Async::new(i2c)
             .await

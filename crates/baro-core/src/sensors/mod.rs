@@ -14,7 +14,7 @@ pub use bh1750::*;
 #[cfg(feature = "sensor-bmp388")]
 pub use bmp388::*;
 #[cfg(feature = "rtc-ds3231")]
-pub use ds3231::{Ds3231Rtc, RTC_MUX_CHANNEL};
+pub use ds3231::Ds3231Rtc;
 #[cfg(feature = "sensor-scd41")]
 pub use scd41::*;
 #[cfg(feature = "sensor-sht40")]
@@ -36,7 +36,7 @@ extern crate alloc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum I2cFault {
     /// The addressed device did not acknowledge an address or data byte.
-    /// Usually means wrong address, wrong mux channel, or device not powered.
+    /// Usually means wrong address or device not powered.
     NoAck,
     /// Generic bus error (noise, stuck line, clock-stretch timeout, etc.).
     Bus,
@@ -133,12 +133,6 @@ pub enum SensorError {
         op: &'static str,
         fault: I2cFault,
     },
-    #[error("Sensor '{sensor}' mux select failed on channel {channel} ({fault})")]
-    MuxSelect {
-        sensor: &'static str,
-        channel: u8,
-        fault: I2cFault,
-    },
     #[error("Sensor '{sensor}' data not ready (op: {op})")]
     DataNotReady {
         sensor: &'static str,
@@ -175,21 +169,11 @@ impl SensorError {
         }
     }
 
-    /// Build a [`SensorError::MuxSelect`] from any HAL-level I2C error.
-    pub fn mux_select<E: I2cError>(sensor: &'static str, channel: u8, err: &E) -> Self {
-        Self::MuxSelect {
-            sensor,
-            channel,
-            fault: I2cFault::from_err(err),
-        }
-    }
-
     /// Name of the sensor this error belongs to.
     pub const fn sensor(&self) -> &'static str {
         match self {
             Self::Init { sensor, .. }
             | Self::Read { sensor, .. }
-            | Self::MuxSelect { sensor, .. }
             | Self::DataNotReady { sensor, .. }
             | Self::Timeout { sensor, .. }
             | Self::InvalidState { sensor, .. } => sensor,
@@ -216,14 +200,13 @@ pub trait Sensor<const COUNT: usize> {
 // Type-level index markers
 pub struct Idx<const N: usize>;
 
-/// Indexed sensor with compile-time guarantees about storage indices and mux channel.
+/// Indexed sensor with compile-time guarantees about storage indices.
 ///
 /// Generic parameters:
 /// - S: The sensor type implementing Sensor<COUNT>
 /// - START: Starting index in the values array where this sensor's data begins
 /// - COUNT: Number of values this sensor produces
-/// - MUX_CHANNEL: I2C mux channel number (0-7) where this sensor is connected
-pub struct IndexedSensor<S, const START: usize, const COUNT: usize, const MUX_CHANNEL: u8>
+pub struct IndexedSensor<S, const START: usize, const COUNT: usize>
 where
     S: Sensor<COUNT>,
 {
@@ -231,8 +214,7 @@ where
     _marker: PhantomData<Idx<START>>,
 }
 
-impl<S, const START: usize, const COUNT: usize, const MUX_CHANNEL: u8> From<S>
-    for IndexedSensor<S, START, COUNT, MUX_CHANNEL>
+impl<S, const START: usize, const COUNT: usize> From<S> for IndexedSensor<S, START, COUNT>
 where
     S: Sensor<COUNT>,
 {
@@ -241,8 +223,7 @@ where
     }
 }
 
-impl<S, const START: usize, const COUNT: usize, const MUX_CHANNEL: u8>
-    IndexedSensor<S, START, COUNT, MUX_CHANNEL>
+impl<S, const START: usize, const COUNT: usize> IndexedSensor<S, START, COUNT>
 where
     S: Sensor<COUNT>,
 {
@@ -277,12 +258,6 @@ where
     pub const fn reading_index(offset: usize) -> usize {
         START + offset
     }
-
-    /// Get the I2C mux channel number where this sensor is connected.
-    /// This provides compile-time knowledge of sensor location on the mux.
-    pub const fn mux_channel() -> u8 {
-        MUX_CHANNEL
-    }
 }
 
 pub mod indices {
@@ -314,30 +289,26 @@ pub mod indices {
     /// SHT40 sensor configuration:
     /// - Starts at index 0 (temperature)
     /// - Produces 2 values (temperature, humidity)
-    /// - Connected to I2C mux channel 0
     #[cfg(feature = "sensor-sht40")]
-    pub type SHT40Indexed<I> = IndexedSensor<SHT40Sensor<I>, 0, 2, 0>;
+    pub type SHT40Indexed<I> = IndexedSensor<SHT40Sensor<I>, 0, 2>;
 
     /// SCD41 sensor configuration:
     /// - Starts at index 2 (CO2)
     /// - Produces 1 value (CO2 ppm)
-    /// - Connected to I2C mux channel 1
     #[cfg(feature = "sensor-scd41")]
-    pub type SCD41Indexed<I> = IndexedSensor<SCD41Sensor<I>, 2, 1, 1>;
+    pub type SCD41Indexed<I> = IndexedSensor<SCD41Sensor<I>, 2, 1>;
 
     /// BH1750 sensor configuration:
     /// - Starts at index 3 (lux)
     /// - Produces 1 value (lux)
-    /// - Connected to I2C mux channel 2
     #[cfg(feature = "sensor-bh1750")]
-    pub type BH1750Indexed<I> = IndexedSensor<BH1750Sensor<I>, 3, 1, 2>;
+    pub type BH1750Indexed<I> = IndexedSensor<BH1750Sensor<I>, 3, 1>;
 
     /// BMP388 sensor configuration:
     /// - Starts at index 4 (pressure)
     /// - Produces 1 value (pressure in milli-Pascals)
-    /// - Connected to I2C mux channel 3
     #[cfg(feature = "sensor-bmp388")]
-    pub type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1, 3>;
+    pub type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1>;
 
     pub const TEMPERATURE: usize = 0;
     pub const HUMIDITY: usize = 1;
@@ -345,6 +316,12 @@ pub mod indices {
     pub const LUX: usize = 3;
     pub const PRESSURE: usize = 4;
 }
+
+/// Stored fixed-point steps per display unit for most sensors (thousandths).
+const STORED_MILLI_UNITS_PER_UNIT: f32 = 1_000.0;
+
+/// Stored fixed-point steps per hPa: pressure is stored in milli-pascals.
+const STORED_MILLIPASCALS_PER_HPA: f32 = 100_000.0;
 
 /// Sensor type identifier for selecting which sensor data to display
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -385,16 +362,20 @@ impl SensorType {
         }
     }
 
-    /// Short unit string without non-ASCII characters — safe for the
-    /// FONT_6X10 ASCII-only glyph set used by the monitor log.
-    pub const fn ascii_unit(self) -> &'static str {
+    /// Fixed-point steps per display unit in stored samples and rollups.
+    ///
+    /// Readings are stored as `i32` thousandths of the display unit, except
+    /// pressure: the BMP388 driver stores milli-pascals, i.e. 100 000 per hPa.
+    pub const fn stored_units_per_display_unit(self) -> f32 {
         match self {
-            Self::Temperature => "C",
-            Self::Humidity => "%",
-            Self::Co2 => "ppm",
-            Self::Lux => "lux",
-            Self::Pressure => "hPa",
+            Self::Pressure => STORED_MILLIPASCALS_PER_HPA,
+            _ => STORED_MILLI_UNITS_PER_UNIT,
         }
+    }
+
+    /// Convert a stored fixed-point value to the unit shown by [`Self::unit`].
+    pub fn display_value_from_stored(self, stored: i32) -> f32 {
+        stored as f32 / self.stored_units_per_display_unit()
     }
 
     /// Number of fractional digits to render for a compact log line.
@@ -471,3 +452,19 @@ pub use bmp388::BMP388Sensor;
 pub use scd41::SCD41Sensor;
 #[cfg(feature = "sensor-sht40")]
 pub use sht40::SHT40Sensor;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_values_convert_to_display_units() {
+        assert_eq!(
+            SensorType::Temperature.display_value_from_stored(21_500),
+            21.5
+        );
+        // 1013.25 hPa is stored as milli-pascals by the BMP388 driver.
+        let hpa = SensorType::Pressure.display_value_from_stored(101_325_000);
+        assert!((hpa - 1013.25).abs() < 0.01, "{hpa}");
+    }
+}

@@ -7,6 +7,22 @@
 ESP_TARGET  := xtensa-esp32s3-none-elf
 BUILD_STD   := -Z build-std=alloc,core
 
+# Target board: `rev-a` (default, the PCB in hardware/) or `cores3` (the
+# M5Stack CoreS3 SE prototype). Example: `make fw BOARD=cores3`.
+BOARD       ?= rev-a
+ifeq ($(BOARD),cores3)
+FW_FEATURES := --features board-cores3
+else ifeq ($(BOARD),rev-a)
+FW_FEATURES :=
+else
+$(error Unknown BOARD "$(BOARD)"; use rev-a or cores3)
+endif
+FW_ARGS     := --target $(ESP_TARGET) $(BUILD_STD) $(FW_FEATURES)
+
+# Simulated panel for `make sim` / `make sim-shots`: cores3, round-<N> or <W>x<H>.
+PROFILE     ?= round-240
+SHOTS_DIR   := target/sim-shots
+
 # Directory where `make run` / `make run-release` tee their output.
 LOG_DIR     := .logs
 
@@ -17,51 +33,65 @@ LOG_DIR     := .logs
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
-	bash -c 'set -o pipefail; cargo run --target $(ESP_TARGET) $(BUILD_STD) 2>&1 | tee $(LOG_DIR)/firmware-$(shell date +%Y%m%d-%H%M%S).log'
+	bash -c 'set -o pipefail; cargo run $(FW_ARGS) 2>&1 | tee $(LOG_DIR)/firmware-$(shell date +%Y%m%d-%H%M%S).log'
 
 run-release: ## Runs the firmware on the ESP32-S3, teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
-	bash -c 'set -o pipefail; cargo run --target $(ESP_TARGET) $(BUILD_STD) --release 2>&1 | tee $(LOG_DIR)/firmware-release-$(shell date +%Y%m%d-%H%M%S).log'
+	bash -c 'set -o pipefail; cargo run $(FW_ARGS) --release 2>&1 | tee $(LOG_DIR)/firmware-release-$(shell date +%Y%m%d-%H%M%S).log'
 
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)
 # ---------------------------------------------------------------------------
-.PHONY: fw fw-check fw-release fw-clippy
+.PHONY: fw fw-check fw-release fw-clippy fw-check-boards fw-clippy-boards
 
 fw:           ## Build firmware (debug)
-	cargo build --target $(ESP_TARGET) $(BUILD_STD)
+	cargo build $(FW_ARGS)
 
 fw-check:     ## Type-check firmware
-	cargo check --target $(ESP_TARGET) $(BUILD_STD)
+	cargo check $(FW_ARGS)
 
 fw-release:   ## Build firmware (release, LTO)
-	cargo build --target $(ESP_TARGET) $(BUILD_STD) --release
+	cargo build $(FW_ARGS) --release
 
 fw-clippy:    ## Lint firmware
-	cargo clippy --target $(ESP_TARGET) $(BUILD_STD) -- -D warnings
+	cargo clippy $(FW_ARGS) -- -D warnings
+
+fw-check-boards:  ## Type-check firmware for every board
+	$(MAKE) fw-check BOARD=rev-a
+	$(MAKE) fw-check BOARD=cores3
+
+fw-clippy-boards: ## Lint firmware for every board
+	$(MAKE) fw-clippy BOARD=rev-a
+	$(MAKE) fw-clippy BOARD=cores3
 
 # ---------------------------------------------------------------------------
 # Simulator (host / desktop)
 # ---------------------------------------------------------------------------
-.PHONY: sim sim-check sim-clippy
+.PHONY: sim sim-shots sim-check sim-clippy test
 
-sim:          ## Run the desktop simulator
-	cargo run -p baro-simulator
+sim:          ## Run the desktop simulator (PROFILE=cores3|round-<N>|<W>x<H>)
+	cargo run -p baro-simulator -- --profile $(PROFILE)
+
+sim-shots:    ## Render every page of PROFILE to PNGs in target/sim-shots/
+	cargo run -p baro-simulator -- --profile $(PROFILE) --screenshots $(SHOTS_DIR)
 
 sim-check:    ## Type-check the simulator
 	cargo check -p baro-simulator
 
 sim-clippy:   ## Lint the simulator
-	cargo clippy -p baro-simulator -- -D warnings
+	cargo clippy -p baro-simulator --all-targets -- -D warnings
+
+test:         ## Run host unit tests (core + simulator)
+	cargo test -p baro-core -p baro-simulator
 
 # ---------------------------------------------------------------------------
 # Both
 # ---------------------------------------------------------------------------
 .PHONY: check-all clippy-all fmt fmt-check
 
-check-all: fw-check sim-check   ## Type-check firmware + simulator
+check-all: fw-check-boards sim-check   ## Type-check firmware (all boards) + simulator
 
-clippy-all: fw-clippy sim-clippy ## Lint everything
+clippy-all: fw-clippy-boards sim-clippy ## Lint everything
 
 fmt:          ## Format all code
 	cargo fmt --all

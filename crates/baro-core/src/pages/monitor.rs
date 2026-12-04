@@ -3,26 +3,32 @@
 //!
 //! Displays a header with back navigation, current sensor values,
 //! and a scrolling log of raw samples and rollup events.
+//!
+//! On round panels the title sits under the top of the bezel, the live values
+//! are centred lines and the log runs unboxed below them, each line as wide as
+//! the chord at its height.
 
 use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
+use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
+use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{
     PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle,
 };
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::{Alignment, Baseline, Text};
 use heapless::{String as HeaplessString, Vec};
 
+use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, SensorData, StorageEvent, TouchEvent};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, FONT_6X10_CHAR_WIDTH_PX, WHITE};
 
 // ---------------------------------------------------------------------------
@@ -93,6 +99,20 @@ const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
 /// Muted text color
 const COLOR_MUTED_TEXT: Rgb565 = Rgb565::new(18, 36, 18);
 
+/// Title shown in the header
+const PAGE_TITLE: &str = "MONITOR";
+
+/// Extra spacing between lines on round panels, on top of the font height
+const ROUND_LINE_SPACING_PX: u32 = 3;
+
+/// Width of the separator between live values and log on round panels, in
+/// percent of the diameter
+const ROUND_SEPARATOR_WIDTH_PERCENT: u32 = 40;
+
+/// Horizontal span `(left_x, right_limit)` available to a log line at a
+/// baseline y.
+type LineSpan<'a> = &'a dyn Fn(i32) -> (i32, i32);
+
 // ---------------------------------------------------------------------------
 // LogEntry
 // ---------------------------------------------------------------------------
@@ -114,6 +134,8 @@ enum LogEntry {
 
 pub struct MonitorPage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
     log_entries: Vec<LogEntry, MAX_LOG_ENTRIES>,
     /// Latest value per sensor, indexed by position in [`SensorType::ALL`].
     last_values: [Option<f32>; SensorType::ALL.len()],
@@ -121,9 +143,11 @@ pub struct MonitorPage {
 }
 
 impl MonitorPage {
-    pub fn new(bounds: Rectangle) -> Self {
+    /// Create the page for the panel described by `profile`.
+    pub fn new(profile: DisplayProfile) -> Self {
         Self {
-            bounds,
+            bounds: profile.bounds(),
+            round: RoundFrame::new(profile),
             log_entries: Vec::new(),
             last_values: [None; SensorType::ALL.len()],
             dirty: true,
@@ -167,16 +191,40 @@ impl MonitorPage {
             sensor.short_name(),
             sensor.log_precision(),
             value,
-            sensor.ascii_unit(),
+            sensor.unit(),
         );
         buf
     }
 
     fn back_touch_bounds(&self) -> Rectangle {
-        Rectangle::new(
-            self.bounds.top_left,
-            Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-        )
+        match self.round {
+            Some(frame) => frame.header_zone(),
+            None => Rectangle::new(
+                self.bounds.top_left,
+                Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
+            ),
+        }
+    }
+
+    /// Format the live value of the sensor at `index` in [`SensorType::ALL`].
+    fn live_value_text(&self, index: usize, sensor: SensorType) -> HeaplessString<32> {
+        let mut buf = HeaplessString::<32>::new();
+        match self.last_values[index] {
+            Some(value) => {
+                let _ = write!(
+                    buf,
+                    "{}: {:.*}{}",
+                    sensor.short_name(),
+                    sensor.log_precision(),
+                    value,
+                    sensor.unit(),
+                );
+            }
+            None => {
+                let _ = write!(buf, "{}: --", sensor.short_name());
+            }
+        }
+        buf
     }
 
     fn push_log_entry(&mut self, entry: LogEntry) {
@@ -232,7 +280,7 @@ impl MonitorPage {
 
         // Title
         Text::with_alignment(
-            "MONITOR",
+            PAGE_TITLE,
             Point::new(self.bounds.top_left.x + 28, text_y),
             MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
             Alignment::Left,
@@ -253,30 +301,13 @@ impl MonitorPage {
         let usable_width = self.bounds.size.width.saturating_sub(PADDING_X * 2);
         let column_width = (usable_width / SENSOR_COLUMNS as u32) as i32;
 
-        let mut buf = HeaplessString::<32>::new();
         for (idx, sensor) in SensorType::ALL.iter().enumerate() {
             let col = (idx % SENSOR_COLUMNS) as i32;
             let row = (idx / SENSOR_COLUMNS) as i32;
             let cell_x = x + col * column_width;
             let cell_y = y_base + SENSOR_ROW_BASELINE_Y + row * SENSOR_ROW_HEIGHT_PX;
-
-            buf.clear();
-            match self.last_values[idx] {
-                Some(value) => {
-                    let _ = write!(
-                        buf,
-                        "{}: {:.*}{}",
-                        sensor.short_name(),
-                        sensor.log_precision(),
-                        value,
-                        sensor.ascii_unit(),
-                    );
-                }
-                None => {
-                    let _ = write!(buf, "{}: --", sensor.short_name());
-                }
-            }
-            Text::new(&buf, Point::new(cell_x, cell_y), text_style).draw(display)?;
+            let text = self.live_value_text(idx, *sensor);
+            Text::new(&text, Point::new(cell_x, cell_y), text_style).draw(display)?;
         }
 
         // Separator line
@@ -304,29 +335,43 @@ impl MonitorPage {
 
         let left_x = log_area.top_left.x + LOG_TEXT_PADDING_LEFT;
         let right_limit = log_area.top_left.x + log_area.size.width as i32 - LOG_TEXT_PADDING_LEFT;
-        let mut y = log_area.top_left.y + LOG_LINE_HEIGHT;
-        let max_y = log_area.top_left.y + log_area.size.height as i32 - 2;
+        let lines = LogLines {
+            font: &FONT_6X10,
+            line_height: LOG_LINE_HEIGHT,
+            first_baseline: log_area.top_left.y + LOG_LINE_HEIGHT,
+            max_baseline: log_area.top_left.y + log_area.size.height as i32 - 2,
+        };
+        self.draw_log_lines(display, &lines, &|_| (left_x, right_limit))
+    }
 
+    /// Draw log entries, newest first, until the area is full.
+    fn draw_log_lines<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        display: &mut D,
+        lines: &LogLines,
+        span_at: LineSpan<'_>,
+    ) -> Result<(), D::Error> {
+        let mut y = lines.first_baseline;
         for entry in self.log_entries.iter().rev() {
-            if y > max_y {
+            if y > lines.max_baseline {
                 break;
             }
             match entry {
                 LogEntry::Text(message) => {
+                    let (left_x, _) = span_at(y);
                     Text::new(
                         message.as_str(),
                         Point::new(left_x, y),
-                        MonoTextStyle::new(&FONT_6X10, WHITE),
+                        MonoTextStyle::new(lines.font, WHITE),
                     )
                     .draw(display)?;
-                    y += LOG_LINE_HEIGHT;
+                    y += lines.line_height;
                 }
                 LogEntry::Sensor(data) => {
-                    y = Self::draw_sensor_log_entry(display, data, left_x, right_limit, y, max_y)?;
+                    y = Self::draw_sensor_log_entry(display, data, lines, span_at, y)?;
                 }
             }
         }
-
         Ok(())
     }
 
@@ -336,29 +381,31 @@ impl MonitorPage {
     fn draw_sensor_log_entry<D: DrawTarget<Color = Rgb565>>(
         display: &mut D,
         data: &SensorData,
-        left_x: i32,
-        right_limit: i32,
+        lines: &LogLines,
+        span_at: LineSpan<'_>,
         start_y: i32,
-        max_y: i32,
     ) -> Result<i32, D::Error> {
         let mut y = start_y;
+        let (mut left_x, mut right_limit) = span_at(y);
         let mut x = left_x;
         let mut first_on_line = true;
-        let char_w = FONT_6X10_CHAR_WIDTH_PX as i32;
+        let char_w = glyph_advance_px(lines.font);
+        let font = lines.font;
 
         for sensor in SensorType::ALL {
             let Some(value) = sensor.value_from(data) else {
                 continue;
             };
             let segment = Self::format_sensor_segment(*sensor, value);
-            let segment_width = segment.len() as i32 * char_w;
+            let segment_width = segment.chars().count() as i32 * char_w;
             let gap = if first_on_line { 0 } else { LOG_SEGMENT_GAP_PX };
 
             if !first_on_line && x + gap + segment_width > right_limit {
-                y += LOG_LINE_HEIGHT;
-                if y > max_y {
+                y += lines.line_height;
+                if y > lines.max_baseline {
                     return Ok(y);
                 }
+                (left_x, right_limit) = span_at(y);
                 x = left_x;
             } else {
                 x += gap;
@@ -371,16 +418,16 @@ impl MonitorPage {
             Text::new(
                 sensor.short_name(),
                 Point::new(x, y),
-                MonoTextStyle::new(&FONT_6X10, quality_color),
+                MonoTextStyle::new(font, quality_color),
             )
             .draw(display)?;
 
-            // Remainder of the segment (":21.3C") in white for readability.
+            // Remainder of the segment (":21.3°C") in white for readability.
             let remainder = &segment.as_str()[sensor.short_name().len()..];
             Text::new(
                 remainder,
                 Point::new(x + name_width, y),
-                MonoTextStyle::new(&FONT_6X10, WHITE),
+                MonoTextStyle::new(font, WHITE),
             )
             .draw(display)?;
 
@@ -388,7 +435,122 @@ impl MonitorPage {
             first_on_line = false;
         }
 
-        Ok(y + LOG_LINE_HEIGHT)
+        Ok(y + lines.line_height)
+    }
+}
+
+/// Vertical metrics of the log feed.
+struct LogLines {
+    font: &'static MonoFont<'static>,
+    line_height: i32,
+    first_baseline: i32,
+    max_baseline: i32,
+}
+
+/// Horizontal advance of one glyph in `font`.
+fn glyph_advance_px(font: &MonoFont<'_>) -> i32 {
+    (font.character_size.width + font.character_spacing) as i32
+}
+
+// ---------------------------------------------------------------------------
+// Round layout
+// ---------------------------------------------------------------------------
+
+impl MonitorPage {
+    fn draw_round<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        display: &mut D,
+        frame: &RoundFrame,
+    ) -> Result<(), D::Error> {
+        frame.draw_background(display)?;
+        frame.draw_title(display, PAGE_TITLE, true, COLOR_HEADER_TEXT)?;
+        let log_top = self.draw_round_live_values(display, frame)?;
+        self.draw_round_log(display, frame, log_top)
+    }
+
+    /// Centred live values, one sensor per line, name coloured by quality.
+    /// Returns the y below the separator, where the log starts.
+    fn draw_round_live_values<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        display: &mut D,
+        frame: &RoundFrame,
+    ) -> Result<i32, D::Error> {
+        let font = frame.caption_font();
+        let line_height = (font.character_size.height + ROUND_LINE_SPACING_PX) as i32;
+        let mut y = frame.content_top() + line_height / 2;
+        for (idx, sensor) in SensorType::ALL.iter().enumerate() {
+            let text = self.live_value_text(idx, *sensor);
+            let name_color = self.last_values[idx].map_or(COLOR_MUTED_TEXT, |value| {
+                QualityLevel::assess(*sensor, value).foreground_color()
+            });
+            Self::draw_centered_two_tone(
+                display,
+                font,
+                &text,
+                sensor.short_name().len(),
+                name_color,
+                Point::new(frame.center().x, y),
+            )?;
+            y += line_height;
+        }
+
+        let separator_width = frame.diameter() * ROUND_SEPARATOR_WIDTH_PERCENT / 100;
+        let separator_y = y - line_height / 2 + ROUND_LINE_SPACING_PX as i32;
+        Rectangle::new(
+            Point::new(frame.center().x - (separator_width / 2) as i32, separator_y),
+            Size::new(separator_width, 1),
+        )
+        .into_styled(PrimitiveStyle::with_fill(COLOR_MUTED_TEXT))
+        .draw(display)?;
+        Ok(separator_y + ROUND_LINE_SPACING_PX as i32)
+    }
+
+    /// Draw `text` centred on `center` (vertically by its middle), the first
+    /// `split` bytes in `head_color` and the rest in white.
+    fn draw_centered_two_tone<D: DrawTarget<Color = Rgb565>>(
+        display: &mut D,
+        font: &MonoFont<'_>,
+        text: &str,
+        split: usize,
+        head_color: Rgb565,
+        center: Point,
+    ) -> Result<(), D::Error> {
+        let advance = glyph_advance_px(font);
+        let width = text.chars().count() as i32 * advance;
+        let left = center.x - width / 2;
+        let (head, tail) = text.split_at(split.min(text.len()));
+        let style_for = |color| MonoTextStyle::new(font, color);
+        let position = Point::new(left, center.y);
+        let tail_position = position + Point::new(head.chars().count() as i32 * advance, 0);
+        Text::with_baseline(head, position, style_for(head_color), Baseline::Middle)
+            .draw(display)?;
+        Text::with_baseline(tail, tail_position, style_for(WHITE), Baseline::Middle)
+            .draw(display)?;
+        Ok(())
+    }
+
+    /// The log, unboxed, each line spanning the chord at its height.
+    fn draw_round_log<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        display: &mut D,
+        frame: &RoundFrame,
+        top_y: i32,
+    ) -> Result<(), D::Error> {
+        let font = frame.detail_font();
+        let line_height = (font.character_size.height + ROUND_LINE_SPACING_PX) as i32;
+        let glyph_height = font.character_size.height;
+        let lines = LogLines {
+            font,
+            line_height,
+            first_baseline: top_y + line_height,
+            max_baseline: frame.content_bottom(),
+        };
+        // A line's glyphs sit above its baseline, so test the chord over them.
+        let span_at = |baseline: i32| {
+            let band = frame.band(baseline - glyph_height as i32, glyph_height);
+            (band.top_left.x, band.top_left.x + band.size.width as i32)
+        };
+        self.draw_log_lines(display, &lines, &span_at)
     }
 }
 
@@ -482,6 +644,10 @@ impl Drawable for MonitorPage {
     fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
+        }
+
+        if let Some(frame) = self.round {
+            return self.draw_round(display, &frame);
         }
 
         display.clear(COLOR_BACKGROUND)?;

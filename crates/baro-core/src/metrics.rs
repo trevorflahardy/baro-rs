@@ -192,12 +192,4 @@ impl QualityLevel {
             Self::Bad => "CRITICAL",
         }
     }
-
-    /// Banner icon prefix character
-    pub const fn status_icon(self) -> &'static str {
-        match self {
-            Self::Excellent | Self::Good => "●",
-            Self::Poor | Self::Bad => "▲",
-        }
-    }
 }

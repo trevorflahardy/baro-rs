@@ -3,6 +3,8 @@
 //! This module provides spacing constants, padding utilities, and layout
 //! helpers to maintain visual consistency throughout the UI.
 
+use crate::display_profile::COMPACT_MAX_CONTENT_WIDTH_PX;
+
 // ============================================================================
 // Spacing
 // ============================================================================
@@ -212,16 +214,6 @@ impl Padding {
 }
 
 // ============================================================================
-// Display Dimensions
-// ============================================================================
-
-/// Physical display width in pixels (M5Stack CoreS3 SE ILI9342C)
-pub const DISPLAY_WIDTH_PX: u16 = 320;
-
-/// Physical display height in pixels (M5Stack CoreS3 SE ILI9342C)
-pub const DISPLAY_HEIGHT_PX: u16 = 240;
-
-// ============================================================================
 // Font Metrics
 // ============================================================================
 
@@ -236,3 +228,45 @@ pub const FONT_6X10_LINE_HEIGHT_PX: u32 = 12;
 
 /// Character height for FONT_10X20 in pixels
 pub const FONT_10X20_CHAR_HEIGHT_PX: u32 = 20;
+
+// ============================================================================
+// Adaptive Layout
+// ============================================================================
+
+/// Pages narrower than this use their compact arrangement: tighter paddings,
+/// short labels, stacked rows. The same width at which a
+/// [`DisplayProfile`](crate::display_profile::DisplayProfile) becomes compact.
+pub const COMPACT_LAYOUT_MAX_WIDTH_PX: u32 = COMPACT_MAX_CONTENT_WIDTH_PX;
+
+/// Whether a page `width_px` wide should use its compact arrangement.
+pub const fn is_compact_width(width_px: u32) -> bool {
+    width_px < COMPACT_LAYOUT_MAX_WIDTH_PX
+}
+
+/// `percent` of `total_px`, but never more than `max_px`.
+///
+/// Used for bars (headers, footers) that keep their designed height on
+/// regular panels and shrink with the page on small ones.
+pub const fn proportional_height(total_px: u32, percent: u32, max_px: u32) -> u32 {
+    let share = total_px * percent / 100;
+    if share < max_px { share } else { max_px }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_width_threshold() {
+        assert!(is_compact_width(169));
+        assert!(!is_compact_width(COMPACT_LAYOUT_MAX_WIDTH_PX));
+        assert!(!is_compact_width(320));
+    }
+
+    #[test]
+    fn proportional_height_is_capped() {
+        assert_eq!(proportional_height(240, 17, 40), 40);
+        assert_eq!(proportional_height(169, 17, 40), 28);
+        assert_eq!(proportional_height(320, 17, 40), 40);
+    }
+}

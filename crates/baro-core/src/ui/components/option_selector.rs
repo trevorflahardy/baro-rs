@@ -4,13 +4,20 @@
 //! Displays a titled section with option cards, each showing a radio button,
 //! label, and subtitle. Exactly one option is selected at a time.
 //!
+//! An option is chosen when the finger lifts, not when it lands, and only if
+//! the finger stayed put: a press that turns into a drag is a scroll, so the
+//! cards can be dragged to scroll the page they sit on.
+//!
+//! On round panels ([`OptionSelector::with_round_frame`]) the cards follow
+//! the chord at their height, and title and text are centred.
+//!
 //! # Usage
 //! ```ignore
 //! let mut selector = OptionSelector::<2>::new(Point::new(8, 20), 304, "Temperature Unit", 0);
 //! selector.add_option("Celsius", "Metric (°C)");
 //! selector.add_option("Fahrenheit", "Imperial (°F)");
 //!
-//! // In touch handler — returns Some(index) when selection changes:
+//! // In touch handler — returns Some(index) on the release that changes it:
 //! if let Some(new_index) = selector.handle_touch(event) {
 //!     // Map index to your enum/action
 //! }
@@ -18,7 +25,7 @@
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
+use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{
@@ -29,6 +36,7 @@ use heapless::Vec;
 
 use crate::ui::Drawable;
 use crate::ui::core::{DirtyRegion, TouchEvent};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_FOREGROUND, WHITE};
 
 // ---------------------------------------------------------------------------
@@ -56,6 +64,27 @@ const TITLE_HEIGHT_PX: u32 = 14;
 /// Horizontal inset for the title text from the selector origin
 const TITLE_INSET_X: i32 = 4;
 
+/// Baseline of the title below the selector origin
+const TITLE_BASELINE_PX: i32 = 10;
+
+/// Gap between the card's left edge and the radio button centre
+const RADIO_INSET_X: i32 = 16;
+
+/// Gap between the radio button and the label
+const LABEL_GAP_X: i32 = 10;
+
+/// Baseline of the label below the card top
+const LABEL_BASELINE_PX: i32 = 14;
+
+/// Baseline distance from the label to the subtitle
+const SUBTITLE_OFFSET_PX: i32 = 12;
+
+/// Gap below a round section title, before the first card
+const ROUND_TITLE_GAP_PX: u32 = 6;
+
+/// Movement after a press beyond which the touch is a scroll, not a tap
+const TAP_SLOP_PX: u32 = 8;
+
 // ---------------------------------------------------------------------------
 // Colors
 // ---------------------------------------------------------------------------
@@ -74,6 +103,10 @@ const COLOR_MUTED_TEXT: Rgb565 = Rgb565::new(18, 36, 18);
 
 /// Muted text for subtitles on selected (accent) cards
 const COLOR_SELECTED_SUBTITLE: Rgb565 = Rgb565::new(20, 40, 20);
+
+/// Subtitle on selected cards of round panels: dark on the accent, because
+/// the centred subtitle is the only text left on the card besides the label
+const COLOR_ROUND_SELECTED_SUBTITLE: Rgb565 = Rgb565::new(2, 14, 4);
 
 // ---------------------------------------------------------------------------
 // SelectOption
@@ -105,6 +138,10 @@ pub struct OptionSelector<const N: usize> {
     options: Vec<SelectOption, N>,
     selected: usize,
     pressed: Option<usize>,
+    /// Where the current press landed, to tell a tap from a drag.
+    press_point: Option<Point>,
+    /// Set on round panels: chord-following cards and centred text.
+    round: Option<RoundFrame>,
     dirty: bool,
 }
 
@@ -127,8 +164,16 @@ impl<const N: usize> OptionSelector<N> {
             options: Vec::new(),
             selected,
             pressed: None,
+            press_point: None,
+            round: None,
             dirty: true,
         }
+    }
+
+    /// Lay the selector out for a round panel.
+    pub fn with_round_frame(mut self, frame: RoundFrame) -> Self {
+        self.round = Some(frame);
+        self
     }
 
     /// Add an option with a label and subtitle.
@@ -176,15 +221,27 @@ impl<const N: usize> OptionSelector<N> {
     pub fn total_height(&self) -> u32 {
         let n = self.options.len() as u32;
         if n == 0 {
-            return TITLE_HEIGHT_PX;
+            return self.title_height();
         }
-        TITLE_HEIGHT_PX + n * OPTION_CARD_HEIGHT_PX + (n - 1) * OPTION_CARD_GAP_PX
+        self.title_height() + n * self.card_height() + (n - 1) * OPTION_CARD_GAP_PX
+    }
+
+    fn title_height(&self) -> u32 {
+        match self.round {
+            Some(frame) => frame.caption_font().character_size.height + ROUND_TITLE_GAP_PX,
+            None => TITLE_HEIGHT_PX,
+        }
+    }
+
+    fn card_height(&self) -> u32 {
+        self.round
+            .map_or(OPTION_CARD_HEIGHT_PX, |frame| frame.two_line_row_height())
     }
 
     /// Handle a touch event.
     ///
-    /// Returns `Some(index)` if the selection **changed** (a previously
-    /// unselected option was tapped). Returns `None` otherwise.
+    /// Returns `Some(index)` on the release that **changed** the selection (a
+    /// tap on a previously unselected option). Returns `None` otherwise.
     ///
     /// Even when `None` is returned, the internal `pressed` state may have
     /// changed — check [`is_dirty`](Drawable::is_dirty) to decide whether a
@@ -193,36 +250,48 @@ impl<const N: usize> OptionSelector<N> {
         match event {
             TouchEvent::Press(point) => {
                 let pt = point.to_point();
-                for i in 0..self.options.len() {
-                    if self.option_bounds(i).contains(pt) {
-                        self.pressed = Some(i);
-                        self.dirty = true;
-                        if i != self.selected {
-                            self.selected = i;
-                            return Some(i);
-                        }
-                        // Tapped already-selected option — show press feedback only.
-                        return None;
-                    }
+                self.press_point = Some(pt);
+                // Remember the press without redrawing: the display manager
+                // treats a press that changes the page as a completed tap and
+                // drops that gesture's release, which completes the choice.
+                self.pressed =
+                    (0..self.options.len()).find(|&i| self.option_bounds(i).contains(pt));
+                None
+            }
+            TouchEvent::Drag(point) => {
+                if self.moved_beyond_tap_slop(point.to_point()) {
+                    // The user is scrolling, not choosing.
+                    self.set_pressed(None);
                 }
                 None
             }
             TouchEvent::Release(_) => {
-                if self.pressed.is_some() {
-                    self.pressed = None;
-                    self.dirty = true;
+                let tapped = self.pressed;
+                self.set_pressed(None);
+                self.press_point = None;
+                match tapped {
+                    Some(i) if i != self.selected => {
+                        self.selected = i;
+                        Some(i)
+                    }
+                    _ => None,
                 }
-                None
-            }
-            TouchEvent::Drag(_) => {
-                // Clear pressed state on drag (user is scrolling).
-                if self.pressed.is_some() {
-                    self.pressed = None;
-                    self.dirty = true;
-                }
-                None
             }
         }
+    }
+
+    fn set_pressed(&mut self, pressed: Option<usize>) {
+        if self.pressed != pressed {
+            self.pressed = pressed;
+            self.dirty = true;
+        }
+    }
+
+    fn moved_beyond_tap_slop(&self, point: Point) -> bool {
+        self.press_point.is_none_or(|start| {
+            let delta = point - start;
+            delta.x.unsigned_abs() > TAP_SLOP_PX || delta.y.unsigned_abs() > TAP_SLOP_PX
+        })
     }
 
     // -----------------------------------------------------------------------
@@ -231,12 +300,16 @@ impl<const N: usize> OptionSelector<N> {
 
     /// Screen-space bounds of the option card at `index`.
     fn option_bounds(&self, index: usize) -> Rectangle {
-        let cards_y = self.origin.y + TITLE_HEIGHT_PX as i32;
-        let y = cards_y + (index as u32 * (OPTION_CARD_HEIGHT_PX + OPTION_CARD_GAP_PX)) as i32;
-        Rectangle::new(
-            Point::new(self.origin.x, y),
-            Size::new(self.width, OPTION_CARD_HEIGHT_PX),
-        )
+        let card_height = self.card_height();
+        let cards_y = self.origin.y + self.title_height() as i32;
+        let y = cards_y + (index as u32 * (card_height + OPTION_CARD_GAP_PX)) as i32;
+        match self.round {
+            Some(frame) => frame.row(y, card_height),
+            None => Rectangle::new(
+                Point::new(self.origin.x, y),
+                Size::new(self.width, card_height),
+            ),
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -258,6 +331,11 @@ impl<const N: usize> OptionSelector<N> {
             (false, true) => COLOR_PRESSED,
             (false, false) => COLOR_FOREGROUND,
         };
+        let subtitle_color = if is_selected {
+            COLOR_SELECTED_SUBTITLE
+        } else {
+            COLOR_MUTED_TEXT
+        };
 
         RoundedRectangle::with_equal_corners(
             card_bounds,
@@ -266,8 +344,33 @@ impl<const N: usize> OptionSelector<N> {
         .into_styled(PrimitiveStyle::with_fill(bg_color))
         .draw(display)?;
 
+        if let Some(frame) = self.round {
+            // The accent fill marks the choice; centred text has no room
+            // for a radio button on the narrow chords.
+            let (label_center, subtitle_center) = frame.two_line_row_centers(card_bounds);
+            RoundFrame::draw_centered(
+                display,
+                &option.label,
+                label_center,
+                frame.caption_font(),
+                WHITE,
+            )?;
+            let round_subtitle_color = if is_selected {
+                COLOR_ROUND_SELECTED_SUBTITLE
+            } else {
+                COLOR_MUTED_TEXT
+            };
+            return RoundFrame::draw_centered(
+                display,
+                &option.subtitle,
+                subtitle_center,
+                frame.detail_font(),
+                round_subtitle_color,
+            );
+        }
+
         // Radio button
-        let radio_x = card_bounds.top_left.x + 16;
+        let radio_x = card_bounds.top_left.x + RADIO_INSET_X;
         let radio_y = card_bounds.top_left.y + (OPTION_CARD_HEIGHT_PX / 2) as i32;
 
         // Outer circle
@@ -300,8 +403,8 @@ impl<const N: usize> OptionSelector<N> {
         }
 
         // Label
-        let label_x = radio_x + (RADIO_OUTER_DIAMETER / 2) as i32 + 10;
-        let label_y = card_bounds.top_left.y + 14;
+        let label_x = radio_x + (RADIO_OUTER_DIAMETER / 2) as i32 + LABEL_GAP_X;
+        let label_y = card_bounds.top_left.y + LABEL_BASELINE_PX;
         Text::with_alignment(
             &option.label,
             Point::new(label_x, label_y),
@@ -311,19 +414,38 @@ impl<const N: usize> OptionSelector<N> {
         .draw(display)?;
 
         // Subtitle
-        let subtitle_color = if is_selected {
-            COLOR_SELECTED_SUBTITLE
-        } else {
-            COLOR_MUTED_TEXT
-        };
         Text::with_alignment(
             &option.subtitle,
-            Point::new(label_x, label_y + 12),
+            Point::new(label_x, label_y + SUBTITLE_OFFSET_PX),
             MonoTextStyle::new(&FONT_6X10, subtitle_color),
             Alignment::Left,
         )
         .draw(display)?;
 
+        Ok(())
+    }
+}
+
+impl<const N: usize> OptionSelector<N> {
+    fn draw_title<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+        if let Some(frame) = self.round {
+            let font = frame.caption_font();
+            let center = Point::new(
+                frame.center().x,
+                self.origin.y + (font.character_size.height / 2) as i32,
+            );
+            return RoundFrame::draw_centered(display, &self.title, center, font, WHITE);
+        }
+        Text::with_alignment(
+            &self.title,
+            Point::new(
+                self.origin.x + TITLE_INSET_X,
+                self.origin.y + TITLE_BASELINE_PX,
+            ),
+            MonoTextStyle::new(&FONT_6X10, WHITE),
+            Alignment::Left,
+        )
+        .draw(display)?;
         Ok(())
     }
 }
@@ -334,14 +456,7 @@ impl<const N: usize> OptionSelector<N> {
 
 impl<const N: usize> Drawable for OptionSelector<N> {
     fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
-        // Title
-        Text::with_alignment(
-            &self.title,
-            Point::new(self.origin.x + TITLE_INSET_X, self.origin.y + 10),
-            MonoTextStyle::new(&FONT_6X10, WHITE),
-            Alignment::Left,
-        )
-        .draw(display)?;
+        self.draw_title(display)?;
 
         // Option cards
         for (i, option) in self.options.iter().enumerate() {
@@ -376,5 +491,53 @@ impl<const N: usize> Drawable for OptionSelector<N> {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::core::TouchPoint;
+
+    const CARD_X: u16 = 40;
+    const FIRST_CARD_Y: u16 = (TITLE_HEIGHT_PX + OPTION_CARD_HEIGHT_PX / 2) as u16;
+    const SECOND_CARD_Y: u16 = FIRST_CARD_Y + (OPTION_CARD_HEIGHT_PX + OPTION_CARD_GAP_PX) as u16;
+
+    fn selector() -> OptionSelector<2> {
+        let mut selector = OptionSelector::<2>::new(Point::zero(), 200, "Unit", 0);
+        selector.add_option("Celsius", "Metric");
+        selector.add_option("Fahrenheit", "Imperial");
+        selector
+    }
+
+    #[test]
+    fn selection_changes_on_release_not_press() {
+        let mut selector = selector();
+        let at = TouchPoint::new(CARD_X, SECOND_CARD_Y);
+        assert_eq!(selector.handle_touch(TouchEvent::Press(at)), None);
+        assert_eq!(selector.selected(), 0);
+        assert_eq!(selector.handle_touch(TouchEvent::Release(at)), Some(1));
+        assert_eq!(selector.selected(), 1);
+    }
+
+    #[test]
+    fn dragging_a_card_scrolls_instead_of_selecting() {
+        let mut selector = selector();
+        let start = TouchPoint::new(CARD_X, SECOND_CARD_Y);
+        let moved = TouchPoint::new(CARD_X, SECOND_CARD_Y - FIRST_CARD_Y);
+        selector.handle_touch(TouchEvent::Press(start));
+        selector.handle_touch(TouchEvent::Drag(moved));
+        assert_eq!(selector.handle_touch(TouchEvent::Release(moved)), None);
+        assert_eq!(selector.selected(), 0);
+    }
+
+    #[test]
+    fn small_jitter_still_counts_as_a_tap() {
+        let mut selector = selector();
+        let start = TouchPoint::new(CARD_X, SECOND_CARD_Y);
+        let jitter = TouchPoint::new(CARD_X + 2, SECOND_CARD_Y + 2);
+        selector.handle_touch(TouchEvent::Press(start));
+        selector.handle_touch(TouchEvent::Drag(jitter));
+        assert_eq!(selector.handle_touch(TouchEvent::Release(jitter)), Some(1));
     }
 }
