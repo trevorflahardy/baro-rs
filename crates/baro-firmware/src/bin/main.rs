@@ -31,7 +31,7 @@ use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::{clock::CpuClock, timer::timg::TimerGroup};
+use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config as WifiConfig, Interface, Password, Ssid, WifiController,
@@ -54,9 +54,6 @@ const INTERNAL_HEAP_BYTES: usize = 74_000;
 
 /// Sockets available to the network stack.
 const NET_SOCKET_COUNT: usize = 8;
-
-/// Seed for the network stack's local port / sequence randomisation.
-const NET_STACK_SEED: u64 = 1024;
 
 /// How often the link state is checked while waiting for it to come up.
 const LINK_POLL_INTERVAL_MS: u64 = 1000;
@@ -172,7 +169,10 @@ async fn setup_network_stack(
 ) -> &'static embassy_net::Stack<'static> {
     let resources = NET_RESOURCES.init(StackResources::new());
     let net_config = EmbassyNetConfig::dhcpv4(Default::default());
-    let (stack, runner) = embassy_net::new(interface, net_config, resources, NET_STACK_SEED);
+    // Local ports and sequence numbers must not be predictable.
+    let rng = Rng::new();
+    let seed = u64::from(rng.random()) << u32::BITS | u64::from(rng.random());
+    let (stack, runner) = embassy_net::new(interface, net_config, resources, seed);
 
     static STACK: StaticCell<embassy_net::Stack<'static>> = StaticCell::new();
     let stack_ref = STACK.init(stack);
