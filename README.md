@@ -1,6 +1,6 @@
 # baro-rs
 
-[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-ESP32--S3-blue.svg)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg)](LICENSE)
 
@@ -74,21 +74,34 @@ A fully functional environmental monitoring device that:
 
 ### Current Hardware Support
 
-#### Primary Board
-- **M5Stack CoreS3 SE** (ESP32-S3 dual-core Xtensa LX7)
-  - 320×240 ILI9342C RGB565 LCD (SPI)
-  - MicroSD card slot (SPI)
-  - Internal I²C bus (GPIO12 SDA, GPIO11 SCL)
-  - Capacitive touch screen (FT6336U)
-  - AXP2101 PMIC for power management
-  - AW9523 GPIO expander
-  - 8MB PSRAM
+#### Boards
 
-#### Active Sensors
-- **SHT40** (I²C) — temperature and humidity with high accuracy
+| Board | Build | Display | Touch | Notes |
+|-------|-------|---------|-------|-------|
+| **Rev A main board** ([`hardware/`](hardware/)) | `make fw` (default) | 1.28" round 240×240 GC9A01 (SPI) | CST816S | ESP32-S3-WROOM-1-N16R8, microSD, LiPo with battery sense |
+| **M5Stack CoreS3 SE** prototype | `make fw BOARD=cores3` | 320×240 ILI9342C (SPI) | FT6336U | AXP2101 PMIC, AW9523 expander; sensors behind a TCA9548A set to pass-through |
 
-#### Supported Peripherals
-- **TCA9548A** I²C multiplexer for sensor expansion (up to 8 channels)
+Everything board-specific (pins, display controller, touch chip, power) lives in
+`crates/baro-firmware/src/board/`; the rest of the firmware and all of
+`baro-core` are board-agnostic. Rev A has not been run on real hardware yet.
+
+#### Sensors (one shared I²C bus, no multiplexer)
+
+| Device | Address | Measures |
+|--------|---------|----------|
+| SHT40  | 0x44 | temperature, humidity |
+| SCD41  | 0x62 | CO₂ |
+| BH1750 | 0x23 | illuminance |
+| BMP388 | 0x76 | pressure |
+| DS3231 | 0x68 | real-time clock (time source only) |
+
+#### Displays
+
+The UI is resolution independent: a `DisplayProfile` describes the panel's
+size and shape (rectangular or round), pages lay themselves out inside the
+bounds they are given, and small panels get the single-reading dial as their
+home page. Adding a panel means adding a profile and a board module, not
+touching the pages.
 
 ---
 
@@ -151,12 +164,17 @@ crates/
 │       └── ui/                # Layout system, components, styling
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
-│       ├── app_state/         # Hardware init, concrete sensor state
-│       ├── dual_mode_pin.rs   # GPIO register manipulation
+│       ├── app_state/         # Concrete sensor state
+│       ├── board/             # Per-board bring-up (rev A, CoreS3 prototype)
+│       ├── drivers/           # Small device drivers (CST816S touch)
+│       ├── ntp.rs             # NTP time sync
 │       └── bin/main.rs        # Firmware entry point
 └── baro-simulator/   # Desktop simulator (SDL2 window)
     └── src/
-        └── main.rs            # SDL2 event loop with mock sensors
+        ├── main.rs            # CLI entry point
+        ├── interactive.rs     # SDL2 event loop
+        ├── screenshots.rs     # Headless PNG rendering
+        └── mock.rs            # Synthetic sensor data
 ```
 
 - **baro-core** — `#![no_std]` library containing all platform-agnostic logic.
@@ -200,29 +218,40 @@ same `baro-core` pages inside an SDL2 window using
 # Install SDL2 (macOS)
 brew install sdl2
 
-# Run the simulator
+# Run the simulator (rev A round panel by default)
 make sim
-# or: cargo run -p baro-simulator
+make sim PROFILE=cores3      # 320x240 CoreS3 panel
+make sim PROFILE=round-360   # any round panel: round-<N>
+make sim PROFILE=480x320     # any rectangular panel: <W>x<H>
+
+# Render every page of a profile to PNGs in target/sim-shots/
+make sim-shots PROFILE=round-240
 ```
 
 ### Key Bindings
 
-| Key | Page              |
-|-----|-------------------|
-| 1   | Home              |
-| 2   | Temperature trend |
-| 3   | Humidity trend    |
-| 4   | CO₂ trend         |
-| 5   | Settings          |
-| 6   | WiFi status       |
-| Q   | Quit              |
+| Key | Page                                   |
+|-----|----------------------------------------|
+| 1   | Home (the dial on small panels)        |
+| 2   | Temperature trend                      |
+| 3   | Humidity trend                         |
+| 4   | CO₂ trend                              |
+| 5   | Lux trend                              |
+| 0   | Pressure trend                         |
+| 6   | Settings                               |
+| 7   | WiFi status                            |
+| 8   | Home grid                              |
+| 9   | Monitor                                |
+| D   | Dial home                              |
+| Q   | Quit                                   |
 
-Mouse clicks are forwarded as touch events.
+Mouse press, drag and release are forwarded as touch events. On round
+profiles the area hidden by the bezel is hatched and ignores clicks.
 
 ### What It Simulates
 
-- Page rendering at 320×240 Rgb565 (scaled 2× on-screen)
-- Sinusoidal mock sensor data (temperature, humidity, CO₂)
+- Page rendering for any display profile, Rgb565 (scaled 2× on-screen)
+- Deterministic mock sensor data for every sensor
 - Trend pages pre-loaded with synthetic history
 - Touch-based navigation between pages
 
@@ -239,10 +268,10 @@ Mouse clicks are forwarded as touch events.
 
 ### Prerequisites
 
-1. **Rust toolchain** (1.88+) with `xtensa` target support (ESP channel)
+1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.100.0.0 via `espup`)
 2. **espflash** for flashing firmware
 3. **SDL2** for the desktop simulator (`brew install sdl2`)
-4. **M5Stack CoreS3 SE** board (for firmware deployment)
+4. A **rev A board** or an **M5Stack CoreS3 SE** (for firmware deployment)
 5. MicroSD card (16GB recommended, FAT32 formatted)
 
 ### Building
@@ -257,11 +286,13 @@ make fw-check          # Type-check firmware
 make fw                # Build firmware (debug)
 make fw-release        # Build firmware (release, LTO)
 make fw-clippy         # Lint firmware
+make fw BOARD=cores3   # Any fw target for the CoreS3 SE prototype
 
 # --- Simulator (desktop) ---
 make sim-check         # Type-check simulator
 make sim               # Run the desktop simulator
 make sim-clippy        # Lint simulator
+make test              # Host unit tests (core + simulator)
 
 # --- Both ---
 make check-all         # Type-check everything
@@ -390,7 +421,7 @@ Built with:
 
 **Active Development** — Core functionality complete, actively expanding features and sensor support.
 
-**Hardware tested**: M5Stack CoreS3 SE
+**Hardware tested**: M5Stack CoreS3 SE (rev A board designed, not yet built)
 **Current sensor count**: 1 (SHT40)
 **Target sensor count**: 20+
 

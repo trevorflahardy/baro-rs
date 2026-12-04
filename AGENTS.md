@@ -19,13 +19,21 @@ All contributors are expected to treat this as production-grade embedded Rust.
 
 ## Target Hardware
 
-### Primary Board
-- **M5Stack CoreS3 SE**
-  - ESP32-S3 (dual-core Xtensa LX7)
-  - SPI LCD display
+### Boards
+- **Rev A main board** (`hardware/`, the default build)
+  - ESP32-S3-WROOM-1-N16R8 (dual-core Xtensa LX7)
+  - Round 240×240 GC9A01 SPI LCD with CST816S touch
   - SPI microSD card
+  - One I²C bus (`SDA = GPIO8`, `SCL = GPIO9`) for every sensor, the RTC and touch; no multiplexer
+  - LiPo battery with a sense divider on GPIO4
+- **M5Stack CoreS3 SE** prototype (`BOARD=cores3`)
+  - 320×240 ILI9342C SPI LCD, SPI microSD card
   - Internal I²C bus (`intSDA = GPIO12`, `intSCL = GPIO11`)
   - Onboard peripherals (AW9523 GPIO expander, PMIC, etc.)
+
+Board differences are confined to `crates/baro-firmware/src/board/`. UI code
+must never assume a display size or shape: lay out from the bounds and
+`DisplayProfile` a page is given.
 
 ### Initial Sensors
 - **SHT40** (I²C) – temperature & humidity
