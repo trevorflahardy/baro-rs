@@ -110,7 +110,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_graphics::mono_font::ascii::FONT_10X20;
+    use embedded_graphics::mono_font::iso_8859_1::FONT_10X20;
 
     #[test]
     fn text_size_scales_linearly() {

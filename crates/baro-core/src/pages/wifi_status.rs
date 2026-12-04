@@ -22,6 +22,10 @@
 //! │                                      │
 //! └──────────────────────────────────────┘
 //! ```
+//!
+//! On round panels the header bar becomes a centred title under the top of
+//! the bezel, and the body is centred in the widest band that clears the
+//! bezel over the content area.
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::geometry::{Point, Size};
@@ -32,8 +36,10 @@ use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 extern crate alloc;
 use alloc::boxed::Box;
 
+use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
 use crate::ui::core::{Action, Drawable, PageId, TouchEvent};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 use crate::ui::{
     Alignment as UiAlignment, Button, ButtonVariant, ColorPalette, Container, Direction, Element,
@@ -66,6 +72,14 @@ const BUTTON_SPACER_PX: u32 = 8;
 /// Horizontal room kept free beside body text (both sides together); text
 /// that does not fit the remaining width is set one size smaller.
 const BODY_TEXT_MARGIN_PX: u32 = 8;
+
+/// Brand line shown in the header.
+const HEADER_TITLE: &str = "AIR AROUND YOU";
+
+/// Status accent on round panels: a gauge-style arc over the bottom of the
+/// bezel, centred on 6 o'clock (angles clockwise from 3 o'clock).
+const ROUND_STATUS_RIM_START_DEG: f32 = 60.0;
+const ROUND_STATUS_RIM_SWEEP_DEG: f32 = 60.0;
 
 /// Grid icon square size in the header.
 const GRID_ICON_SQUARE_PX: u32 = 6;
@@ -146,16 +160,21 @@ impl WifiState {
 /// centering. Icons (grid, wifi) are drawn as overlays.
 pub struct WifiStatusPage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
     state: WifiState,
     root: Container<2>,
     dirty: bool,
 }
 
 impl WifiStatusPage {
-    /// Create the page in the given initial state, laid out inside `bounds`.
-    pub fn new(bounds: Rectangle, state: WifiState) -> Self {
+    /// Create the page in the given initial state for the panel described
+    /// by `profile`.
+    pub fn new(profile: DisplayProfile, state: WifiState) -> Self {
+        let bounds = profile.bounds();
         let mut page = Self {
             bounds,
+            round: RoundFrame::new(profile),
             state,
             root: Container::new(bounds, Direction::Vertical),
             dirty: true,
@@ -182,16 +201,36 @@ impl WifiStatusPage {
 
     /// Rebuild the root container tree for the current state.
     fn rebuild_layout(&mut self) {
-        let bounds = self.bounds;
+        // Round panels draw the header as a title on the bezel, so the
+        // container holds only the body, in the band clear of the bezel.
+        let bounds = match self.round {
+            Some(frame) => frame.band(
+                frame.content_top(),
+                (frame.content_bottom() - frame.content_top()) as u32,
+            ),
+            None => self.bounds,
+        };
 
         let mut root =
             Container::<2>::new(bounds, Direction::Vertical).with_alignment(UiAlignment::Stretch);
+        if self.round.is_none() {
+            let _ = root.add_child(
+                Element::container(Self::header(bounds)),
+                SizeConstraint::Fixed(HEADER_HEIGHT_PX),
+            );
+        }
+        let body = self.body(bounds);
+        let _ = root.add_child(Element::container(body), SizeConstraint::Grow(1));
 
-        // ── Header row ──────────────────────────────────────────────────
-        let header_text = TextComponent::auto("AIR AROUND YOU", TextSize::Medium)
+        self.root = root;
+    }
+
+    /// Header bar with the brand line (rectangular panels).
+    fn header(bounds: Rectangle) -> Container<MAX_CONTAINER_CHILDREN> {
+        let header_text = TextComponent::auto(HEADER_TITLE, TextSize::Medium)
             .with_style(Style::new().with_foreground(COLOR_HEADER_TEXT));
 
-        let header = Container::<MAX_CONTAINER_CHILDREN>::new(
+        Container::<MAX_CONTAINER_CHILDREN>::new(
             Rectangle::new(
                 bounds.top_left,
                 Size::new(bounds.size.width, HEADER_HEIGHT_PX),
@@ -207,13 +246,11 @@ impl WifiStatusPage {
             0,
             HEADER_LEFT_PADDING_PX,
         ))
-        .with_child(Element::Text(Box::new(header_text)), SizeConstraint::Fit);
+        .with_child(Element::Text(Box::new(header_text)), SizeConstraint::Fit)
+    }
 
-        let _ = root.add_child(
-            Element::container(header),
-            SizeConstraint::Fixed(HEADER_HEIGHT_PX),
-        );
-
+    /// Status, title, subtitle and (in the error state) the button, centred.
+    fn body(&self, bounds: Rectangle) -> Container<MAX_CONTAINER_CHILDREN> {
         // ── Body content (vertically centred in remaining space) ─────────
         // Use full page bounds (not Rectangle::zero()) so that intermediate
         // layout passes give children realistic widths.  The root container
@@ -239,8 +276,14 @@ impl WifiStatusPage {
             .with_style(Style::new().with_foreground(WHITE));
         let _ = body.add_child(Element::Text(Box::new(title)), SizeConstraint::Fit);
 
-        // Subtitle
-        let subtitle = fitted(self.state.subtitle(), TextSize::Small)
+        // Subtitle: one size up on large round panels, where the smallest
+        // font is lost in the empty circle.
+        let subtitle_size = if self.round.is_some_and(|frame| frame.is_large()) {
+            TextSize::Medium
+        } else {
+            TextSize::Small
+        };
+        let subtitle = fitted(self.state.subtitle(), subtitle_size)
             .with_style(Style::new().with_foreground(COLOR_TEXT_MUTED));
         let _ = body.add_child(Element::Text(Box::new(subtitle)), SizeConstraint::Fit);
 
@@ -268,9 +311,7 @@ impl WifiStatusPage {
             );
         }
 
-        let _ = root.add_child(Element::container(body), SizeConstraint::Grow(1));
-
-        self.root = root;
+        body
     }
 
     // -- icon overlays -----------------------------------------------------
@@ -367,6 +408,18 @@ impl Drawable for WifiStatusPage {
     fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
+        }
+
+        if let Some(frame) = self.round {
+            frame.draw_background(display)?;
+            frame.draw_title(display, HEADER_TITLE, false, COLOR_HEADER_TEXT)?;
+            frame.draw_gauge_rim(
+                display,
+                ROUND_STATUS_RIM_START_DEG,
+                ROUND_STATUS_RIM_SWEEP_DEG,
+                self.state.accent_color(),
+            )?;
+            return self.root.draw(display);
         }
 
         // Full-screen dark background

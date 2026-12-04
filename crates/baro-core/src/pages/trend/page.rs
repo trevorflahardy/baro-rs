@@ -2,14 +2,15 @@
 
 use alloc::vec::Vec;
 use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::ascii::FONT_10X20;
-use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
+use embedded_graphics::mono_font::iso_8859_1::FONT_10X20;
+use embedded_graphics::mono_font::{MonoTextStyle, iso_8859_1::FONT_6X10};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use heapless::Vec as HeaplessVec;
 
+use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
 use crate::pages::Page;
 use crate::sensors::SensorType;
@@ -20,6 +21,7 @@ use crate::ui::components::graph::{
     GridConfig, HorizontalGridLines, LabelFormatter, LineStyle, SeriesStyle, XAxisConfig,
 };
 use crate::ui::core::{Action, DirtyRegion, PageEvent, PageId, TouchEvent};
+use crate::ui::round::RoundFrame;
 use crate::ui::{Container, Direction, Drawable, Padding, Style, WHITE};
 
 use core::fmt::Write;
@@ -42,27 +44,30 @@ use super::constants::{
 };
 use super::data::TrendDataBuffer;
 use super::layout::{StatText, choose_header_text, stat_text, text_width_px};
+use super::round::{GRAPH_BOTTOM_PERCENT, GRAPH_TOP_PERCENT, STATS_TOP_PERCENT};
 use super::stats::TrendStats;
 
 /// Trend page displaying time-series graph and statistics
 pub struct TrendPage {
     bounds: Rectangle,
-    sensor: SensorType,
-    window: TimeWindow,
-    data_buffer: TrendDataBuffer,
+    /// Set on round panels, which use the layout in [`super::round`].
+    round: Option<RoundFrame>,
+    pub(super) sensor: SensorType,
+    pub(super) window: TimeWindow,
+    pub(super) data_buffer: TrendDataBuffer,
     dirty: bool,
 
     // Layout sections
     header_bounds: Rectangle,
     graph_bounds: Rectangle,
-    stats_bounds: Rectangle,
+    pub(super) stats_bounds: Rectangle,
 
     // Custom graph component
     graph: Graph<1, MAX_DATA_POINTS>,
 
     // Cached state
-    stats: TrendStats,
-    current_quality: QualityLevel,
+    pub(super) stats: TrendStats,
+    pub(super) current_quality: QualityLevel,
     current_timestamp: u32,
 
     // Flag to track if initial data has been requested
@@ -70,8 +75,59 @@ pub struct TrendPage {
 }
 
 impl TrendPage {
-    /// Create a new trend page for a specific sensor and time window
-    pub fn new(bounds: Rectangle, sensor: SensorType, window: TimeWindow) -> Self {
+    /// Create a trend page for `sensor` over `window`, laid out for the panel
+    /// described by `profile`.
+    pub fn new(profile: DisplayProfile, sensor: SensorType, window: TimeWindow) -> Self {
+        let bounds = profile.bounds();
+        let round = RoundFrame::new(profile);
+        let (header_bounds, graph_bounds, stats_bounds) = match round {
+            Some(frame) => Self::round_sections(&frame),
+            None => Self::rect_sections(bounds),
+        };
+
+        let axis_font = round.map_or(&FONT_6X10, |frame| frame.detail_font());
+
+        // Create graph with default configuration matching image design
+        let mut graph = Graph::new(graph_bounds)
+            .with_background(QualityLevel::Good.background_color())
+            .with_grid(GridConfig {
+                vertical_lines: None,
+                horizontal_lines: Some(HorizontalGridLines {
+                    count: 3,
+                    color: FAINT_GRAY,
+                    width: 1,
+                    style: LineStyle::Solid,
+                }),
+            })
+            .with_x_axis(XAxisConfig {
+                label_count: 3,
+                label_formatter: LabelFormatter::TimeOffset { now_label: "NOW" },
+                label_style: MonoTextStyle::new(axis_font, LIGHT_GRAY),
+                show_axis_line: false,
+            });
+
+        let _ = graph.add_series(DataSeries::new());
+
+        Self {
+            bounds,
+            round,
+            sensor,
+            window,
+            data_buffer: TrendDataBuffer::new(sensor),
+            dirty: true,
+            header_bounds,
+            graph_bounds,
+            stats_bounds,
+            graph,
+            stats: TrendStats::default(),
+            current_quality: QualityLevel::Good,
+            current_timestamp: 0,
+            initial_data_loaded: false,
+        }
+    }
+
+    /// Header, graph and stats sections stacked in a rectangular page.
+    fn rect_sections(bounds: Rectangle) -> (Rectangle, Rectangle, Rectangle) {
         let header_height =
             proportional_height(bounds.size.height, HEADER_HEIGHT_PERCENT, HEADER_HEIGHT_PX);
         let stats_height =
@@ -97,42 +153,20 @@ impl TrendPage {
             Size::new(bounds.size.width, stats_height),
         );
 
-        // Create graph with default configuration matching image design
-        let mut graph = Graph::new(graph_bounds)
-            .with_background(QualityLevel::Good.background_color())
-            .with_grid(GridConfig {
-                vertical_lines: None,
-                horizontal_lines: Some(HorizontalGridLines {
-                    count: 3,
-                    color: FAINT_GRAY,
-                    width: 1,
-                    style: LineStyle::Solid,
-                }),
-            })
-            .with_x_axis(XAxisConfig {
-                label_count: 3,
-                label_formatter: LabelFormatter::TimeOffset { now_label: "NOW" },
-                label_style: MonoTextStyle::new(&FONT_6X10, LIGHT_GRAY),
-                show_axis_line: false,
-            });
+        (header_bounds, graph_bounds, stats_bounds)
+    }
 
-        let _ = graph.add_series(DataSeries::new());
-
-        Self {
-            bounds,
-            sensor,
-            window,
-            data_buffer: TrendDataBuffer::new(sensor),
-            dirty: true,
-            header_bounds,
-            graph_bounds,
-            stats_bounds,
-            graph,
-            stats: TrendStats::default(),
-            current_quality: QualityLevel::Good,
-            current_timestamp: 0,
-            initial_data_loaded: false,
-        }
+    /// Sections of the round layout: the top cap (back), the graph in the
+    /// bezel-safe band across the middle, and the stats below it.
+    fn round_sections(frame: &RoundFrame) -> (Rectangle, Rectangle, Rectangle) {
+        let graph_top = frame.y_at(GRAPH_TOP_PERCENT);
+        let graph_bottom = frame.y_at(GRAPH_BOTTOM_PERCENT);
+        let stats_top = frame.y_at(STATS_TOP_PERCENT);
+        (
+            frame.header_zone(),
+            frame.band(graph_top, (graph_bottom - graph_top) as u32),
+            frame.band(stats_top, (frame.content_bottom() - stats_top) as u32),
+        )
     }
 
     /// Load historical data into the trend page buffer
@@ -164,7 +198,10 @@ impl TrendPage {
 
         // Assess quality based on average value
         if self.stats.count > 0 {
-            self.current_quality = QualityLevel::assess(self.sensor, self.stats.avg_f32());
+            self.current_quality = QualityLevel::assess(
+                self.sensor,
+                self.sensor.display_value_from_stored(self.stats.avg),
+            );
         }
     }
 
@@ -185,8 +222,12 @@ impl TrendPage {
         rounded_span.clamp(chunk_secs, window_secs)
     }
 
-    /// Back button touch bounds (top-left of header).
+    /// Back button touch bounds: top-left of the header, or the whole top
+    /// cap on round panels.
     fn back_touch_bounds(&self) -> Rectangle {
+        if self.round.is_some() {
+            return self.header_bounds;
+        }
         Rectangle::new(
             self.header_bounds.top_left,
             Size::new(BACK_TOUCH_WIDTH_PX, self.header_bounds.size.height),
@@ -306,7 +347,7 @@ impl TrendPage {
     }
 
     /// Draw the graph using custom graph library
-    fn draw_graph<D>(&mut self, display: &mut D) -> Result<(), D::Error>
+    pub(super) fn draw_graph<D>(&mut self, display: &mut D) -> Result<(), D::Error>
     where
         D: DrawTarget<Color = Rgb565>,
     {
@@ -393,7 +434,7 @@ impl TrendPage {
         let mut series_points = Vec::with_capacity(data.len());
         for (ts, value) in data.iter() {
             let relative_ts = ts.saturating_sub(window_start) as f32;
-            let value_f32 = TrendStats::to_float(*value);
+            let value_f32 = self.sensor.display_value_from_stored(*value);
             let point = DataPoint::new(relative_ts, value_f32);
             series_points.push(point);
         }
@@ -401,9 +442,12 @@ impl TrendPage {
         let _ = self.graph.set_series_points(0, &series_points);
         let _ = self.graph.set_x_bounds(0.0, effective_window_secs as f32);
 
-        // Set current value display if we have data
-        if let Some((_, current_value)) = self.data_buffer.points.back() {
-            let value_f32 = TrendStats::to_float(*current_value);
+        // Set current value display if we have data. Round panels show the
+        // value above the graph instead.
+        if let Some((_, current_value)) = self.data_buffer.points.back()
+            && self.round.is_none()
+        {
+            let value_f32 = self.sensor.display_value_from_stored(*current_value);
             let mut label = String::new();
             let _ = write!(&mut label, "{}", self.sensor.unit());
 
@@ -442,9 +486,9 @@ impl TrendPage {
         let section_width = self.stats_bounds.size.width / 3;
         let unit = self.sensor.unit();
         let stats = [
-            ("Avg", self.stats.avg_f32()),
-            ("Min", self.stats.min_f32()),
-            ("Max", self.stats.max_f32()),
+            ("Avg", self.sensor.display_value_from_stored(self.stats.avg)),
+            ("Min", self.sensor.display_value_from_stored(self.stats.min)),
+            ("Max", self.sensor.display_value_from_stored(self.stats.max)),
         ];
 
         for (column, (label, value)) in stats.into_iter().enumerate() {
@@ -598,6 +642,10 @@ impl Page for TrendPage {
         &mut self,
         display: &mut D,
     ) -> Result<(), D::Error> {
+        if let Some(frame) = self.round {
+            return self.draw_round(display, &frame);
+        }
+
         // Clear background with quality-based color
         self.bounds
             .into_styled(PrimitiveStyle::with_fill(

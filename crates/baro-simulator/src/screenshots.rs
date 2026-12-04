@@ -113,8 +113,8 @@ pub fn run(profile: &NamedProfile, scale: u32, dir: &Path) -> Result<(), Simulat
 fn build_shot(simulator: &mut Simulator, shot: &Shot) -> Result<PageWrapper, SimulatorError> {
     match shot {
         Shot::Wifi(state) => {
-            let bounds = simulator.profile().content_bounds();
-            let mut page = PageWrapper::WifiStatus(Box::new(WifiStatusPage::new(bounds, *state)));
+            let profile = simulator.profile();
+            let mut page = PageWrapper::WifiStatus(Box::new(WifiStatusPage::new(profile, *state)));
             simulator.prepare(&mut page);
             Ok(page)
         }

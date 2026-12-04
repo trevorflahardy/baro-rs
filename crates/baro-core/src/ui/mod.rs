@@ -52,6 +52,7 @@ pub mod components;
 pub mod core;
 pub mod elements;
 pub mod layouts;
+pub mod round;
 pub mod scaled;
 pub mod styling;
 
@@ -68,6 +69,7 @@ pub use layouts::{
     Alignment, Container, Direction, MainAxisAlignment, ScrollDirection, ScrollableContainer,
     SizeConstraint,
 };
+pub use round::RoundFrame;
 pub use styling::{
     BorderRadius, ButtonVariant, ColorPalette, FONT_6X10_CHAR_HEIGHT_PX, FONT_6X10_CHAR_WIDTH_PX,
     FONT_6X10_LINE_HEIGHT_PX, FONT_10X20_CHAR_HEIGHT_PX, Padding, Spacing, Style, Theme, WHITE,

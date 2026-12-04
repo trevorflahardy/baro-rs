@@ -90,6 +90,24 @@ pub(super) fn stat_text(label: &str, value: f32, unit: &str, column_width_px: u3
     }
 }
 
+/// Value line of a stacked statistic in a column `column_width_px` wide, set
+/// in a font advancing `glyph_advance_px` per character. The unit is dropped
+/// when it does not fit.
+pub(super) fn stacked_stat_value(
+    value: f32,
+    precision: usize,
+    unit: &str,
+    column_width_px: u32,
+    glyph_advance_px: u32,
+) -> String {
+    let with_unit = format!("{value:.precision$}{unit}");
+    if with_unit.chars().count() as u32 * glyph_advance_px <= column_width_px {
+        with_unit
+    } else {
+        format!("{value:.precision$}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +169,20 @@ mod tests {
                 label: String::from("Max"),
                 value: String::from("1012.4"),
             }
+        );
+    }
+
+    #[test]
+    fn stacked_value_drops_the_unit_when_narrow() {
+        const ADVANCE_PX: u32 = 6;
+        assert_eq!(stacked_stat_value(50.46, 1, "%", 60, ADVANCE_PX), "50.5%");
+        assert_eq!(
+            stacked_stat_value(1006.84, 1, "hPa", 50, ADVANCE_PX),
+            "1006.8"
+        );
+        assert_eq!(
+            stacked_stat_value(708.0, 0, "ppm", 50, ADVANCE_PX),
+            "708ppm"
         );
     }
 }

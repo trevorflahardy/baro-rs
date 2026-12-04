@@ -7,12 +7,17 @@
 //!
 //! When any sensor reaches `Bad` quality, an alert overlay appears
 //! that must be manually dismissed (with a 5-minute per-sensor cooldown).
+//!
+//! On round panels the title sits under the top of the bezel, banner and
+//! rows are centred and as wide as the chord at their height, the scroll
+//! position is an arc on the right of the bezel and the settings gear moves
+//! to the bottom cap.
 
 use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_10X20};
+use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{
@@ -20,13 +25,18 @@ use embedded_graphics::primitives::{
 };
 use embedded_graphics::text::{Alignment, Text};
 
+use super::status_icon::{
+    STATUS_ICON_GAP_PX, STATUS_ICON_SIZE_PX, draw_status_icon, needs_attention,
+};
 use crate::config::TemperatureUnit;
+use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::core::{Action, Drawable, PageEvent, PageId, TouchEvent, TouchPoint, Touchable};
 use crate::ui::layouts::scrollable::{ScrollDirection, ScrollableContainer};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 
 // ---------------------------------------------------------------------------
@@ -65,6 +75,22 @@ const ALERT_COOLDOWN_SECS: u64 = 300;
 
 /// Width/height of the settings gear icon touch target
 const SETTINGS_TOUCH_WIDTH: u32 = 44;
+
+/// Title shown in the header
+const PAGE_TITLE: &str = "AIR AROUND YOU";
+
+/// Settings affordance (a gear stand-in)
+const SETTINGS_GLYPH: &str = "*";
+
+/// Shift of a row's value right of centre, balancing the quality bar
+const VALUE_OFFSET_BESIDE_BAR_PX: i32 = 10;
+
+/// The 6x10 capitals end one row above the baseline; the status icon is
+/// centred on the capitals, not on the baseline
+const CAPITALS_BASELINE_GAP_PX: i32 = 1;
+
+/// Width of one 6x10 glyph, for centring the banner's status line
+const BANNER_GLYPH_ADVANCE_PX: i32 = 6;
 
 /// Pill corner radius
 const PILL_CORNER_RADIUS: u32 = 4;
@@ -205,11 +231,15 @@ impl SensorRow {
     }
 
     /// Draw the row at the given bounds
+    ///
+    /// Narrow rows (round panels) leave out the quality bar and centre the
+    /// value.
     fn draw<D: DrawTarget<Color = Rgb565>>(
         &self,
         display: &mut D,
         bounds: Rectangle,
         temperature_unit: TemperatureUnit,
+        show_quality_bar: bool,
     ) -> Result<(), D::Error> {
         // Row background
         RoundedRectangle::with_equal_corners(
@@ -224,15 +254,13 @@ impl SensorRow {
 
         // Alert indicator for Poor/Bad
         let label_x = bounds.top_left.x + 10;
-        if self.quality.sort_key() <= 1 {
+        if needs_attention(self.quality) {
             // Poor or Bad — show alert triangle
-            Text::with_alignment(
-                self.quality.status_icon(),
-                Point::new(label_x, row_center_y),
-                MonoTextStyle::new(&FONT_6X10, self.quality.foreground_color()),
-                Alignment::Left,
-            )
-            .draw(display)?;
+            let icon_center = Point::new(
+                label_x + (STATUS_ICON_SIZE_PX / 2) as i32,
+                bounds.center().y,
+            );
+            draw_status_icon(display, self.quality, icon_center)?;
         }
 
         // Sensor label
@@ -267,7 +295,12 @@ impl SensorRow {
                 }
             };
 
-            let val_x = bounds.top_left.x + (bounds.size.width / 2) as i32 + 10;
+            let offset_x = if show_quality_bar {
+                VALUE_OFFSET_BESIDE_BAR_PX
+            } else {
+                0
+            };
+            let val_x = bounds.top_left.x + (bounds.size.width / 2) as i32 + offset_x;
             Text::with_alignment(
                 &buf,
                 Point::new(val_x, row_center_y),
@@ -285,7 +318,9 @@ impl SensorRow {
         let bar_y = bounds.top_left.y + (bounds.size.height / 2) as i32
             - (QUALITY_BAR_SEG_HEIGHT / 2) as i32;
 
-        self.draw_quality_bar(display, bar_x, bar_y)?;
+        if show_quality_bar {
+            self.draw_quality_bar(display, bar_x, bar_y)?;
+        }
 
         // Quality text label
         Text::with_alignment(
@@ -363,28 +398,17 @@ impl StatusBanner {
             ))
             .draw(display)?;
 
-        // Main status line: "● ALL GOOD" or "▲ POOR — CO2"
+        // Main status line: "(dot) ALL GOOD" or "(triangle) POOR - CO2"
         let mut status_buf = heapless::String::<32>::new();
-        let _ = write!(
-            status_buf,
-            "{} {}",
-            self.overall_quality.status_icon(),
-            self.overall_quality.status_text()
-        );
+        let _ = write!(status_buf, "{}", self.overall_quality.status_text());
 
-        if self.overall_quality.sort_key() <= 1 && !self.worst_sensor_name.is_empty() {
+        if needs_attention(self.overall_quality) && !self.worst_sensor_name.is_empty() {
             let _ = write!(status_buf, " - {}", self.worst_sensor_name);
         }
 
         let center_x = bounds.top_left.x + (bounds.size.width / 2) as i32;
         let line1_y = bounds.top_left.y + 18;
-        Text::with_alignment(
-            &status_buf,
-            Point::new(center_x, line1_y),
-            MonoTextStyle::new(&FONT_6X10, self.overall_quality.foreground_color()),
-            Alignment::Center,
-        )
-        .draw(display)?;
+        self.draw_status_line(display, &status_buf, center_x, line1_y)?;
 
         // Subtitle
         let line2_y = line1_y + 16;
@@ -414,6 +438,33 @@ impl StatusBanner {
             .draw(display)?;
         }
 
+        Ok(())
+    }
+
+    /// Draw the status icon followed by `text`, the pair centred on
+    /// `center_x`, the text sitting on `baseline_y`.
+    fn draw_status_line<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        display: &mut D,
+        text: &str,
+        center_x: i32,
+        baseline_y: i32,
+    ) -> Result<(), D::Error> {
+        let icon_width = STATUS_ICON_SIZE_PX as i32 + STATUS_ICON_GAP_PX;
+        let text_width = text.chars().count() as i32 * BANNER_GLYPH_ADVANCE_PX;
+        let left = center_x - (icon_width + text_width) / 2;
+        let icon_center = Point::new(
+            left + (STATUS_ICON_SIZE_PX / 2) as i32,
+            baseline_y - (STATUS_ICON_SIZE_PX / 2) as i32 - CAPITALS_BASELINE_GAP_PX,
+        );
+        draw_status_icon(display, self.overall_quality, icon_center)?;
+        Text::with_alignment(
+            text,
+            Point::new(left + icon_width, baseline_y),
+            MonoTextStyle::new(&FONT_6X10, self.overall_quality.foreground_color()),
+            Alignment::Left,
+        )
+        .draw(display)?;
         Ok(())
     }
 }
@@ -613,6 +664,10 @@ const DRAG_THRESHOLD_PX: i32 = 8;
 /// Home page showing status banner and priority-sorted sensor list.
 pub struct HomePage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
+    banner_bounds: Rectangle,
+    list_viewport: Rectangle,
     banner: StatusBanner,
     rows: [SensorRow; MAX_HOME_SENSORS],
     row_count: usize,
@@ -633,7 +688,10 @@ pub struct HomePage {
 }
 
 impl HomePage {
-    pub fn new(bounds: Rectangle) -> Self {
+    /// Create the page for the panel described by `profile`.
+    pub fn new(profile: DisplayProfile) -> Self {
+        let bounds = profile.bounds();
+        let round = RoundFrame::new(profile);
         let rows = [
             SensorRow::new(DEFAULT_SENSORS[0]),
             SensorRow::new(DEFAULT_SENSORS[1]),
@@ -645,16 +703,25 @@ impl HomePage {
             SensorRow::new(SensorType::Temperature),
         ];
 
-        let settings_touch_bounds = Rectangle::new(
-            Point::new(
-                bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
-                bounds.top_left.y,
+        let settings_touch_bounds = match round {
+            Some(frame) => frame.footer_zone(),
+            None => Rectangle::new(
+                Point::new(
+                    bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
+                    bounds.top_left.y,
+                ),
+                Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
             ),
-            Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-        );
+        };
 
         let row_count = 5;
-        let list_viewport = Self::list_viewport(bounds);
+        let (banner_bounds, list_viewport) = match round {
+            Some(frame) => Self::round_sections(&frame),
+            None => (
+                Self::rect_banner_bounds(bounds),
+                Self::rect_list_viewport(bounds),
+            ),
+        };
         let content_height = Self::content_height(list_viewport, row_count);
         let scroll = ScrollableContainer::new(
             list_viewport,
@@ -664,6 +731,9 @@ impl HomePage {
 
         Self {
             bounds,
+            round,
+            banner_bounds,
+            list_viewport,
             banner: StatusBanner::new(),
             rows,
             row_count,
@@ -713,8 +783,31 @@ impl HomePage {
         }
     }
 
+    /// Banner below the header on rectangular panels.
+    fn rect_banner_bounds(bounds: Rectangle) -> Rectangle {
+        Rectangle::new(
+            Point::new(
+                bounds.top_left.x + LIST_PADDING_X as i32,
+                bounds.top_left.y + BANNER_Y_OFFSET as i32,
+            ),
+            Size::new(
+                bounds.size.width.saturating_sub(LIST_PADDING_X * 2),
+                BANNER_HEIGHT_PX,
+            ),
+        )
+    }
+
+    /// Banner and list viewport on round panels: the banner opens the
+    /// content area, and the list fills the full-width strip below it (rows
+    /// themselves are narrowed to the chord).
+    fn round_sections(frame: &RoundFrame) -> (Rectangle, Rectangle) {
+        let banner = frame.row(frame.content_top(), BANNER_HEIGHT_PX);
+        let list_top = frame.content_top() + (BANNER_HEIGHT_PX + ROW_GAP_PX) as i32;
+        (banner, frame.strip(list_top, frame.content_bottom()))
+    }
+
     /// Calculate the viewport rectangle for the scrollable sensor list
-    fn list_viewport(bounds: Rectangle) -> Rectangle {
+    fn rect_list_viewport(bounds: Rectangle) -> Rectangle {
         let x = bounds.top_left.x + LIST_PADDING_X as i32;
         let y = bounds.top_left.y + LIST_Y_OFFSET as i32;
         let width = bounds.size.width.saturating_sub(LIST_PADDING_X * 2);
@@ -764,13 +857,16 @@ impl HomePage {
 
     /// Calculate the screen-space bounds for a row, accounting for scroll offset
     fn row_screen_bounds(&self, visual_index: usize) -> Rectangle {
-        let viewport = Self::list_viewport(self.bounds);
+        let viewport = self.list_viewport;
         let scroll_y = self.scroll.scroll_offset().y;
         let width = viewport.size.width;
         let row_height = Self::row_height(viewport, self.row_count);
 
         let content_y = (visual_index as u32 * (row_height + ROW_GAP_PX)) as i32;
         let screen_y = viewport.top_left.y + content_y - scroll_y;
+        if let Some(frame) = self.round {
+            return frame.row(screen_y, row_height);
+        }
 
         Rectangle::new(
             Point::new(viewport.top_left.x, screen_y),
@@ -780,7 +876,7 @@ impl HomePage {
 
     /// Check if a row at the given visual index is visible in the viewport
     fn is_row_visible(&self, visual_index: usize) -> bool {
-        let viewport = Self::list_viewport(self.bounds);
+        let viewport = self.list_viewport;
         let screen_bounds = self.row_screen_bounds(visual_index);
 
         let row_top = screen_bounds.top_left.y;
@@ -824,7 +920,7 @@ impl HomePage {
 
         // Title
         Text::with_alignment(
-            "AIR AROUND YOU",
+            PAGE_TITLE,
             Point::new(
                 self.bounds.top_left.x + 36,
                 self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32,
@@ -838,7 +934,7 @@ impl HomePage {
         let gear_x = self.bounds.top_left.x + self.bounds.size.width as i32 - 24;
         let gear_y = self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32;
         Text::with_alignment(
-            "*",
+            SETTINGS_GLYPH,
             Point::new(gear_x, gear_y),
             MonoTextStyle::new(&FONT_10X20, COLOR_HEADER_TEXT),
             Alignment::Center,
@@ -855,6 +951,9 @@ impl HomePage {
     ) -> Result<(), D::Error> {
         if !self.scroll.can_scroll_vertical() {
             return Ok(());
+        }
+        if let Some(frame) = self.round {
+            return frame.draw_scroll_rim(display, &self.scroll);
         }
 
         // Delegate to the ScrollableContainer's draw which renders scrollbars
@@ -908,7 +1007,7 @@ impl Page for HomePage {
                 self.is_dragging = false;
 
                 // Check if press is in the list viewport area
-                let viewport = Self::list_viewport(self.bounds);
+                let viewport = self.list_viewport;
                 if viewport.contains(pt) {
                     // Record which row was pressed (don't navigate yet)
                     for visual_idx in 0..self.row_count {
@@ -940,7 +1039,7 @@ impl Page for HomePage {
                     }
                 }
 
-                let viewport = Self::list_viewport(self.bounds);
+                let viewport = self.list_viewport;
                 if viewport.contains(point.to_point()) || self.scroll.scroll_offset().y != 0 {
                     self.scroll.handle_touch(event);
                     self.dirty = true;
@@ -995,7 +1094,7 @@ impl Page for HomePage {
                     .check_trigger(&self.rows, self.row_count, data.timestamp);
 
                 // Update scroll content size in case row_count changed
-                let viewport = Self::list_viewport(self.bounds);
+                let viewport = self.list_viewport;
                 let content_height = Self::content_height(viewport, self.row_count);
                 self.scroll
                     .set_content_size(Size::new(viewport.size.width, content_height));
@@ -1049,33 +1148,36 @@ impl Drawable for HomePage {
             return Ok(());
         }
 
-        display.clear(COLOR_BACKGROUND)?;
-
-        // Header
-        self.draw_header(display)?;
+        match self.round {
+            Some(frame) => {
+                frame.draw_background(display)?;
+                frame.draw_title(display, PAGE_TITLE, false, COLOR_HEADER_TEXT)?;
+                frame.draw_footer_label(display, SETTINGS_GLYPH, COLOR_HEADER_TEXT)?;
+            }
+            None => {
+                display.clear(COLOR_BACKGROUND)?;
+                self.draw_header(display)?;
+            }
+        }
 
         // Status banner
-        let banner_rect = Rectangle::new(
-            Point::new(
-                self.bounds.top_left.x + LIST_PADDING_X as i32,
-                self.bounds.top_left.y + BANNER_Y_OFFSET as i32,
-            ),
-            Size::new(
-                self.bounds.size.width.saturating_sub(LIST_PADDING_X * 2),
-                BANNER_HEIGHT_PX,
-            ),
-        );
-        self.banner.draw(display, banner_rect)?;
+        self.banner.draw(display, self.banner_bounds)?;
 
         // Sensor rows (sorted, with scroll offset, clipped to viewport)
-        let mut list_area = display.clipped(&Self::list_viewport(self.bounds));
+        let mut list_area = display.clipped(&self.list_viewport);
         for visual_idx in 0..self.row_count {
             if !self.is_row_visible(visual_idx) {
                 continue;
             }
             let data_idx = self.sort_order[visual_idx];
             let row_rect = self.row_screen_bounds(visual_idx);
-            self.rows[data_idx].draw(&mut list_area, row_rect, self.temperature_unit)?;
+            let show_quality_bar = self.round.is_none();
+            self.rows[data_idx].draw(
+                &mut list_area,
+                row_rect,
+                self.temperature_unit,
+                show_quality_bar,
+            )?;
         }
 
         // Scrollbar indicator

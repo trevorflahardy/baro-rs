@@ -317,6 +317,12 @@ pub mod indices {
     pub const PRESSURE: usize = 4;
 }
 
+/// Stored fixed-point steps per display unit for most sensors (thousandths).
+const STORED_MILLI_UNITS_PER_UNIT: f32 = 1_000.0;
+
+/// Stored fixed-point steps per hPa: pressure is stored in milli-pascals.
+const STORED_MILLIPASCALS_PER_HPA: f32 = 100_000.0;
+
 /// Sensor type identifier for selecting which sensor data to display
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SensorType {
@@ -356,16 +362,20 @@ impl SensorType {
         }
     }
 
-    /// Short unit string without non-ASCII characters — safe for the
-    /// FONT_6X10 ASCII-only glyph set used by the monitor log.
-    pub const fn ascii_unit(self) -> &'static str {
+    /// Fixed-point steps per display unit in stored samples and rollups.
+    ///
+    /// Readings are stored as `i32` thousandths of the display unit, except
+    /// pressure: the BMP388 driver stores milli-pascals, i.e. 100 000 per hPa.
+    pub const fn stored_units_per_display_unit(self) -> f32 {
         match self {
-            Self::Temperature => "C",
-            Self::Humidity => "%",
-            Self::Co2 => "ppm",
-            Self::Lux => "lux",
-            Self::Pressure => "hPa",
+            Self::Pressure => STORED_MILLIPASCALS_PER_HPA,
+            _ => STORED_MILLI_UNITS_PER_UNIT,
         }
+    }
+
+    /// Convert a stored fixed-point value to the unit shown by [`Self::unit`].
+    pub fn display_value_from_stored(self, stored: i32) -> f32 {
+        stored as f32 / self.stored_units_per_display_unit()
     }
 
     /// Number of fractional digits to render for a compact log line.
@@ -442,3 +452,19 @@ pub use bmp388::BMP388Sensor;
 pub use scd41::SCD41Sensor;
 #[cfg(feature = "sensor-sht40")]
 pub use sht40::SHT40Sensor;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_values_convert_to_display_units() {
+        assert_eq!(
+            SensorType::Temperature.display_value_from_stored(21_500),
+            21.5
+        );
+        // 1013.25 hPa is stored as milli-pascals by the BMP388 driver.
+        let hpa = SensorType::Pressure.display_value_from_stored(101_325_000);
+        assert!((hpa - 1013.25).abs() < 0.01, "{hpa}");
+    }
+}

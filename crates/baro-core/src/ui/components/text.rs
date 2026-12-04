@@ -4,7 +4,7 @@
 use crate::ui::core::{DirtyRegion, Drawable};
 use crate::ui::styling::Style;
 use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::{MonoFont, MonoTextStyle, ascii::FONT_6X10};
+use embedded_graphics::mono_font::{MonoFont, MonoTextStyle, iso_8859_1::FONT_6X10};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
@@ -26,9 +26,9 @@ pub enum TextSize {
 impl TextSize {
     pub fn font(&self) -> &'static MonoFont<'static> {
         match self {
-            TextSize::Small => &embedded_graphics::mono_font::ascii::FONT_5X8,
+            TextSize::Small => &embedded_graphics::mono_font::iso_8859_1::FONT_5X8,
             TextSize::Medium => &FONT_6X10,
-            TextSize::Large => &embedded_graphics::mono_font::ascii::FONT_10X20,
+            TextSize::Large => &embedded_graphics::mono_font::iso_8859_1::FONT_10X20,
         }
     }
 
@@ -119,7 +119,7 @@ impl TextComponent {
         let font = size.font();
         let char_width = font.character_size.width;
         let char_height = font.character_size.height;
-        let text_width = (text_string.len() as u32) * char_width;
+        let text_width = (text_string.chars().count() as u32) * char_width;
         let text_height = char_height;
 
         let bounds = Rectangle::new(Point::zero(), Size::new(text_width, text_height));

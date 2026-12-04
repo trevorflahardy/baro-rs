@@ -3,6 +3,8 @@
 //! This module provides spacing constants, padding utilities, and layout
 //! helpers to maintain visual consistency throughout the UI.
 
+use crate::display_profile::COMPACT_MAX_CONTENT_WIDTH_PX;
+
 // ============================================================================
 // Spacing
 // ============================================================================
@@ -232,9 +234,9 @@ pub const FONT_10X20_CHAR_HEIGHT_PX: u32 = 20;
 // ============================================================================
 
 /// Pages narrower than this use their compact arrangement: tighter paddings,
-/// short labels, stacked rows. Matches the width at which a
+/// short labels, stacked rows. The same width at which a
 /// [`DisplayProfile`](crate::display_profile::DisplayProfile) becomes compact.
-pub const COMPACT_LAYOUT_MAX_WIDTH_PX: u32 = 200;
+pub const COMPACT_LAYOUT_MAX_WIDTH_PX: u32 = COMPACT_MAX_CONTENT_WIDTH_PX;
 
 /// Whether a page `width_px` wide should use its compact arrangement.
 pub const fn is_compact_width(width_px: u32) -> bool {

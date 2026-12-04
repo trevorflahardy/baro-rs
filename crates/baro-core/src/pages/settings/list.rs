@@ -7,16 +7,18 @@
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
+use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::text::{Alignment, Text};
 
+use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
 use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent, Touchable};
 use crate::ui::layouts::{ScrollDirection, ScrollableContainer};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE, is_compact_width};
 
 // ---------------------------------------------------------------------------
@@ -61,6 +63,9 @@ const LIST_PADDING_TOP: u32 = 4;
 
 /// Pill corner radius for rows
 const PILL_CORNER_RADIUS: u32 = 6;
+
+/// Title shown in the header
+const PAGE_TITLE: &str = "SETTINGS";
 
 /// Header text color (muted)
 const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
@@ -119,15 +124,26 @@ const CATEGORIES: &[SettingsCategory] = &[
 /// Settings page displaying a vertical list of tappable category rows.
 pub struct SettingsPage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
     insets: &'static RowInsets,
+    /// Row height: fixed on rectangular panels, font-derived on round ones.
+    row_height: u32,
     scroll: ScrollableContainer,
     dirty: bool,
 }
 
 impl SettingsPage {
-    pub fn new(bounds: Rectangle) -> Self {
-        let scroll_viewport = Self::scroll_viewport(bounds);
-        let content_height = Self::content_height(CATEGORIES.len());
+    /// Create the page for the panel described by `profile`.
+    pub fn new(profile: DisplayProfile) -> Self {
+        let bounds = profile.bounds();
+        let round = RoundFrame::new(profile);
+        let scroll_viewport = match round {
+            Some(frame) => frame.content_strip(),
+            None => Self::scroll_viewport(bounds),
+        };
+        let row_height = round.map_or(ROW_HEIGHT_PX, |frame| frame.two_line_row_height());
+        let content_height = Self::content_height(CATEGORIES.len(), row_height);
         let scroll = ScrollableContainer::new(
             scroll_viewport,
             Size::new(scroll_viewport.size.width, content_height),
@@ -136,7 +152,9 @@ impl SettingsPage {
 
         Self {
             bounds,
+            round,
             insets: RowInsets::for_width(bounds.size.width),
+            row_height,
             scroll,
             dirty: true,
         }
@@ -162,22 +180,42 @@ impl SettingsPage {
     }
 
     /// Total content height for the given number of rows.
-    fn content_height(count: usize) -> u32 {
-        LIST_PADDING_TOP + count as u32 * (ROW_HEIGHT_PX + ROW_GAP_PX)
+    fn content_height(count: usize, row_height: u32) -> u32 {
+        LIST_PADDING_TOP + count as u32 * (row_height + ROW_GAP_PX)
     }
 
     /// Calculate the bounding rectangle of a category row by index (in content space).
     fn row_content_y(&self, index: usize) -> i32 {
-        LIST_PADDING_TOP as i32 + (index as u32 * (ROW_HEIGHT_PX + ROW_GAP_PX)) as i32
+        self.list_offset_y()
+            + LIST_PADDING_TOP as i32
+            + (index as u32 * (self.row_height + ROW_GAP_PX)) as i32
+    }
+
+    /// On round panels a list shorter than the viewport is centred
+    /// vertically, where the circle is widest.
+    fn list_offset_y(&self) -> i32 {
+        if self.round.is_none() {
+            return 0;
+        }
+        let spare = self
+            .scroll
+            .viewport()
+            .size
+            .height
+            .saturating_sub(Self::content_height(CATEGORIES.len(), self.row_height));
+        (spare / 2) as i32
     }
 
     /// Row bounds on screen, adjusted for scroll offset.
     fn row_screen_bounds(&self, index: usize) -> Rectangle {
         let viewport = self.scroll.viewport();
         let scroll_y = self.scroll.scroll_offset().y;
+        let y = viewport.top_left.y + self.row_content_y(index) - scroll_y;
+        if let Some(frame) = self.round {
+            return frame.row(y, self.row_height);
+        }
         let padding_x = self.insets.list_padding_x;
         let x = viewport.top_left.x + padding_x as i32;
-        let y = viewport.top_left.y + self.row_content_y(index) - scroll_y;
         let width = viewport.size.width.saturating_sub(padding_x * 2);
         Rectangle::new(Point::new(x, y), Size::new(width, ROW_HEIGHT_PX))
     }
@@ -187,7 +225,7 @@ impl SettingsPage {
         let bounds = self.row_screen_bounds(index);
         let viewport = self.scroll.viewport();
         let row_top = bounds.top_left.y;
-        let row_bottom = row_top + ROW_HEIGHT_PX as i32;
+        let row_bottom = row_top + self.row_height as i32;
         let vp_top = viewport.top_left.y;
         let vp_bottom = vp_top + viewport.size.height as i32;
         row_bottom > vp_top && row_top < vp_bottom
@@ -216,7 +254,7 @@ impl SettingsPage {
 
         // Title
         Text::with_alignment(
-            "SETTINGS",
+            PAGE_TITLE,
             Point::new(self.bounds.top_left.x + 30, text_y),
             MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
             Alignment::Left,
@@ -237,6 +275,7 @@ impl SettingsPage {
         }
 
         let bounds = self.row_screen_bounds(index);
+        let insets = RowInsets::for_width(bounds.size.width);
 
         // Row background
         RoundedRectangle::with_equal_corners(
@@ -246,8 +285,12 @@ impl SettingsPage {
         .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
         .draw(display)?;
 
+        if let Some(frame) = self.round {
+            return Self::draw_round_row_text(display, &frame, bounds, category);
+        }
+
         // Label (left)
-        let text_x = bounds.top_left.x + self.insets.text_inset_x;
+        let text_x = bounds.top_left.x + insets.text_inset_x;
         let label_y = bounds.top_left.y + ROW_LABEL_BASELINE_PX;
         Text::with_alignment(
             category.label,
@@ -268,7 +311,7 @@ impl SettingsPage {
         .draw(display)?;
 
         // Chevron ">" on right
-        let right_x = bounds.top_left.x + bounds.size.width as i32 - self.insets.chevron_inset_x;
+        let right_x = bounds.top_left.x + bounds.size.width as i32 - insets.chevron_inset_x;
         Text::with_alignment(
             ">",
             Point::new(right_x, bounds.top_left.y + (ROW_HEIGHT_PX / 2 + 4) as i32),
@@ -278,6 +321,31 @@ impl SettingsPage {
         .draw(display)?;
 
         Ok(())
+    }
+
+    /// Round panels centre the label over its subtitle; the whole pill is
+    /// the tap target, so no chevron is needed.
+    fn draw_round_row_text<D: DrawTarget<Color = Rgb565>>(
+        display: &mut D,
+        frame: &RoundFrame,
+        bounds: Rectangle,
+        category: &SettingsCategory,
+    ) -> Result<(), D::Error> {
+        let (label_center, subtitle_center) = frame.two_line_row_centers(bounds);
+        RoundFrame::draw_centered(
+            display,
+            category.label,
+            label_center,
+            frame.caption_font(),
+            WHITE,
+        )?;
+        RoundFrame::draw_centered(
+            display,
+            category.subtitle,
+            subtitle_center,
+            frame.detail_font(),
+            COLOR_MUTED_TEXT,
+        )
     }
 }
 
@@ -304,10 +372,13 @@ impl Page for SettingsPage {
                 let pt = point.to_point();
 
                 // Back button (top-left of header)
-                let back_rect = Rectangle::new(
-                    self.bounds.top_left,
-                    Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-                );
+                let back_rect = match self.round {
+                    Some(frame) => frame.header_zone(),
+                    None => Rectangle::new(
+                        self.bounds.top_left,
+                        Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
+                    ),
+                };
                 if back_rect.contains(pt) {
                     return Some(Action::GoBack);
                 }
@@ -374,9 +445,16 @@ impl Drawable for SettingsPage {
             return Ok(());
         }
 
-        display.clear(COLOR_BACKGROUND)?;
-
-        self.draw_header(display)?;
+        match self.round {
+            Some(frame) => {
+                frame.draw_background(display)?;
+                frame.draw_title(display, PAGE_TITLE, true, COLOR_HEADER_TEXT)?;
+            }
+            None => {
+                display.clear(COLOR_BACKGROUND)?;
+                self.draw_header(display)?;
+            }
+        }
 
         // Rows scrolled partly out of the viewport must not spill over the
         // header or past the page.
@@ -386,7 +464,10 @@ impl Drawable for SettingsPage {
         }
 
         // Draw scrollbar indicators
-        self.scroll.draw(display)?;
+        match self.round {
+            Some(frame) => frame.draw_scroll_rim(display, &self.scroll)?,
+            None => self.scroll.draw(display)?,
+        }
 
         Ok(())
     }

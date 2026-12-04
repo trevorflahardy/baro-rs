@@ -99,11 +99,13 @@ where
     /// Last reported battery state (`None` until the board reports one,
     /// or when running without a battery)
     battery: Option<BatteryStatus>,
-    /// Touch debounce: skip the next Press event when true.
+    /// Touch debounce: skip the next Press or Release event when true.
     ///
-    /// Set after a touch that caused a page state change (dirty transition)
+    /// Set after a press that caused a page state change (dirty transition)
     /// to prevent a single physical press from triggering two logical actions
-    /// (e.g. dismiss alert → tap underlying element).
+    /// (e.g. dismiss alert → tap underlying element): the release of that
+    /// same tap is dropped. A release never sets it, because it ends the tap;
+    /// the next press is a new tap (the touch task debounces rapid re-taps).
     skip_next_press: bool,
 }
 
@@ -113,11 +115,9 @@ where
 {
     /// Create a display manager driving `display`, a panel described by `profile`
     pub fn new(display: D, profile: DisplayProfile) -> Self {
-        let bounds = profile.content_bounds();
-
         // Start on the WiFi connecting page — the firmware will navigate
         // to Home once WiFi is up, or to WifiStatus(Error) on failure.
-        let wifi_page = WifiStatusPage::new(bounds, WifiState::Connecting);
+        let wifi_page = WifiStatusPage::new(profile, WifiState::Connecting);
 
         Self {
             display,
@@ -372,10 +372,12 @@ where
 
         // If this press caused the page to change state (became dirty when it
         // wasn't before, or triggered navigation), arm the debounce so the
-        // next press is ignored. This prevents a single physical tap from
-        // triggering two separate logical actions.
-        let is_press_or_release = matches!(event, TouchEvent::Press(_) | TouchEvent::Release(_));
-        if is_press_or_release && !was_dirty && is_dirty_now {
+        // release of the same tap is ignored. This prevents a single physical
+        // tap from triggering two separate logical actions. Releases do not
+        // arm it: taps completed on release (option cards, list rows) would
+        // otherwise swallow the next, separate tap.
+        let is_press = matches!(event, TouchEvent::Press(_));
+        if is_press && !was_dirty && is_dirty_now {
             self.skip_next_press = true;
         }
     }

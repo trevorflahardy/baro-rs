@@ -2,23 +2,26 @@
 //! Display settings sub-page with home page mode and temperature unit selectors.
 //!
 //! Uses [`OptionSelector`] for radio-button style selection of Outdoor vs Home
-//! mode and Celsius vs Fahrenheit. Tapping an option emits
-//! `Action::UpdateHomePageMode` or `Action::UpdateTemperatureUnit`.
+//! mode and Celsius vs Fahrenheit. Tapping an option (press and release
+//! without dragging) emits `Action::UpdateHomePageMode` or
+//! `Action::UpdateTemperatureUnit`; dragging anywhere scrolls the page.
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
+use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::text::{Alignment, Text};
 
 use crate::config::{HomePageMode, TemperatureUnit};
+use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
 use crate::ui::Drawable;
 use crate::ui::components::OptionSelector;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent, Touchable};
 use crate::ui::layouts::{ScrollDirection, ScrollableContainer};
+use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND};
 
 // ---------------------------------------------------------------------------
@@ -46,12 +49,17 @@ const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
 /// Back button touch target width
 const BACK_TOUCH_WIDTH: u32 = 44;
 
+/// Title shown in the header
+const PAGE_TITLE: &str = "DISPLAY";
+
 // ---------------------------------------------------------------------------
 // DisplaySettingsPage
 // ---------------------------------------------------------------------------
 
 pub struct DisplaySettingsPage {
     bounds: Rectangle,
+    /// Set on round panels, which use the centred, chord-aware layout.
+    round: Option<RoundFrame>,
     scroll: ScrollableContainer,
     mode_selector: OptionSelector<2>,
     temp_selector: OptionSelector<2>,
@@ -59,12 +67,18 @@ pub struct DisplaySettingsPage {
 }
 
 impl DisplaySettingsPage {
+    /// Create the page for the panel described by `profile`.
     pub fn new(
-        bounds: Rectangle,
+        profile: DisplayProfile,
         current_mode: HomePageMode,
         current_temp_unit: TemperatureUnit,
     ) -> Self {
-        let scroll_viewport = Self::scroll_viewport(bounds);
+        let bounds = profile.bounds();
+        let round = RoundFrame::new(profile);
+        let scroll_viewport = match round {
+            Some(frame) => frame.content_strip(),
+            None => Self::scroll_viewport(bounds),
+        };
         let card_width = scroll_viewport.size.width.saturating_sub(PADDING_X * 2);
 
         let mode_index = match current_mode {
@@ -80,11 +94,17 @@ impl DisplaySettingsPage {
             OptionSelector::<2>::new(Point::zero(), card_width, "Home Page Style", mode_index);
         mode_selector.add_option("Outdoor", "Status dashboard");
         mode_selector.add_option("Home", "Mini-graph grid");
+        if let Some(frame) = round {
+            mode_selector = mode_selector.with_round_frame(frame);
+        }
 
         let mut temp_selector =
             OptionSelector::<2>::new(Point::zero(), card_width, "Temperature Unit", temp_index);
-        temp_selector.add_option("Celsius", "Metric (C)");
-        temp_selector.add_option("Fahrenheit", "Imperial (F)");
+        temp_selector.add_option("Celsius", "Metric (°C)");
+        temp_selector.add_option("Fahrenheit", "Imperial (°F)");
+        if let Some(frame) = round {
+            temp_selector = temp_selector.with_round_frame(frame);
+        }
 
         let total_content_height = CONTENT_PADDING_TOP
             + mode_selector.total_height()
@@ -100,6 +120,7 @@ impl DisplaySettingsPage {
 
         let mut page = Self {
             bounds,
+            round,
             scroll,
             mode_selector,
             temp_selector,
@@ -137,12 +158,47 @@ impl DisplaySettingsPage {
         self.temp_selector.set_origin(Point::new(x, temp_y));
     }
 
-    /// Back button touch bounds (top-left of header).
+    /// Back button touch bounds: top-left of the header, or the whole top
+    /// cap on round panels.
     fn back_touch_bounds(&self) -> Rectangle {
-        Rectangle::new(
-            self.bounds.top_left,
-            Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-        )
+        match self.round {
+            Some(frame) => frame.header_zone(),
+            None => Rectangle::new(
+                self.bounds.top_left,
+                Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
+            ),
+        }
+    }
+
+    fn refresh_dirty(&mut self) {
+        if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
+            self.dirty = true;
+        }
+    }
+
+    /// Forward a release to the selectors and turn a completed tap into the
+    /// matching settings action.
+    fn handle_release(&mut self, event: TouchEvent) -> Option<Action> {
+        let mode_choice = self.mode_selector.handle_touch(event);
+        let temp_choice = self.temp_selector.handle_touch(event);
+        self.scroll.handle_touch(event);
+        self.update_selector_origins();
+        self.refresh_dirty();
+
+        if let Some(index) = mode_choice {
+            let mode = match index {
+                0 => HomePageMode::Outdoor,
+                _ => HomePageMode::Home,
+            };
+            return Some(Action::UpdateHomePageMode(mode));
+        }
+        temp_choice.map(|index| {
+            let unit = match index {
+                0 => TemperatureUnit::Celsius,
+                _ => TemperatureUnit::Fahrenheit,
+            };
+            Action::UpdateTemperatureUnit(unit)
+        })
     }
 
     fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
@@ -171,7 +227,7 @@ impl DisplaySettingsPage {
 
         // Title
         Text::with_alignment(
-            "DISPLAY",
+            PAGE_TITLE,
             Point::new(self.bounds.top_left.x + 28, text_y),
             MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
             Alignment::Left,
@@ -212,64 +268,25 @@ impl Page for DisplaySettingsPage {
                 self.update_selector_origins();
 
                 // Option cards scrolled out of the viewport are not on screen,
-                // so they cannot be tapped.
-                if !self.scroll.viewport().contains(pt) {
-                    self.scroll.handle_touch(event);
-                    return None;
+                // so they cannot be tapped. A press on a card may still turn
+                // into a drag, so the scroll container always sees it too.
+                if self.scroll.viewport().contains(pt) {
+                    self.mode_selector.handle_touch(event);
+                    self.temp_selector.handle_touch(event);
                 }
-
-                // Home page mode selector
-                let mode_result = self.mode_selector.handle_touch(event);
-                if self.mode_selector.is_dirty() {
-                    self.dirty = true;
-                    if let Some(index) = mode_result {
-                        let mode = match index {
-                            0 => HomePageMode::Outdoor,
-                            _ => HomePageMode::Home,
-                        };
-                        return Some(Action::UpdateHomePageMode(mode));
-                    }
-                    return None; // pressed already-selected mode, just show feedback
-                }
-
-                // Temperature unit selector
-                let temp_result = self.temp_selector.handle_touch(event);
-                if self.temp_selector.is_dirty() {
-                    self.dirty = true;
-                    if let Some(index) = temp_result {
-                        let unit = match index {
-                            0 => TemperatureUnit::Celsius,
-                            _ => TemperatureUnit::Fahrenheit,
-                        };
-                        return Some(Action::UpdateTemperatureUnit(unit));
-                    }
-                    return None; // pressed already-selected unit, just show feedback
-                }
-
-                // Nothing matched — forward to scroll
                 self.scroll.handle_touch(event);
+                self.refresh_dirty();
             }
             TouchEvent::Drag(_) => {
-                // Forward to selectors (clears pressed state) and scroll
+                // A drag past the tap slop cancels the card press.
                 self.mode_selector.handle_touch(event);
                 self.temp_selector.handle_touch(event);
                 self.scroll.handle_touch(event);
                 // Scrolling moves the cards; keep their origins in step.
                 self.update_selector_origins();
-                if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
-                    self.dirty = true;
-                }
+                self.refresh_dirty();
             }
-            TouchEvent::Release(_) => {
-                // Clear pressed states on release
-                self.mode_selector.handle_touch(event);
-                self.temp_selector.handle_touch(event);
-                self.scroll.handle_touch(event);
-                self.update_selector_origins();
-                if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
-                    self.dirty = true;
-                }
-            }
+            TouchEvent::Release(_) => return self.handle_release(event),
         }
         None
     }
@@ -314,8 +331,16 @@ impl Drawable for DisplaySettingsPage {
             return Ok(());
         }
 
-        display.clear(COLOR_BACKGROUND)?;
-        self.draw_header(display)?;
+        match self.round {
+            Some(frame) => {
+                frame.draw_background(display)?;
+                frame.draw_title(display, PAGE_TITLE, true, COLOR_HEADER_TEXT)?;
+            }
+            None => {
+                display.clear(COLOR_BACKGROUND)?;
+                self.draw_header(display)?;
+            }
+        }
 
         // Cards scrolled partly out of the viewport must not spill over the
         // header or past the page.
@@ -324,7 +349,10 @@ impl Drawable for DisplaySettingsPage {
         self.temp_selector.draw(&mut list_area)?;
 
         // Scrollbar indicators
-        self.scroll.draw(display)?;
+        match self.round {
+            Some(frame) => frame.draw_scroll_rim(display, &self.scroll)?,
+            None => self.scroll.draw(display)?,
+        }
 
         Ok(())
     }

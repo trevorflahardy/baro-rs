@@ -14,10 +14,7 @@
 use core::fmt::Write;
 
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::FONT_10X20;
-use embedded_graphics::mono_font::iso_8859_1::{
-    FONT_6X10 as LATIN_FONT_6X10, FONT_10X20 as LATIN_FONT_10X20,
-};
+use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Arc, Circle, PrimitiveStyle, Rectangle};
@@ -178,9 +175,9 @@ impl DialPage {
 
     fn caption_style(&self, color: Rgb565) -> MonoTextStyle<'static, Rgb565> {
         if self.diameter() >= LARGE_CAPTION_MIN_DIAMETER_PX {
-            MonoTextStyle::new(&LATIN_FONT_10X20, color)
+            MonoTextStyle::new(&FONT_10X20, color)
         } else {
-            MonoTextStyle::new(&LATIN_FONT_6X10, color)
+            MonoTextStyle::new(&FONT_6X10, color)
         }
     }
 

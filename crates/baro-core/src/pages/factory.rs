@@ -55,7 +55,6 @@ impl PageWrapper {
     /// Trend pages are returned empty; the caller loads their history.
     /// Returns `None` for ids that have no page yet.
     pub fn create(page_id: PageId, context: &PageContext<'_>) -> Option<Self> {
-        let bounds = context.profile.content_bounds();
         let is_compact = context.profile.size_class() == SizeClass::Compact;
 
         let page = match page_id {
@@ -64,7 +63,7 @@ impl PageWrapper {
             PageId::Home | PageId::HomeGrid if is_compact => Self::dial(context),
             PageId::Home => match context.home_page_mode {
                 HomePageMode::Outdoor => {
-                    let mut page = HomePage::new(bounds);
+                    let mut page = HomePage::new(context.profile);
                     page.init();
                     page.load_from_store(context.sensor_store);
                     Self::Home(Box::new(page))
@@ -73,31 +72,32 @@ impl PageWrapper {
             },
             PageId::HomeGrid => Self::grid(context),
             PageId::Settings => {
-                let mut page = SettingsPage::new(bounds);
+                let mut page = SettingsPage::new(context.profile);
                 page.init();
                 Self::Settings(Box::new(page))
             }
             PageId::DisplaySettings => Self::DisplaySettings(Box::new(DisplaySettingsPage::new(
-                bounds,
+                context.profile,
                 context.home_page_mode,
                 context.temperature_unit,
             ))),
             PageId::Monitor => {
-                let mut page = MonitorPage::new(bounds);
+                let mut page = MonitorPage::new(context.profile);
                 page.init();
                 page.load_from_store(context.sensor_store);
                 Self::Monitor(Box::new(page))
             }
-            PageId::WifiStatus => {
-                Self::WifiStatus(Box::new(WifiStatusPage::new(bounds, WifiState::Error)))
-            }
+            PageId::WifiStatus => Self::WifiStatus(Box::new(WifiStatusPage::new(
+                context.profile,
+                WifiState::Error,
+            ))),
             PageId::TrendTemperature
             | PageId::TrendHumidity
             | PageId::TrendCo2
             | PageId::TrendLux
             | PageId::TrendPressure => {
                 let (sensor, window) = trend_page_spec(page_id)?;
-                Self::TrendPage(Box::new(TrendPage::new(bounds, sensor, window)))
+                Self::TrendPage(Box::new(TrendPage::new(context.profile, sensor, window)))
             }
             PageId::Graphs | PageId::TrendPage => return None,
         };
@@ -111,7 +111,7 @@ impl PageWrapper {
     }
 
     fn grid(context: &PageContext<'_>) -> Self {
-        let mut page = HomeGridPage::new(context.profile.content_bounds());
+        let mut page = HomeGridPage::new(context.profile);
         page.load_from_store(context.sensor_store);
         Self::HomeGrid(Box::new(page))
     }
@@ -121,6 +121,19 @@ impl PageWrapper {
 mod tests {
     use super::*;
     use crate::pages::page::Page;
+
+    /// Every id that builds a page of its own (home ids may become the dial).
+    const PAGES_WITH_CONTENT: [PageId; 9] = [
+        PageId::Settings,
+        PageId::DisplaySettings,
+        PageId::Monitor,
+        PageId::WifiStatus,
+        PageId::TrendTemperature,
+        PageId::TrendHumidity,
+        PageId::TrendCo2,
+        PageId::TrendLux,
+        PageId::TrendPressure,
+    ];
 
     fn context(profile: DisplayProfile, store: &SensorDataStore) -> PageContext<'_> {
         PageContext {
@@ -150,12 +163,19 @@ mod tests {
     }
 
     #[test]
-    fn pages_are_laid_out_inside_the_visible_area() {
+    fn pages_are_laid_out_for_the_whole_panel() {
         let store = SensorDataStore::new();
-        let profile = DisplayProfile::ROUND_240;
-        let context = context(profile, &store);
-        let page = PageWrapper::create(PageId::Settings, &context).expect("settings exists");
-        assert_eq!(page.bounds(), profile.content_bounds());
+        for profile in [
+            DisplayProfile::CORES3,
+            DisplayProfile::ROUND_240,
+            DisplayProfile::round(360),
+        ] {
+            let context = context(profile, &store);
+            for id in PAGES_WITH_CONTENT {
+                let page = PageWrapper::create(id, &context).expect("page exists");
+                assert_eq!(page.bounds(), profile.bounds(), "{id:?} on {profile:?}");
+            }
+        }
     }
 
     #[test]

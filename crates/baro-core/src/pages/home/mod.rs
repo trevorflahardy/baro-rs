@@ -16,6 +16,7 @@
 pub mod dial;
 pub mod grid;
 pub mod outdoor;
+mod status_icon;
 
 pub use dial::DialPage;
 pub use grid::HomeGridPage;
