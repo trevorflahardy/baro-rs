@@ -27,12 +27,15 @@ All contributors are expected to treat this as production-grade embedded Rust.
   - microSD on its own SPI bus
   - One I²C bus (`SDA = GPIO47`, `SCL = GPIO48`) for touch, IMU, RTC and every external sensor
   - LiPo battery with a sense divider on GPIO4
+  - Voice: external MAX98357A I²S amplifier and 8 Ω speaker on the GPIO
+    header (`BCLK = GPIO16`, `LRCLK = GPIO17`, `DIN = GPIO18`, `SD = GPIO6`)
 - **Rev A main board** (`hardware/`, `BOARD=rev-a`)
   - ESP32-S3-WROOM-1-N16R8 (dual-core Xtensa LX7)
   - Round 240×240 GC9A01 SPI LCD with CST816S touch
   - SPI microSD card
   - One I²C bus (`SDA = GPIO8`, `SCL = GPIO9`) for every sensor, the RTC and touch
   - LiPo battery with a sense divider on GPIO4
+  - No voice amplifier
 
 Board differences are confined to `crates/baro-firmware/src/board/`. UI code
 must never assume a display size or shape: lay out from the bounds and
@@ -51,6 +54,9 @@ must never assume a display size or shape: lay out from the bounds and
 
 ### Key Hardware Constraints
 - On rev A the SPI bus is shared between LCD and SD card
+- The voice is silent unless something matters: sounds are rare, requested
+  through `baro_core::audio::request_sound`, and the amplifier is held in
+  shutdown whenever nothing plays
 - I²C is the primary expansion bus
 - Firmware must serialize bus access safely
 

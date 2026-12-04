@@ -6,6 +6,8 @@
 //!
 //! - `DISPLAY_PROFILE`: geometry of the fitted panel
 //! - `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`: concrete driver types
+//! - [`Board::speaker`]: the MAX98357A voice amplifier, `None` on boards
+//!   without one
 //! - `Resources` and the `board_resources!` macro: the peripherals the board
 //!   claims from `esp_hal::init`
 //! - `init`: bring-up, returning a [`Board`]
@@ -25,6 +27,8 @@ use esp_hal::Async;
 use esp_hal::delay::Delay;
 use esp_hal::i2c::master::I2c;
 use thiserror_no_std::Error;
+
+use crate::drivers::max98357a::Max98357a;
 
 mod battery;
 
@@ -92,6 +96,8 @@ pub struct Board {
     pub i2c_bus: &'static I2cBus,
     /// Battery measurement, on boards that can measure it.
     pub battery: Option<BatteryGauge>,
+    /// Voice amplifier, on boards that have one.
+    pub speaker: Option<Max98357a>,
 }
 
 /// Read the card capacity, logging why when it is unavailable.

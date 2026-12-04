@@ -50,3 +50,8 @@ sensor-scd41 = ["dep:scd41-embedded"]
 sensor-bh1750 = ["dep:bh1750-embedded"]
 sensor-bmp388 = ["dep:bmp388-embedded"]
 rtc-ds3231 = ["dep:ds3231-embedded", "dep:chrono"]
+
+[dev-dependencies]
+# Host tests exercise the static embassy-sync channels, which need a
+# critical-section implementation; the firmware provides its own.
+critical-section = { version = "1.2.0", features = ["std"] }

@@ -203,6 +203,31 @@ One board, one enclosure, everything on it.
 - A device meant for children needs a protected battery, no detachable small
   parts and no sharp edges.
 
+### Development bench
+
+The table above is what goes on the Baro PCB. Firmware is developed and
+tested on this bench, which stands in for it:
+
+| Bench item | Stands in for |
+|---|---|
+| Waveshare ESP32-S3-Touch-AMOLED-1.43 | Brain, display, touch, motion sensor, microSD |
+| SHT40, SCD41, BMP388, BH1750 and DS3231 breakouts | Sensors and clock |
+| MAX98357A amplifier breakout, small 8 Ω speaker | Voice |
+| Breadboard and 22 AWG solid-core wire | The PCB's traces |
+
+Every sensor shares the board's single I²C bus; each has its own address, so
+they are simply wired in parallel:
+
+| Board pin | Every sensor breakout |
+|---|---|
+| 3V3 | VIN / 3V3 |
+| GND | GND |
+| SDA (GPIO47) | SDA |
+| SCL (GPIO48) | SCL |
+
+The amplifier's wiring is listed under
+[Voice wiring](#voice-wiring-waveshare-board).
+
 ---
 
 ## Roadmap
@@ -492,6 +517,33 @@ cargo clippy --target xtensa-esp32s3-none-elf -Z build-std=alloc,core -- -D warn
 cargo run -p baro-simulator
 cargo clippy -p baro-simulator -- -D warnings
 ```
+
+### Voice wiring (Waveshare board)
+
+The voice is a MAX98357A I²S amplifier breakout with a small 8 Ω speaker on
+the board's GPIO header. Rev A has no amplifier and builds without one.
+
+| Breakout pin | Connect to        | Notes                                              |
+|--------------|-------------------|----------------------------------------------------|
+| BCLK         | GPIO16            | I²S bit clock                                      |
+| LRC          | GPIO17            | I²S word select                                    |
+| DIN          | GPIO18            | I²S data                                           |
+| SD           | GPIO6             | Driven low between sounds to shut the amplifier down |
+| Vin          | 3V3 (recommended) | The MAX98357A runs from 2.5 V to 5.5 V             |
+| GND          | GND               |                                                    |
+| + / −        | Speaker           | 8 Ω speaker across the two output terminals        |
+
+Power the breakout from **3V3**. It is inside the datasheet's 2.5–5.5 V supply
+range, it stays up on battery (a USB 5 V pin is only live while plugged in), and
+it keeps the amplifier's supply at or above the 3.3 V that drives SD, which the
+datasheet asks for when SD is driven straight from a logic pin. 5 V gives more
+headroom but only while on USB. Leave the breakout's GAIN pin unconnected
+(9 dB).
+
+The firmware sends the same mono sample in both I²S slots, so the sound is
+identical whichever channel the SD level selects. `PLAY_BOOT_CHIME` in
+`crates/baro-firmware/src/bin/main.rs` plays a short chime after boot to check
+the wiring; it is a bring-up aid and will be turned off.
 
 ---
 

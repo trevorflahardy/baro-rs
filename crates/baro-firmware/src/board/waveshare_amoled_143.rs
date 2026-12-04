@@ -6,12 +6,16 @@
 //! | Signal       | GPIO   | Notes                                          |
 //! |--------------|--------|------------------------------------------------|
 //! | BAT_ADC      | 4      | ADC1 channel 3, 200k/100k divider (R12/R17)    |
+//! | SPK_SD       | 6      | MAX98357A SD_MODE (header), low = shut down    |
 //! | TP_INT       | 7      | FT3168 interrupt (R38), not used: touch polled |
 //! | IMU_INT      | 8      | QMI8658 INT1, not used: IMU polled             |
 //! | QSPI_CS      | 9      | AMOLED, driven as a GPIO (see below)           |
 //! | QSPI_CLK     | 10     |                                                |
 //! | QSPI_D0..D3  | 11..14 |                                                |
 //! | RTC_INT      | 15     | PCF85063, not used: time comes from the DS3231 |
+//! | I2S_BCLK     | 16     | MAX98357A BCLK (header)                        |
+//! | I2S_LRCLK    | 17     | MAX98357A LRC (header)                         |
+//! | I2S_DOUT     | 18     | MAX98357A DIN (header)                         |
 //! | AMOLED_RST   | 21     | also resets the FT3168 (R36)                   |
 //! | SD_CS        | 38     | microSD on its own SPI bus                     |
 //! | SD_MOSI      | 39     |                                                |
@@ -32,6 +36,11 @@
 //! The panel's chip-select is a plain GPIO rather than the SPI peripheral's
 //! hardware CS: a full-frame pixel write spans many DMA transfers and CS must
 //! stay low across all of them.
+//!
+//! The voice amplifier is an external MAX98357A breakout on the GPIO header,
+//! driven by I2S0 on its own DMA channel. Its SD pin is claimed first and
+//! held low; until then the chip's internal 100k pull-down on SD keeps it
+//! shut down.
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
 use baro_core::display_profile::DisplayProfile;
@@ -41,20 +50,23 @@ use esp_hal::Blocking;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+use esp_hal::i2s::master::I2s;
 use esp_hal::peripherals::{
-    ADC1, DMA_CH0, GPIO4, GPIO7, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO14, GPIO15,
-    GPIO21, GPIO38, GPIO39, GPIO40, GPIO41, GPIO42, GPIO47, GPIO48, I2C0, SPI2, SPI3,
+    ADC1, DMA_CH0, DMA_CH1, GPIO4, GPIO6, GPIO7, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO13,
+    GPIO14, GPIO15, GPIO16, GPIO17, GPIO18, GPIO21, GPIO38, GPIO39, GPIO40, GPIO41, GPIO42, GPIO47,
+    GPIO48, I2C0, I2S0, SPI2, SPI3,
 };
 use esp_hal::spi::Mode as SpiMode;
 use esp_hal::spi::master::{Config as SpiConfig, Spi};
 use esp_hal::time::Rate;
-use esp_hal::{dma_rx_buffer, dma_tx_buffer};
+use esp_hal::{dma_rx_buffer, dma_tx_buffer, dma_tx_stream_buffer};
 use log::{info, warn};
 use static_cell::StaticCell;
 
 use super::battery::{BatteryGauge, SenseDivider};
 use super::{Board, BoardError, I2C_FREQUENCY_KHZ, I2cBus, SharedI2c, probe_sd_card};
 use crate::drivers::ft3168::Ft3168;
+use crate::drivers::max98357a::{self, Max98357a, STREAM_BUFFER_BYTES, STREAM_CHUNK_BYTES};
 use crate::drivers::qmi8658::Qmi8658;
 use crate::drivers::qspi_amoled::{
     ControllerChoice, PanelController, QspiAmoled, hardware_reset, identify_controller,
@@ -132,6 +144,12 @@ pub struct Resources {
     pub rtc_int: GPIO15<'static>,
     pub adc1: ADC1<'static>,
     pub battery_sense: GPIO4<'static>,
+    pub speaker_i2s: I2S0<'static>,
+    pub speaker_dma: DMA_CH1<'static>,
+    pub speaker_bclk: GPIO16<'static>,
+    pub speaker_lrclk: GPIO17<'static>,
+    pub speaker_din: GPIO18<'static>,
+    pub speaker_sd: GPIO6<'static>,
 }
 
 /// Move this board's peripherals out of an `esp_hal::peripherals::Peripherals`.
@@ -162,6 +180,12 @@ macro_rules! board_resources {
             rtc_int: $peripherals.GPIO15,
             adc1: $peripherals.ADC1,
             battery_sense: $peripherals.GPIO4,
+            speaker_i2s: $peripherals.I2S0,
+            speaker_dma: $peripherals.DMA_CH1,
+            speaker_bclk: $peripherals.GPIO16,
+            speaker_lrclk: $peripherals.GPIO17,
+            speaker_din: $peripherals.GPIO18,
+            speaker_sd: $peripherals.GPIO6,
         }
     };
 }
@@ -188,9 +212,27 @@ struct SdPins {
     sclk: GPIO41<'static>,
 }
 
-/// Bring up the I2C bus, display, SD card, touch controller, IMU and battery
-/// gauge.
+/// The voice amplifier's pins and I2S unit.
+struct SpeakerPins {
+    i2s: I2S0<'static>,
+    dma: DMA_CH1<'static>,
+    bclk: GPIO16<'static>,
+    lrclk: GPIO17<'static>,
+    din: GPIO18<'static>,
+    shutdown: GPIO6<'static>,
+}
+
+/// Bring up the I2C bus, display, SD card, touch controller, IMU, battery
+/// gauge and voice amplifier.
 pub async fn init(resources: Resources) -> Result<Board, BoardError> {
+    let speaker = init_speaker(SpeakerPins {
+        i2s: resources.speaker_i2s,
+        dma: resources.speaker_dma,
+        bclk: resources.speaker_bclk,
+        lrclk: resources.speaker_lrclk,
+        din: resources.speaker_din,
+        shutdown: resources.speaker_sd,
+    });
     let i2c_bus = init_i2c_bus(resources.i2c0, resources.i2c_sda, resources.i2c_scl)?;
     park_unused_inputs(
         resources.amoled_te,
@@ -237,6 +279,7 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
             resources.battery_sense,
             BATTERY_DIVIDER,
         )),
+        speaker,
     })
 }
 
@@ -406,4 +449,28 @@ fn init_sd_spi(pins: SdPins) -> Result<SdCardSpi, BoardError> {
     let cs = Output::new(pins.cs, Level::High, OutputConfig::default());
     ExclusiveDevice::new(spi, cs, Delay::new())
         .map_err(|_| BoardError::SpiDevice { device: "SD card" })
+}
+
+/// Claim SD (low: amplifier off) and set up I2S0 for the amplifier. The
+/// device runs silent when the I2S unit refuses the configuration.
+fn init_speaker(pins: SpeakerPins) -> Option<Max98357a> {
+    info!("Configuring speaker...");
+    let shutdown = Output::new(pins.shutdown, Level::Low, OutputConfig::default());
+    let i2s = match I2s::new(pins.i2s, pins.dma, max98357a::i2s_config()) {
+        Ok(i2s) => i2s.into_async(),
+        Err(e) => {
+            warn!("Speaker unavailable: I2S configuration rejected ({:?})", e);
+            return None;
+        }
+    };
+    let tx = i2s
+        .i2s_tx
+        .with_bclk(pins.bclk)
+        .with_ws(pins.lrclk)
+        .with_dout(pins.din)
+        .build();
+    // Cannot panic: the sizes are checked at compile time in `max98357a`.
+    let buffer = dma_tx_stream_buffer!(STREAM_BUFFER_BYTES, STREAM_CHUNK_BYTES);
+    info!("Speaker ready (MAX98357A on I2S0)");
+    Some(Max98357a::new(tx, buffer, shutdown))
 }
