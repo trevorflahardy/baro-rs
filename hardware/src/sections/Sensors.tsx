@@ -9,7 +9,7 @@ import { P } from "../placement"
 const I2C = { SDA: "net.I2C_SDA", SCL: "net.I2C_SCL" } as const
 
 /**
- * All sensors share one I2C bus; no mux is needed because the addresses differ:
+ * All sensors share one I2C bus directly, each at its own address:
  *   SHT40 0x44, SCD41 0x62, BH1750 0x23 (ADDR low), BMP388 0x76 (SDO low), DS3231 0x68.
  */
 export const Sensors = () => (

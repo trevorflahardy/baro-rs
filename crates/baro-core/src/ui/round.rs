@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn only_round_panels_get_a_frame() {
-        assert!(RoundFrame::new(DisplayProfile::CORES3).is_none());
+        assert!(RoundFrame::new(DisplayProfile::rectangular(320, 240)).is_none());
         assert!(RoundFrame::new(DisplayProfile::ROUND_240).is_some());
     }
 

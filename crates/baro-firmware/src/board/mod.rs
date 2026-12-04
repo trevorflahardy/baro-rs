@@ -10,42 +10,42 @@
 //!   claims from `esp_hal::init`
 //! - `init`: bring-up, returning a [`Board`]
 //!
-//! | Feature        | Board                                   |
-//! |----------------|-----------------------------------------|
-//! | *(default)*    | rev A main board (`hardware/`)          |
-//! | `board-cores3` | M5Stack CoreS3 SE hand-wired prototype  |
+//! | Feature            | Board                                       |
+//! |--------------------|---------------------------------------------|
+//! | `board-amoled-143` | Waveshare ESP32-S3-Touch-AMOLED-1.43        |
+//! | `board-rev-a`      | rev A main board (`hardware/`)              |
+//!
+//! Exactly one is enabled; `make` picks the Waveshare board unless
+//! `BOARD=rev-a` is given.
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex as AsyncMutex;
-use embedded_hal_bus::spi::CriticalSectionDevice;
 use esp_hal::Async;
 use esp_hal::delay::Delay;
-use esp_hal::gpio::Output;
 use esp_hal::i2c::master::I2c;
-use esp_hal::spi::master::Spi;
 use thiserror_no_std::Error;
 
-#[cfg(feature = "board-cores3")]
-mod cores3;
-#[cfg(feature = "board-cores3")]
-pub mod dual_mode_pin;
-#[cfg(not(feature = "board-cores3"))]
+mod battery;
+
+#[cfg(feature = "board-rev-a")]
 mod rev_a;
+#[cfg(feature = "board-amoled-143")]
+mod waveshare_amoled_143;
 
-#[cfg(feature = "board-cores3")]
-pub use cores3::*;
-#[cfg(not(feature = "board-cores3"))]
+#[cfg(not(any(feature = "board-amoled-143", feature = "board-rev-a")))]
+compile_error!("select a board: `make fw BOARD=amoled-143` or `make fw BOARD=rev-a`");
+#[cfg(all(feature = "board-amoled-143", feature = "board-rev-a"))]
+compile_error!("enable only one board feature");
+
+pub use battery::BatteryGauge;
+#[cfg(feature = "board-rev-a")]
 pub use rev_a::*;
+#[cfg(feature = "board-amoled-143")]
+pub use waveshare_amoled_143::*;
 
-/// I2C bus frequency shared by every device on both boards.
+/// I2C bus frequency shared by every device on the bus.
 pub(crate) const I2C_FREQUENCY_KHZ: u32 = 400;
-
-/// SPI bus frequency for the display and the SD card.
-pub(crate) const SPI_FREQUENCY_MHZ: u32 = 40;
-
-/// Scratch buffer the display interface batches pixel data into.
-pub(crate) const DISPLAY_SPI_BUFFER_LEN: usize = 512;
 
 /// The async I2C peripheral driver.
 pub type I2cDriver = I2c<'static, Async>;
@@ -55,9 +55,6 @@ pub type I2cBus = AsyncMutex<CriticalSectionRawMutex, I2cDriver>;
 
 /// A handle onto [`I2cBus`] that implements the async `I2c` trait.
 pub type SharedI2c = AsyncI2cDevice<'static, I2cDriver>;
-
-/// A chip-select-owning device on the shared SPI bus.
-pub type SpiBusDevice = CriticalSectionDevice<'static, Spi<'static, Async>, Output<'static>, Delay>;
 
 /// Failure while bringing the board up.
 ///
@@ -73,6 +70,9 @@ pub enum BoardError {
 
     #[error("SPI chip-select for {device} could not be driven")]
     SpiDevice { device: &'static str },
+
+    #[error("DMA buffer for {device} could not be set up")]
+    DmaBuffer { device: &'static str },
 
     #[error("display did not initialize")]
     DisplayInit,

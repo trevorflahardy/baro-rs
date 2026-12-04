@@ -20,16 +20,19 @@ All contributors are expected to treat this as production-grade embedded Rust.
 ## Target Hardware
 
 ### Boards
-- **Rev A main board** (`hardware/`, the default build)
+- **Waveshare ESP32-S3-Touch-AMOLED-1.43** (the default build, `BOARD=amoled-143`)
+  - ESP32-S3R8 (8 MB octal PSRAM) with 16 MB flash
+  - Round 466×466 AMOLED over QSPI (SH8601 or CO5300 controller) with FT3168 touch
+  - QMI8658 IMU and PCF85063 RTC on the board
+  - microSD on its own SPI bus
+  - One I²C bus (`SDA = GPIO47`, `SCL = GPIO48`) for touch, IMU, RTC and every external sensor
+  - LiPo battery with a sense divider on GPIO4
+- **Rev A main board** (`hardware/`, `BOARD=rev-a`)
   - ESP32-S3-WROOM-1-N16R8 (dual-core Xtensa LX7)
   - Round 240×240 GC9A01 SPI LCD with CST816S touch
   - SPI microSD card
-  - One I²C bus (`SDA = GPIO8`, `SCL = GPIO9`) for every sensor, the RTC and touch; no multiplexer
+  - One I²C bus (`SDA = GPIO8`, `SCL = GPIO9`) for every sensor, the RTC and touch
   - LiPo battery with a sense divider on GPIO4
-- **M5Stack CoreS3 SE** prototype (`BOARD=cores3`)
-  - 320×240 ILI9342C SPI LCD, SPI microSD card
-  - Internal I²C bus (`intSDA = GPIO12`, `intSCL = GPIO11`)
-  - Onboard peripherals (AW9523 GPIO expander, PMIC, etc.)
 
 Board differences are confined to `crates/baro-firmware/src/board/`. UI code
 must never assume a display size or shape: lay out from the bounds and
@@ -47,8 +50,7 @@ must never assume a display size or shape: lay out from the bounds and
 - Additional I²C or SPI peripherals as needed
 
 ### Key Hardware Constraints
-- SPI bus is shared between LCD and SD card
-- Some pins are multiplexed at the board level and must be handled carefully
+- On rev A the SPI bus is shared between LCD and SD card
 - I²C is the primary expansion bus
 - Firmware must serialize bus access safely
 

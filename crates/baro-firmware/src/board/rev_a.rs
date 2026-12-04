@@ -20,18 +20,16 @@
 //! | LCD_BL    | 17   | backlight enable, active high           |
 //!
 //! Every I2C device has a distinct address (SHT40 0x44, SCD41 0x62, BH1750
-//! 0x23, BMP388 0x76, DS3231 0x68, CST816S 0x15), so there is no multiplexer.
+//! 0x23, BMP388 0x76, DS3231 0x68, CST816S 0x15), so they all share the one bus.
 
 use core::cell::RefCell;
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
 use baro_core::display_profile::DisplayProfile;
-use baro_core::power::BatteryStatus;
 use critical_section::Mutex as CsMutex;
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embedded_hal_bus::spi::CriticalSectionDevice;
 use esp_hal::Async;
-use esp_hal::analog::adc::{Adc, AdcCalCurve, AdcConfig, AdcPin, Attenuation};
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
@@ -48,21 +46,27 @@ use mipidsi::models::GC9A01;
 use mipidsi::options::{ColorInversion, ColorOrder};
 use static_cell::StaticCell;
 
-use super::{
-    Board, BoardError, DISPLAY_SPI_BUFFER_LEN, I2C_FREQUENCY_KHZ, I2cBus, SPI_FREQUENCY_MHZ,
-    SharedI2c, SpiBusDevice, probe_sd_card,
-};
+use super::battery::{BatteryGauge, SenseDivider};
+use super::{Board, BoardError, I2C_FREQUENCY_KHZ, I2cBus, SharedI2c, probe_sd_card};
 use crate::drivers::cst816s::Cst816s;
 
 /// 1.28" 240x240 round GC9A01 on header J4.
 pub const DISPLAY_PROFILE: DisplayProfile = DisplayProfile::ROUND_240;
 
 /// Battery sense divider: R6 from VBAT to the pin, R7 from the pin to ground.
-const BATTERY_DIVIDER_TOP_OHMS: u32 = 100_000;
-const BATTERY_DIVIDER_BOTTOM_OHMS: u32 = 100_000;
+const BATTERY_DIVIDER: SenseDivider = SenseDivider {
+    top: 100_000,
+    bottom: 100_000,
+};
 
-/// Samples averaged per battery reading to smooth ADC noise.
-const BATTERY_SAMPLE_COUNT: u32 = 16;
+/// SPI bus frequency for the display and the SD card.
+const SPI_FREQUENCY_MHZ: u32 = 40;
+
+/// Scratch buffer the display interface batches pixel data into.
+const DISPLAY_SPI_BUFFER_LEN: usize = 512;
+
+/// A chip-select-owning device on the SPI bus the display and SD card share.
+pub type SpiBusDevice = CriticalSectionDevice<'static, Spi<'static, Async>, Output<'static>, Delay>;
 
 /// Display driver type.
 pub type Display =
@@ -117,40 +121,6 @@ macro_rules! board_resources {
             battery_sense: $peripherals.GPIO4,
         }
     };
-}
-
-/// Battery voltage measurement through the BAT_SENSE divider.
-pub struct BatteryGauge {
-    adc: Adc<'static, ADC1<'static>, esp_hal::Blocking>,
-    pin: AdcPin<GPIO4<'static>, ADC1<'static>, AdcCalCurve<ADC1<'static>>>,
-}
-
-impl BatteryGauge {
-    fn new(adc1: ADC1<'static>, sense: GPIO4<'static>) -> Self {
-        let mut config = AdcConfig::new();
-        // 11 dB covers the divider's full range (half of a 4.2 V cell).
-        let pin =
-            config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'static>>>(sense, Attenuation::_11dB);
-        Self {
-            adc: Adc::new(adc1, config),
-            pin,
-        }
-    }
-
-    /// Measure the cell; `None` when no battery is connected.
-    pub async fn read(&mut self) -> Option<BatteryStatus> {
-        let mut total_millivolts: u32 = 0;
-        for _ in 0..BATTERY_SAMPLE_COUNT {
-            // The curve calibration scheme reports millivolts at the pin.
-            total_millivolts += u32::from(self.adc.read_blocking(&mut self.pin));
-        }
-        let sense_millivolts = total_millivolts / BATTERY_SAMPLE_COUNT;
-        BatteryStatus::from_divider_millivolts(
-            u16::try_from(sense_millivolts).unwrap_or(u16::MAX),
-            BATTERY_DIVIDER_TOP_OHMS,
-            BATTERY_DIVIDER_BOTTOM_OHMS,
-        )
-    }
 }
 
 /// Bring up the buses, display, SD card, touch controller and battery gauge.
@@ -230,7 +200,11 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
         sd_card_size_bytes,
         touch,
         i2c_bus,
-        battery: Some(BatteryGauge::new(resources.adc1, resources.battery_sense)),
+        battery: Some(BatteryGauge::new(
+            resources.adc1,
+            resources.battery_sense,
+            BATTERY_DIVIDER,
+        )),
     })
 }
 

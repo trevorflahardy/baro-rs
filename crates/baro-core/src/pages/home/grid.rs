@@ -62,7 +62,7 @@ const SETTINGS_TOUCH_WIDTH: u32 = 44;
 const SPARKLINE_MAX_POINTS: usize = 30;
 
 /// Height of the sparkline as a share of the card height (40 px on the
-/// CoreS3's 98 px cards; taller cards get a taller sparkline)
+/// 98 px cards of a 320x240 panel; taller cards get a taller sparkline)
 const SPARKLINE_HEIGHT_PERCENT: u32 = 41;
 
 /// Gap above the card's name line

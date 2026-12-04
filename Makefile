@@ -7,19 +7,19 @@
 ESP_TARGET  := xtensa-esp32s3-none-elf
 BUILD_STD   := -Z build-std=alloc,core
 
-# Target board: `rev-a` (default, the PCB in hardware/) or `cores3` (the
-# M5Stack CoreS3 SE prototype). Example: `make fw BOARD=cores3`.
-BOARD       ?= rev-a
-ifeq ($(BOARD),cores3)
-FW_FEATURES := --features board-cores3
+# Target board: `amoled-143` (default, the Waveshare ESP32-S3-Touch-AMOLED-1.43)
+# or `rev-a` (the PCB in hardware/). Example: `make fw BOARD=rev-a`.
+BOARD       ?= amoled-143
+ifeq ($(BOARD),amoled-143)
+FW_FEATURES := --features board-amoled-143
 else ifeq ($(BOARD),rev-a)
-FW_FEATURES :=
+FW_FEATURES := --features board-rev-a
 else
-$(error Unknown BOARD "$(BOARD)"; use rev-a or cores3)
+$(error Unknown BOARD "$(BOARD)"; use amoled-143 or rev-a)
 endif
 FW_ARGS     := --target $(ESP_TARGET) $(BUILD_STD) $(FW_FEATURES)
 
-# Simulated panel for `make sim` / `make sim-shots`: cores3, round-<N> or <W>x<H>.
+# Simulated panel for `make sim` / `make sim-shots`: round-<N> or <W>x<H>.
 PROFILE     ?= round-240
 SHOTS_DIR   := target/sim-shots
 
@@ -57,19 +57,19 @@ fw-clippy:    ## Lint firmware
 	cargo clippy $(FW_ARGS) -- -D warnings
 
 fw-check-boards:  ## Type-check firmware for every board
+	$(MAKE) fw-check BOARD=amoled-143
 	$(MAKE) fw-check BOARD=rev-a
-	$(MAKE) fw-check BOARD=cores3
 
 fw-clippy-boards: ## Lint firmware for every board
+	$(MAKE) fw-clippy BOARD=amoled-143
 	$(MAKE) fw-clippy BOARD=rev-a
-	$(MAKE) fw-clippy BOARD=cores3
 
 # ---------------------------------------------------------------------------
 # Simulator (host / desktop)
 # ---------------------------------------------------------------------------
 .PHONY: sim sim-shots sim-check sim-clippy test
 
-sim:          ## Run the desktop simulator (PROFILE=cores3|round-<N>|<W>x<H>)
+sim:          ## Run the desktop simulator (PROFILE=round-<N>|<W>x<H>)
 	cargo run -p baro-simulator -- --profile $(PROFILE)
 
 sim-shots:    ## Render every page of PROFILE to PNGs in target/sim-shots/

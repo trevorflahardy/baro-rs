@@ -13,8 +13,7 @@ pub const USAGE: &str = "\
 Usage: baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
 
 Options:
-  --profile <name>     Display to simulate (default: cores3)
-                         cores3      320x240 rectangular (M5Stack CoreS3 SE)
+  --profile <name>     Display to simulate (default: 320x240)
                          round-240   240 px round GC9A01 (rev A board)
                          round-360   360 px round panel
                          round-<N>   any round panel, N px in diameter
@@ -25,7 +24,7 @@ Options:
   -h, --help           Show this help";
 
 /// Profile used when `--profile` is not given.
-const DEFAULT_PROFILE_NAME: &str = "cores3";
+const DEFAULT_PROFILE_NAME: &str = "320x240";
 
 /// Pixel scale used when `--scale` is not given.
 const DEFAULT_SCALE: u32 = 2;
@@ -141,9 +140,7 @@ pub fn parse_profile(name: &str) -> Result<NamedProfile, CliError> {
     let invalid = || CliError::InvalidProfile(name.to_string());
     let lower = name.to_ascii_lowercase();
 
-    let profile = if lower == DEFAULT_PROFILE_NAME {
-        DisplayProfile::CORES3
-    } else if let Some(diameter) = lower.strip_prefix(ROUND_PREFIX) {
+    let profile = if let Some(diameter) = lower.strip_prefix(ROUND_PREFIX) {
         DisplayProfile::round(parse_side(diameter).ok_or_else(invalid)?)
     } else if let Some((width, height)) = lower.split_once(RECT_SEPARATOR) {
         let width = parse_side(width).ok_or_else(invalid)?;
@@ -174,9 +171,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_cores3_interactive() {
+    fn defaults_to_rectangular_interactive() {
         let options = parse(args(&[])).expect("no arguments is valid");
-        assert_eq!(options.profile.profile, DisplayProfile::CORES3);
+        assert_eq!(
+            options.profile.profile,
+            DisplayProfile::rectangular(320, 240)
+        );
         assert_eq!(options.scale, DEFAULT_SCALE);
         assert!(matches!(options.mode, Mode::Interactive));
     }

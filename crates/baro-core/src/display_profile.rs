@@ -46,11 +46,11 @@ pub struct DisplayProfile {
 }
 
 impl DisplayProfile {
-    /// M5Stack CoreS3 SE prototype: 320x240 ILI9342C.
-    pub const CORES3: Self = Self::rectangular(320, 240);
-
     /// Rev A board default: 1.28" 240x240 round GC9A01.
     pub const ROUND_240: Self = Self::round(240);
+
+    /// Waveshare ESP32-S3-Touch-AMOLED-1.43: 1.43" 466x466 round AMOLED.
+    pub const ROUND_466: Self = Self::round(466);
 
     /// A rectangular panel where every pixel is visible.
     pub const fn rectangular(width_px: u16, height_px: u16) -> Self {
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn rectangular_content_is_whole_panel() {
-        let profile = DisplayProfile::CORES3;
+        let profile = DisplayProfile::rectangular(320, 240);
         assert_eq!(profile.content_bounds(), profile.bounds());
         assert_eq!(profile.size_class(), SizeClass::Regular);
         assert!(profile.is_visible(Point::new(0, 0)));
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn rectangular_span_is_whole_row() {
-        let profile = DisplayProfile::CORES3;
+        let profile = DisplayProfile::rectangular(320, 240);
         assert_eq!(profile.visible_span(0, 239), Some((0, 320)));
         assert_eq!(profile.visible_span(240, 250), None);
     }

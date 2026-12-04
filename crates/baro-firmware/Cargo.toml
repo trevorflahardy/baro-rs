@@ -63,20 +63,9 @@ smoltcp = { version = "0.13.1", default-features = false, features = [
 critical-section = "1.2.0"
 static_cell = "2.1.1"
 embedded-hal = "1.0.0"
-mipidsi = "0.10.0"
+mipidsi = { version = "0.10.0", optional = true }
 embedded-graphics = "0.8.2"
 embedded-hal-bus = { version = "0.3.0", features = ["async"] }
-
-# CoreS3 SE prototype peripherals (only built with the `board-cores3` feature)
-axp2101-embedded = { git = "https://github.com/trevorflahardy/axp2101-embedded", features = [
-    "async",
-], optional = true }
-aw9523-embedded = { git = "https://github.com/trevorflahardy/aw9523-embedded", features = [
-    "async",
-], optional = true }
-ft6336u-driver = { git = "https://github.com/trevorflahardy/ft6336u-driver", features = [
-    "async",
-], optional = true }
 
 bh1750-embedded = { git = "https://github.com/trevorflahardy/bh1750-embedded", features = [
     "async",
@@ -112,9 +101,9 @@ sensor-bh1750 = ["dep:bh1750-embedded", "baro-core/sensor-bh1750"]
 sensor-bmp388 = ["dep:bmp388-embedded", "baro-core/sensor-bmp388"]
 rtc-ds3231 = ["baro-core/rtc-ds3231"]
 
-# Target board. The rev A main board (hardware/) is built unless
-# `board-cores3` selects the M5Stack CoreS3 SE prototype instead.
-board-cores3 = ["dep:axp2101-embedded", "dep:aw9523-embedded", "dep:ft6336u-driver"]
+# Target board: exactly one must be enabled (the Makefile's BOARD picks it).
+board-amoled-143 = []
+board-rev-a = ["dep:mipidsi"]
 
 [build-dependencies]
 dotenvy = "0.15"
