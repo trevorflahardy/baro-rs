@@ -4,7 +4,6 @@
 use crate::pages::page::{Page, PageWrapper};
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
 use crate::ui::gfx::Canvas;
-use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
 use log::debug;

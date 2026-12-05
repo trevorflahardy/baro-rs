@@ -20,7 +20,6 @@
 
 use crate::ui::core::{Action, DirtyRegion, PageId, TouchEvent};
 use crate::ui::gfx::Canvas;
-use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
 
