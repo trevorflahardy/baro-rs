@@ -78,6 +78,7 @@ crates/baro-core/src/
 ├── lib.rs                # #![no_std], pub modules below
 ├── app_state.rs          # Shared application state containers
 ├── async_i2c_bus.rs      # Shared async I2C bus handle
+├── audio/                # Voice: Sound vocabulary, Synth (16-bit PCM), request_sound channel
 ├── config.rs             # Runtime configuration / settings persistence
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
@@ -114,8 +115,9 @@ crates/baro-firmware/src/
 ├── bin/main.rs           # Embassy entry point; spawns long-lived tasks
 ├── app_state/            # sensors_state.rs (reads every sensor off the shared bus)
 ├── board/                # mod.rs (shared types), battery.rs, waveshare_amoled_143.rs, rev_a.rs
-├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, cst816s.rs
+├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, cst816s.rs, max98357a.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
+├── voice.rs              # Audio task body: plays requested sounds through the speaker
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
 ├── wifi_secrets.rs       # env!() WIFI_SSID / WIFI_PASSWORD
@@ -198,20 +200,31 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 | `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit, home-page mode, etc.            |
 | `WifiStatusPage`       | `pages/wifi_status.rs`       | Connecting / Connected / Error                    |
 
+### Voice
+
+The device is silent unless something matters; the voice is for rare character sounds.
+
+- **`baro-core/src/audio/`** — `Sound` (`HappyChime`, `Acknowledge`, `SadTone`) is a short note sequence, not recorded samples. `Synth` renders one incrementally into signed 16-bit mono PCM at `VOICE_SAMPLE_RATE_HZ` (16 kHz) with a 5 ms attack / 12 ms release envelope per note and a `Volume` (percent); integer-only, sine from a compile-time table. Host-tested.
+- **Requesting a sound** — any task calls `baro_core::audio::request_sound(Sound::HappyChime)`; it never blocks. **Policy: drop, never queue.** A request made while a sound plays is discarded when it ends.
+- **`drivers/max98357a.rs`** — I2S0 (Philips, 16-bit, `Channels::MONO` so both slots carry the same sample) streamed through a `DmaTxStreamBuf` ring (`STREAM_BUFFER_BYTES` = 8 KB = 256 ms, 1 KB descriptors) in internal RAM. SD (shutdown) is high only while a sound streams; each sound is padded with 10 ms of silence either side to cover the amplifier's 7.5 ms max turn-on. The ring is rebuilt for every sound because esp-hal never resets a stream buffer's pre-fill position.
+- **Audio task** (`voice.rs`, spawned in `bin/main.rs` when `Board::speaker` is `Some`). `PLAY_BOOT_CHIME` in `bin/main.rs` plays the chime once after boot as a wiring check — a bring-up aid to turn off once the speaker is confirmed.
+- The simulator has no audio output.
+
 ### Networking & time
 - DHCP via `embassy-net`.
 - NTP over UDP (pool.ntp.org, time.google.com fallback).
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
 ### Boards
-Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Nothing outside `board/` may name a pin, display controller or touch chip.
+Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
 
 Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it.
 
 - **Waveshare ESP32-S3-Touch-AMOLED-1.43** (default; `board-amoled-143` feature / `BOARD=amoled-143`): ESP32-S3R8 + 16 MB flash, 466×466 round AMOLED over QSPI (GPIO9–14, reset GPIO21), FT3168 touch, QMI8658 IMU, PCF85063 RTC (unused; time comes from the DS3231), I²C on GPIO47/48, microSD on its own SPI bus (GPIO38–41), battery sense on GPIO4 through a 200k/100k divider.
   - **AMOLED controller** is an SH8601 or a CO5300 depending on production lot. `drivers/qspi_amoled` reads ID1 at boot (as Waveshare's examples do) and falls back to the CO5300; `AMOLED_CONTROLLER` in the board module can pin one. The CO5300 needs even-aligned windows (the framebuffer always flushes 2 px aligned regions) and a 6 px column offset.
   - The panel reset line also resets the touch controller, so touch is initialized after the display.
-- **Rev A** (`board-rev-a` feature / `BOARD=rev-a`; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. LCD and microSD share one SPI peripheral; access must be serialized. Not yet run on real hardware.
+  - **Voice:** external MAX98357A breakout on the GPIO header: BCLK GPIO16, LRCLK GPIO17, DIN GPIO18, SD (shutdown) GPIO6; I2S0 on DMA_CH1.
+- **Rev A** (`board-rev-a` feature / `BOARD=rev-a`; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. No voice amplifier (`speaker: None`). LCD and microSD share one SPI peripheral; access must be serialized. Not yet run on real hardware.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
 - **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 

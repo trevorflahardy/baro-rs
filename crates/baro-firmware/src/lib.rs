@@ -14,4 +14,5 @@ pub mod drivers;
 pub mod ntp;
 pub mod time_source;
 pub mod touch;
+pub mod voice;
 pub mod wifi_secrets;

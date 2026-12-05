@@ -21,6 +21,9 @@
 //!
 //! Every I2C device has a distinct address (SHT40 0x44, SCD41 0x62, BH1750
 //! 0x23, BMP388 0x76, DS3231 0x68, CST816S 0x15), so they all share the one bus.
+//!
+//! Rev A has no voice amplifier, so [`Board::speaker`] is `None` and sound
+//! requests are ignored.
 
 use core::cell::RefCell;
 
@@ -205,6 +208,7 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
             resources.battery_sense,
             BATTERY_DIVIDER,
         )),
+        speaker: None,
     })
 }
 

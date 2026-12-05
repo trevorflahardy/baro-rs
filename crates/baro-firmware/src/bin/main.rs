@@ -12,6 +12,7 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use baro_core::audio::{Sound, request_sound};
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
 };
@@ -23,9 +24,11 @@ use baro_firmware::app_state::{
 };
 use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSpi, Touch};
 use baro_firmware::board_resources;
+use baro_firmware::drivers::max98357a::Max98357a;
 use baro_firmware::ntp::udp_time_sync;
 use baro_firmware::time_source::SimpleTimeSource;
 use baro_firmware::touch::TouchInput;
+use baro_firmware::voice;
 use baro_firmware::wifi_secrets;
 use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
@@ -78,6 +81,11 @@ const TOUCH_DEBOUNCE_MS: u64 = 250;
 
 /// Idle period of the main task once everything is spawned.
 const MAIN_LOOP_IDLE_SECS: u64 = 10;
+
+/// Bring-up aid: play the happy chime once after boot so the speaker wiring
+/// can be checked by ear. Turn off once the voice is confirmed on hardware;
+/// the product is silent unless something matters.
+const PLAY_BOOT_CHIME: bool = true;
 
 static NET_RESOURCES: StaticCell<StackResources<NET_SOCKET_COUNT>> = StaticCell::new();
 static WIFI_CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
@@ -357,6 +365,16 @@ async fn main(spawner: Spawner) -> ! {
         spawn_task!(spawner, "battery", battery_task(gauge));
     }
 
+    match board.speaker {
+        Some(speaker) => {
+            spawn_task!(spawner, "audio", audio_task(speaker));
+            if PLAY_BOOT_CHIME {
+                request_sound(Sound::HappyChime);
+            }
+        }
+        None => info!("No speaker on this board; sound requests are ignored"),
+    }
+
     // === Resolve a usable time source ===
     let display_sender = get_display_sender();
     let time = resolve_time(board.i2c_bus, interface, &spawner).await;
@@ -575,6 +593,12 @@ async fn touch_polling_task(mut touch: Touch) {
 
         Timer::after(Duration::from_millis(TOUCH_POLL_INTERVAL_MS)).await;
     }
+}
+
+/// Plays requested sounds; owns the speaker.
+#[embassy_executor::task]
+async fn audio_task(speaker: Max98357a) {
+    voice::run(speaker).await
 }
 
 /// Display manager task for rendering pages
