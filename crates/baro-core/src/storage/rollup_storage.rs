@@ -1,6 +1,32 @@
-use super::MAX_SENSORS;
+use super::{MAX_SENSORS, decode_reading};
 use crate::sensors::{CO2, HUMIDITY, TEMPERATURE};
+use crate::ui::reading::MISSING_READING_TEXT;
 use core::fmt::Display;
+
+/// On-disk size of a [`RawSample`] record, in bytes.
+pub const RAW_SAMPLE_RECORD_BYTES: usize = 96;
+
+/// On-disk size of a [`Rollup`] record, in bytes.
+pub const ROLLUP_RECORD_BYTES: usize = 256;
+
+// The SD card format depends on these sizes; a field change must not move them.
+const _: () = assert!(core::mem::size_of::<RawSample>() == RAW_SAMPLE_RECORD_BYTES);
+const _: () = assert!(core::mem::size_of::<Rollup>() == ROLLUP_RECORD_BYTES);
+
+/// Fixed-point steps per unit in the debug output below (thousandths).
+const DEBUG_MILLI_UNITS_PER_UNIT: f32 = 1000.0;
+
+/// A stored slot formatted for debug logs: the value in whole units, or `--`.
+struct DebugReading(i32);
+
+impl Display for DebugReading {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match decode_reading(self.0) {
+            Some(value) => write!(f, "{:.2}", value as f32 / DEBUG_MILLI_UNITS_PER_UNIT),
+            None => f.write_str(MISSING_READING_TEXT),
+        }
+    }
+}
 
 /// Raw sensor sample, recorded every 10 seconds
 ///
@@ -19,6 +45,9 @@ pub struct RawSample {
     /// - Temperature: 25.3°C → 25300 (milli-degrees)
     /// - Humidity: 45.2% → 45200 (milli-percent)
     /// - CO2: 415 ppm → 415000 (milli-ppm)
+    ///
+    /// A slot with no valid reading holds [`super::MISSING_READING`]; read
+    /// slots through [`RawSample::value`].
     pub values: [i32; MAX_SENSORS],
     /// Padding to reach 96 bytes for efficient SD card I/O
     _padding: [u8; 12],
@@ -26,14 +55,13 @@ pub struct RawSample {
 
 impl Display for RawSample {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let temp_c = self.values[TEMPERATURE] as f32 / 1000.0;
-        let humidity_pct = self.values[HUMIDITY] as f32 / 1000.0;
-        let co2_ppm = self.values[CO2] as f32 / 1000.0;
-
         write!(
             f,
-            "[RawSample] timestamp: {}, temperature: {:.2}°C, humidity: {:.2}%, co2: {:.2} ppm",
-            self.timestamp, temp_c, humidity_pct, co2_ppm
+            "[RawSample] timestamp: {}, temperature: {}°C, humidity: {}%, co2: {} ppm",
+            self.timestamp,
+            DebugReading(self.values[TEMPERATURE]),
+            DebugReading(self.values[HUMIDITY]),
+            DebugReading(self.values[CO2])
         )
     }
 }
@@ -80,6 +108,10 @@ pub struct Rollup {
     /// Start timestamp of the aggregation window (seconds since epoch)
     pub start_ts: u32,
     /// Average value for each sensor over the window
+    ///
+    /// A sensor with no valid reading in the window holds
+    /// [`super::MISSING_READING`] in `avg`, `min` and `max`; read them through
+    /// [`Rollup::avg_value`], [`Rollup::min_value`] and [`Rollup::max_value`].
     pub avg: [i32; MAX_SENSORS],
     /// Minimum value for each sensor over the window
     pub min: [i32; MAX_SENSORS],
@@ -92,14 +124,13 @@ pub struct Rollup {
 impl Display for Rollup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         // Only displaying averages here as others aren't vital for debugging.
-        let temp_avg = self.avg[TEMPERATURE] as f32 / 1000.0;
-        let humidity_avg = self.avg[HUMIDITY] as f32 / 1000.0;
-        let co2_avg = self.avg[CO2] as f32 / 1000.0;
-
         write!(
             f,
-            "[Rollup] start_ts: {}, avg: {:.2}°C, {:.2}%, {:.2} ppm",
-            self.start_ts, temp_avg, humidity_avg, co2_avg
+            "[Rollup] start_ts: {}, avg: {}°C, {}%, {} ppm",
+            self.start_ts,
+            DebugReading(self.avg[TEMPERATURE]),
+            DebugReading(self.avg[HUMIDITY]),
+            DebugReading(self.avg[CO2])
         )
     }
 }
@@ -174,6 +205,11 @@ impl RawSample {
             _padding: [0; 12],
         }
     }
+
+    /// Reading in slot `index`, or `None` when the sensor delivered none.
+    pub fn value(&self, index: usize) -> Option<i32> {
+        self.values.get(index).copied().and_then(decode_reading)
+    }
 }
 
 impl Rollup {
@@ -191,6 +227,22 @@ impl Rollup {
             max: *max,
             _padding: [0; 12],
         }
+    }
+
+    /// Window average for slot `index`, or `None` when the sensor delivered
+    /// no reading in the window.
+    pub fn avg_value(&self, index: usize) -> Option<i32> {
+        self.avg.get(index).copied().and_then(decode_reading)
+    }
+
+    /// Window minimum for slot `index`; `None` exactly when `avg_value` is.
+    pub fn min_value(&self, index: usize) -> Option<i32> {
+        self.min.get(index).copied().and_then(decode_reading)
+    }
+
+    /// Window maximum for slot `index`; `None` exactly when `avg_value` is.
+    pub fn max_value(&self, index: usize) -> Option<i32> {
+        self.max.get(index).copied().and_then(decode_reading)
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -224,17 +276,22 @@ impl LifetimeStats {
     }
 
     /// Update lifetime statistics with a new sample
+    ///
+    /// Slots without a valid reading leave their integral and extrema as
+    /// they are.
     pub fn update(&mut self, sample: &RawSample) {
         self.total_samples += 1;
 
         for i in 0..MAX_SENSORS {
+            let Some(value) = sample.value(i) else {
+                continue;
+            };
             // Update integrals (for exposure metrics)
-            self.sensor_integrals[i] =
-                self.sensor_integrals[i].saturating_add(sample.values[i] as i64);
+            self.sensor_integrals[i] = self.sensor_integrals[i].saturating_add(i64::from(value));
 
             // Update extrema
-            self.sensor_max[i] = self.sensor_max[i].max(sample.values[i]);
-            self.sensor_min[i] = self.sensor_min[i].min(sample.values[i]);
+            self.sensor_max[i] = self.sensor_max[i].max(value);
+            self.sensor_min[i] = self.sensor_min[i].min(value);
         }
     }
 
@@ -287,5 +344,86 @@ impl<const N: usize> From<&mut [u8; N]> for LifetimeStats {
         let len = core::mem::size_of::<LifetimeStats>().min(bytes.len());
         stats.as_mut()[..len].copy_from_slice(&bytes[..len]);
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::MISSING_READING;
+    use super::*;
+
+    /// Byte offset of `avg` in a rollup record: right after `start_ts`.
+    const ROLLUP_AVG_OFFSET_BYTES: usize = core::mem::size_of::<u32>();
+
+    /// Size of one stored slot.
+    const SLOT_BYTES: usize = core::mem::size_of::<i32>();
+
+    fn rollup_with_temperature(avg: i32) -> Rollup {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[TEMPERATURE] = avg;
+        Rollup::new(1_000, &values, &values, &values)
+    }
+
+    /// Reload a rollup from its on-disk bytes, as `SdCardManager` does.
+    fn reload(bytes: &[u8]) -> Rollup {
+        let mut reloaded = Rollup::default();
+        reloaded.as_mut().copy_from_slice(bytes);
+        reloaded
+    }
+
+    #[test]
+    fn missing_slots_survive_a_disk_round_trip() {
+        let rollup = rollup_with_temperature(21_500);
+        let reloaded = reload(rollup.as_ref());
+
+        assert_eq!(reloaded.start_ts, 1_000);
+        assert_eq!(reloaded.avg_value(TEMPERATURE), Some(21_500));
+        assert_eq!(reloaded.avg_value(HUMIDITY), None);
+        assert_eq!(reloaded.min_value(CO2), None);
+        assert_eq!(reloaded.max_value(CO2), None);
+    }
+
+    #[test]
+    fn existing_records_read_every_slot_as_a_value() {
+        // Records on existing cards hold a reading in every slot, zeros
+        // included; they read back unchanged.
+        let mut bytes = [0_u8; ROLLUP_RECORD_BYTES];
+        let co2_offset = ROLLUP_AVG_OFFSET_BYTES + CO2 * SLOT_BYTES;
+        bytes[co2_offset..co2_offset + SLOT_BYTES].copy_from_slice(&415_000_i32.to_le_bytes());
+        let reloaded = reload(&bytes);
+
+        assert_eq!(reloaded.avg_value(CO2), Some(415_000));
+        assert_eq!(reloaded.avg_value(TEMPERATURE), Some(0));
+        assert_eq!(reloaded.min_value(TEMPERATURE), Some(0));
+    }
+
+    #[test]
+    fn missing_marker_is_stored_little_endian_in_place() {
+        let rollup = rollup_with_temperature(0);
+        let humidity_offset = ROLLUP_AVG_OFFSET_BYTES + HUMIDITY * SLOT_BYTES;
+        assert_eq!(
+            rollup.as_ref()[humidity_offset..humidity_offset + SLOT_BYTES],
+            MISSING_READING.to_le_bytes()
+        );
+    }
+
+    #[test]
+    fn out_of_range_slots_read_as_missing() {
+        let sample = RawSample::new(0, &[0; MAX_SENSORS]);
+        assert_eq!(sample.value(MAX_SENSORS), None);
+    }
+
+    #[test]
+    fn lifetime_stats_skip_missing_slots() {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[TEMPERATURE] = 20_000;
+        let mut stats = LifetimeStats::new(0);
+        stats.update(&RawSample::new(10, &values));
+
+        assert_eq!(stats.total_samples, 1);
+        assert_eq!(stats.sensor_integrals[TEMPERATURE], 20_000);
+        assert_eq!(stats.sensor_max[TEMPERATURE], 20_000);
+        assert_eq!(stats.sensor_integrals[CO2], 0);
+        assert_eq!(stats.sensor_min[CO2], i32::MAX);
     }
 }

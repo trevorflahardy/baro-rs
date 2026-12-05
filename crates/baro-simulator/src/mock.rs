@@ -5,8 +5,8 @@
 //! and headless screenshots are reproducible when started from a fixed epoch.
 
 use baro_core::power::BatteryStatus;
-use baro_core::sensors::{CO2, HUMIDITY, LUX, PRESSURE, TEMPERATURE};
-use baro_core::storage::RawSample;
+use baro_core::sensors::{CO2, HUMIDITY, LUX, PRESSURE, SensorType, TEMPERATURE};
+use baro_core::storage::{MAX_SENSORS, MISSING_READING, RawSample};
 use baro_core::ui::SensorData;
 
 /// Fixed-point scale of `RawSample` values: thousandths of the display unit.
@@ -102,16 +102,44 @@ impl Readings {
     }
 }
 
+/// Sensors the mock reports as missing, to exercise the missing-reading path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SensorFaults {
+    /// Never deliver a reading.
+    pub missing: Vec<SensorType>,
+    /// Drop out for [`INTERMITTENT_OUTAGE_SECS`] of every
+    /// [`INTERMITTENT_PERIOD_SECS`], then recover.
+    pub intermittent: Vec<SensorType>,
+}
+
+/// Cycle length of an intermittent sensor's outages.
+pub const INTERMITTENT_PERIOD_SECS: u32 = 300;
+
+/// How long an intermittent sensor is missing in each cycle (the end of it).
+pub const INTERMITTENT_OUTAGE_SECS: u32 = 60;
+
+impl SensorFaults {
+    /// Whether `sensor` delivers no reading at `timestamp`.
+    pub fn is_missing(&self, sensor: SensorType, timestamp: u32) -> bool {
+        let in_outage = timestamp % INTERMITTENT_PERIOD_SECS
+            >= INTERMITTENT_PERIOD_SECS - INTERMITTENT_OUTAGE_SECS;
+        self.missing.contains(&sensor) || (in_outage && self.intermittent.contains(&sensor))
+    }
+}
+
 /// Generates synthetic sensor readings along a simulated clock.
 pub struct MockSensorGenerator {
     now_secs: u64,
+    faults: SensorFaults,
 }
 
 impl MockSensorGenerator {
-    /// Start the simulated clock at `start_epoch_secs` (Unix time).
-    pub fn new(start_epoch_secs: u64) -> Self {
+    /// Start the simulated clock at `start_epoch_secs` (Unix time), with the
+    /// sensors in `faults` reporting no reading.
+    pub fn new(start_epoch_secs: u64, faults: SensorFaults) -> Self {
         Self {
             now_secs: start_epoch_secs,
+            faults,
         }
     }
 
@@ -121,17 +149,12 @@ impl MockSensorGenerator {
     }
 
     /// Advance the clock by `step_secs` and return the reading at the new time.
+    ///
+    /// Converted from the raw sample the firmware would record, the same way
+    /// the firmware's display manager converts it.
     pub fn next_sample(&mut self, step_secs: u64) -> SensorData {
         self.now_secs += step_secs;
-        let readings = Readings::at(self.now_secs);
-        SensorData {
-            temperature: Some(readings.temperature_c as f32),
-            humidity: Some(readings.humidity_percent as f32),
-            co2: Some(readings.co2_ppm as f32),
-            lux: Some(readings.lux as f32),
-            pressure: Some(readings.pressure_hpa as f32),
-            timestamp: self.now_secs,
-        }
+        SensorData::from_raw_sample(&self.raw_sample_at(self.now_secs as u32))
     }
 
     /// `count` raw samples spaced `interval_secs` apart, ending now.
@@ -139,23 +162,27 @@ impl MockSensorGenerator {
         let now = self.now_secs as u32;
         let start = now.saturating_sub(count.saturating_mul(interval_secs));
         (0..count)
-            .map(|i| raw_sample_at(start + i * interval_secs))
+            .map(|i| self.raw_sample_at(start + i * interval_secs))
             .collect()
     }
-}
 
-fn raw_sample_at(timestamp: u32) -> RawSample {
-    let readings = Readings::at(u64::from(timestamp));
-    let milli = |value: f64| (value * MILLI_UNITS_PER_UNIT) as i32;
+    fn raw_sample_at(&self, timestamp: u32) -> RawSample {
+        let readings = Readings::at(u64::from(timestamp));
+        let milli = |value: f64| (value * MILLI_UNITS_PER_UNIT) as i32;
 
-    let mut sample = RawSample::default();
-    sample.timestamp = timestamp;
-    sample.values[TEMPERATURE] = milli(readings.temperature_c);
-    sample.values[HUMIDITY] = milli(readings.humidity_percent);
-    sample.values[CO2] = milli(readings.co2_ppm);
-    sample.values[LUX] = milli(readings.lux);
-    sample.values[PRESSURE] = (readings.pressure_hpa * MILLIPASCALS_PER_HPA) as i32;
-    sample
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[TEMPERATURE] = milli(readings.temperature_c);
+        values[HUMIDITY] = milli(readings.humidity_percent);
+        values[CO2] = milli(readings.co2_ppm);
+        values[LUX] = milli(readings.lux);
+        values[PRESSURE] = (readings.pressure_hpa * MILLIPASCALS_PER_HPA) as i32;
+        for sensor in SensorType::ALL {
+            if self.faults.is_missing(*sensor, timestamp) {
+                values[sensor.index()] = MISSING_READING;
+            }
+        }
+        RawSample::new(timestamp, &values)
+    }
 }
 
 /// Battery state reported to pages by the simulator.
@@ -175,10 +202,43 @@ mod tests {
 
     #[test]
     fn history_ends_at_the_current_time() {
-        let generator = MockSensorGenerator::new(10_000);
+        let generator = MockSensorGenerator::new(10_000, SensorFaults::default());
         let history = generator.history(10, 10);
         assert_eq!(history.len(), 10);
         assert_eq!(history[0].timestamp, 9_900);
         assert_eq!(history[9].timestamp, 9_990);
+    }
+
+    #[test]
+    fn missing_sensors_are_missing_in_live_and_history() {
+        let faults = SensorFaults {
+            missing: vec![SensorType::Co2],
+            intermittent: Vec::new(),
+        };
+        let mut generator = MockSensorGenerator::new(10_000, faults);
+        let live = generator.next_sample(10);
+        assert_eq!(live.co2, None);
+        assert!(live.temperature.is_some());
+
+        let history = generator.history(3, 10);
+        assert!(history.iter().all(|sample| sample.value(CO2).is_none()));
+        assert!(
+            history
+                .iter()
+                .all(|sample| sample.value(HUMIDITY).is_some())
+        );
+    }
+
+    #[test]
+    fn intermittent_sensors_drop_out_and_recover() {
+        let faults = SensorFaults {
+            missing: Vec::new(),
+            intermittent: vec![SensorType::Temperature],
+        };
+        let outage_start = INTERMITTENT_PERIOD_SECS - INTERMITTENT_OUTAGE_SECS;
+        assert!(!faults.is_missing(SensorType::Temperature, 0));
+        assert!(faults.is_missing(SensorType::Temperature, outage_start));
+        assert!(!faults.is_missing(SensorType::Temperature, INTERMITTENT_PERIOD_SECS));
+        assert!(!faults.is_missing(SensorType::Humidity, outage_start));
     }
 }

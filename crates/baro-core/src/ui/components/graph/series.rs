@@ -29,6 +29,24 @@ impl DataPoint {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
+
+    /// A gap at `x`: the series has no value there, so the line breaks
+    /// instead of bridging (or dipping) across it.
+    pub const fn gap(x: f32) -> Self {
+        Self { x, y: f32::NAN }
+    }
+
+    /// Whether this point is a gap (its `y` is not a finite number).
+    pub fn is_gap(&self) -> bool {
+        !self.y.is_finite()
+    }
+}
+
+/// The unbroken runs of `points` between gaps, in order, skipping empty runs.
+pub fn segments(points: &[DataPoint]) -> impl Iterator<Item = &[DataPoint]> {
+    points
+        .split(DataPoint::is_gap)
+        .filter(|segment| !segment.is_empty())
 }
 
 /// Interpolation type for rendering series
@@ -241,5 +259,33 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Default
 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaps_split_a_series_into_segments() {
+        let points = [
+            DataPoint::gap(0.0),
+            DataPoint::new(1.0, 20.0),
+            DataPoint::new(2.0, 21.0),
+            DataPoint::gap(3.0),
+            DataPoint::gap(4.0),
+            DataPoint::new(5.0, 22.0),
+        ];
+        let runs: Vec<&[DataPoint]> = segments(&points).collect();
+
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0], &points[1..3]);
+        assert_eq!(runs[1], &points[5..6]);
+    }
+
+    #[test]
+    fn zero_is_a_value_not_a_gap() {
+        assert!(!DataPoint::new(0.0, 0.0).is_gap());
+        assert!(DataPoint::gap(0.0).is_gap());
     }
 }

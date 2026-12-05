@@ -13,6 +13,7 @@ use crate::metrics::QualityLevel;
 use crate::sensors::SensorType;
 use crate::storage::TimeWindow;
 use crate::ui::FONT_6X10_CHAR_WIDTH_PX;
+use crate::ui::reading::write_reading;
 
 /// Width of `text` in the 6x10 font the header and stats use.
 pub(super) fn text_width_px(text: &str) -> u32 {
@@ -70,19 +71,40 @@ pub(super) enum StatText {
     Stacked { label: String, value: String },
 }
 
+/// Fractional digits of a statistic in the rectangular stats bar.
+const STAT_PRECISION: usize = 1;
+
+/// `value` and `unit`, or only the missing placeholder, and the value alone.
+fn value_texts(value: Option<f32>, precision: usize, unit: &str) -> (String, String) {
+    let mut bare = String::new();
+    let _ = write_reading(&mut bare, value, precision);
+    let with_unit = if value.is_some() {
+        format!("{bare}{unit}")
+    } else {
+        bare.clone()
+    };
+    (with_unit, bare)
+}
+
 /// Lay out one statistic in a column `column_width_px` wide.
 ///
-/// The value keeps its unit when the unit fits on the value line.
-pub(super) fn stat_text(label: &str, value: f32, unit: &str, column_width_px: u32) -> StatText {
-    let inline = format!("{label}: {value:.1}{unit}");
+/// The value keeps its unit when the unit fits on the value line; a missing
+/// value is the placeholder dash.
+pub(super) fn stat_text(
+    label: &str,
+    value: Option<f32>,
+    unit: &str,
+    column_width_px: u32,
+) -> StatText {
+    let (with_unit, bare) = value_texts(value, STAT_PRECISION, unit);
+    let inline = format!("{label}: {with_unit}");
     if text_width_px(&inline) <= column_width_px {
         return StatText::Inline(inline);
     }
-    let with_unit = format!("{value:.1}{unit}");
     let value = if text_width_px(&with_unit) <= column_width_px {
         with_unit
     } else {
-        format!("{value:.1}")
+        bare
     };
     StatText::Stacked {
         label: String::from(label),
@@ -92,19 +114,19 @@ pub(super) fn stat_text(label: &str, value: f32, unit: &str, column_width_px: u3
 
 /// Value line of a stacked statistic in a column `column_width_px` wide, set
 /// in a font advancing `glyph_advance_px` per character. The unit is dropped
-/// when it does not fit.
+/// when it does not fit; a missing value is the placeholder dash.
 pub(super) fn stacked_stat_value(
-    value: f32,
+    value: Option<f32>,
     precision: usize,
     unit: &str,
     column_width_px: u32,
     glyph_advance_px: u32,
 ) -> String {
-    let with_unit = format!("{value:.precision$}{unit}");
+    let (with_unit, bare) = value_texts(value, precision, unit);
     if with_unit.chars().count() as u32 * glyph_advance_px <= column_width_px {
         with_unit
     } else {
-        format!("{value:.precision$}")
+        bare
     }
 }
 
@@ -153,18 +175,18 @@ mod tests {
     #[test]
     fn stats_stack_when_too_wide() {
         assert_eq!(
-            stat_text("Avg", 20.7, "C", 100),
+            stat_text("Avg", Some(20.7), "C", 100),
             StatText::Inline(String::from("Avg: 20.7C"))
         );
         assert_eq!(
-            stat_text("Max", 1012.4, "hPa", 56),
+            stat_text("Max", Some(1012.4), "hPa", 56),
             StatText::Stacked {
                 label: String::from("Max"),
                 value: String::from("1012.4hPa"),
             }
         );
         assert_eq!(
-            stat_text("Max", 1012.4, "hPa", 40),
+            stat_text("Max", Some(1012.4), "hPa", 40),
             StatText::Stacked {
                 label: String::from("Max"),
                 value: String::from("1012.4"),
@@ -173,15 +195,27 @@ mod tests {
     }
 
     #[test]
+    fn missing_stats_are_a_dash_without_a_unit() {
+        assert_eq!(
+            stat_text("Avg", None, "ppm", 100),
+            StatText::Inline(String::from("Avg: --"))
+        );
+        assert_eq!(stacked_stat_value(None, 0, "ppm", 50, 6), "--");
+    }
+
+    #[test]
     fn stacked_value_drops_the_unit_when_narrow() {
         const ADVANCE_PX: u32 = 6;
-        assert_eq!(stacked_stat_value(50.46, 1, "%", 60, ADVANCE_PX), "50.5%");
         assert_eq!(
-            stacked_stat_value(1006.84, 1, "hPa", 50, ADVANCE_PX),
+            stacked_stat_value(Some(50.46), 1, "%", 60, ADVANCE_PX),
+            "50.5%"
+        );
+        assert_eq!(
+            stacked_stat_value(Some(1006.84), 1, "hPa", 50, ADVANCE_PX),
             "1006.8"
         );
         assert_eq!(
-            stacked_stat_value(708.0, 0, "ppm", 50, ADVANCE_PX),
+            stacked_stat_value(Some(708.0), 0, "ppm", 50, ADVANCE_PX),
             "708ppm"
         );
     }

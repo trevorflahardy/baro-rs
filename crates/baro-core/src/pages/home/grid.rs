@@ -9,8 +9,6 @@
 //! cards is as wide as the chord over it, and the settings gear moves to the
 //! bottom cap.
 
-use core::fmt::Write;
-
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
@@ -26,7 +24,8 @@ use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::Drawable;
-use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
+use crate::ui::core::{Action, PageEvent, PageId, SensorData, TouchEvent};
+use crate::ui::reading::write_reading;
 use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 
@@ -166,16 +165,17 @@ impl SensorCard {
         }
     }
 
-    fn update_value(&mut self, value: f32) {
-        let new_quality = QualityLevel::assess(self.sensor, value);
-        if new_quality != self.quality || self.latest_value != Some(value) {
+    /// Record the latest reading; `None` means the sensor is missing.
+    fn update_value(&mut self, value: Option<f32>) {
+        let new_quality = value.map_or(self.quality, |v| QualityLevel::assess(self.sensor, v));
+        if new_quality != self.quality || self.latest_value != value {
             self.dirty = true;
         }
         self.quality = new_quality;
-        self.latest_value = Some(value);
+        self.latest_value = value;
 
-        // Push into sparkline ring buffer
-        self.sparkline[self.sparkline_head] = Some(value);
+        // Push into sparkline ring buffer; missing readings are skipped when drawn.
+        self.sparkline[self.sparkline_head] = value;
         self.sparkline_head = (self.sparkline_head + 1) % SPARKLINE_MAX_POINTS;
         if self.sparkline_count < SPARKLINE_MAX_POINTS {
             self.sparkline_count += 1;
@@ -223,52 +223,48 @@ impl SensorCard {
         )
         .draw(display)?;
 
-        // Quality label (top-right)
-        Text::with_alignment(
-            self.quality.short_label(),
-            Point::new(right_x, name_y),
-            MonoTextStyle::new(fonts.label, self.quality.foreground_color()),
-            Alignment::Right,
-        )
-        .draw(display)?;
-
-        // Current value (large, centered below name)
-        if let Some(val) = self.latest_value {
-            // Convert temperature to user's preferred unit; other sensors pass through.
-            let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
-                (temperature_unit.convert(val), temperature_unit.unit_label())
-            } else {
-                (val, self.sensor.unit())
-            };
-
-            let mut buf = heapless::String::<16>::new();
-            let _ = match self.sensor {
-                SensorType::Temperature | SensorType::Humidity | SensorType::Pressure => {
-                    write!(buf, "{:.1}", display_val)
-                }
-                SensorType::Co2 | SensorType::Lux => {
-                    write!(buf, "{:.0}", display_val)
-                }
-            };
-
-            let val_y = name_y + CARD_LINE_GAP_PX + fonts.value.character_size.height as i32;
+        // Quality label (top-right); a missing reading has no quality.
+        if self.latest_value.is_some() {
             Text::with_alignment(
-                &buf,
-                Point::new(left_x, val_y),
-                MonoTextStyle::new(fonts.value, WHITE),
-                Alignment::Left,
-            )
-            .draw(display)?;
-
-            // Unit
-            Text::with_alignment(
-                unit_str,
-                Point::new(right_x, val_y),
-                MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
+                self.quality.short_label(),
+                Point::new(right_x, name_y),
+                MonoTextStyle::new(fonts.label, self.quality.foreground_color()),
                 Alignment::Right,
             )
             .draw(display)?;
         }
+
+        // Current value (large, centered below name), or the missing placeholder.
+        // Convert temperature to user's preferred unit; other sensors pass through.
+        let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
+            (
+                self.latest_value.map(|val| temperature_unit.convert(val)),
+                temperature_unit.unit_label(),
+            )
+        } else {
+            (self.latest_value, self.sensor.unit())
+        };
+
+        let mut buf = heapless::String::<16>::new();
+        let _ = write_reading(&mut buf, display_val, self.sensor.log_precision());
+
+        let val_y = name_y + CARD_LINE_GAP_PX + fonts.value.character_size.height as i32;
+        Text::with_alignment(
+            &buf,
+            Point::new(left_x, val_y),
+            MonoTextStyle::new(fonts.value, WHITE),
+            Alignment::Left,
+        )
+        .draw(display)?;
+
+        // Unit
+        Text::with_alignment(
+            unit_str,
+            Point::new(right_x, val_y),
+            MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
+            Alignment::Right,
+        )
+        .draw(display)?;
 
         // Sparkline
         self.draw_sparkline(display, bounds)?;
@@ -520,18 +516,7 @@ impl HomeGridPage {
     pub fn load_from_store(&mut self, store: &SensorDataStore) {
         // Restore latest values
         if let Some(data) = store.latest() {
-            if let Some(temp) = data.temperature {
-                self.cards[0].update_value(temp);
-            }
-            if let Some(hum) = data.humidity {
-                self.cards[1].update_value(hum);
-            }
-            if let Some(co2) = data.co2 {
-                self.cards[2].update_value(co2);
-            }
-            if let Some(lux) = data.lux {
-                self.cards[3].update_value(lux);
-            }
+            self.update_cards(data);
         }
 
         // Restore sparkline ring buffers
@@ -543,6 +528,13 @@ impl HomeGridPage {
         }
 
         self.dirty = true;
+    }
+
+    /// Give every card its reading from `data`, missing ones included.
+    fn update_cards(&mut self, data: &SensorData) {
+        for card in &mut self.cards {
+            card.update_value(card.sensor.value_from(data));
+        }
     }
 
     /// Calculate the bounding rectangle for a card at grid position (row, col).
@@ -698,18 +690,7 @@ impl Page for HomeGridPage {
     fn on_event(&mut self, event: &PageEvent) -> bool {
         match event {
             PageEvent::SensorUpdate(data) => {
-                if let Some(temp) = data.temperature {
-                    self.cards[0].update_value(temp);
-                }
-                if let Some(hum) = data.humidity {
-                    self.cards[1].update_value(hum);
-                }
-                if let Some(co2) = data.co2 {
-                    self.cards[2].update_value(co2);
-                }
-                if let Some(lux) = data.lux {
-                    self.cards[3].update_value(lux);
-                }
+                self.update_cards(data);
                 self.dirty = true;
                 true
             }
@@ -802,5 +783,41 @@ impl Drawable for HomeGridPage {
         for card in &mut self.cards {
             card.dirty = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading_with_co2(co2: Option<f32>) -> PageEvent {
+        PageEvent::SensorUpdate(SensorData {
+            temperature: Some(21.0),
+            humidity: Some(45.0),
+            co2,
+            lux: Some(300.0),
+            pressure: Some(1013.0),
+            timestamp: 0,
+        })
+    }
+
+    fn co2_card(page: &HomeGridPage) -> &SensorCard {
+        page.cards
+            .iter()
+            .find(|card| card.sensor == SensorType::Co2)
+            .expect("the grid shows CO2")
+    }
+
+    #[test]
+    fn a_missing_reading_clears_the_card_and_a_recovered_one_restores_it() {
+        let mut page = HomeGridPage::new(DisplayProfile::rectangular(320, 240));
+        page.on_event(&reading_with_co2(Some(600.0)));
+        assert_eq!(co2_card(&page).latest_value, Some(600.0));
+
+        page.on_event(&reading_with_co2(None));
+        assert_eq!(co2_card(&page).latest_value, None);
+
+        page.on_event(&reading_with_co2(Some(650.0)));
+        assert_eq!(co2_card(&page).latest_value, Some(650.0));
     }
 }

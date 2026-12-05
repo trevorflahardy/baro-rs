@@ -9,7 +9,6 @@
 extern crate alloc;
 use alloc::format;
 use alloc::string::String;
-use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoFont;
@@ -19,6 +18,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 
 use crate::ui::WHITE;
+use crate::ui::reading::write_reading;
 use crate::ui::round::RoundFrame;
 use crate::ui::scaled::{draw_scaled_text_centered, fit_text_scale, scaled_text_size};
 use crate::ui::styling::COLOR_BACKGROUND;
@@ -26,6 +26,7 @@ use crate::ui::styling::COLOR_BACKGROUND;
 use super::constants::LIGHT_GRAY;
 use super::layout::stacked_stat_value;
 use super::page::TrendPage;
+use super::stats::STAT_COUNT;
 
 /// Top and bottom of the graph band, in percent of the diameter.
 pub(super) const GRAPH_TOP_PERCENT: u32 = 36;
@@ -45,12 +46,6 @@ const VALUE_UNIT_GAP_PX: i32 = 4;
 
 /// The current value may use at most this share of the diameter in width.
 const VALUE_MAX_WIDTH_PERCENT: u32 = 60;
-
-/// Shown in place of the value before the first reading.
-const NO_VALUE_TEXT: &str = "--";
-
-/// Number of statistics columns (avg, min, max).
-const STATS_COLUMNS: u32 = 3;
 
 impl TrendPage {
     /// Draw the whole page in the round layout.
@@ -92,14 +87,14 @@ impl TrendPage {
     where
         D: DrawTarget<Color = Rgb565>,
     {
+        // The latest sample, or the placeholder before the first reading and
+        // while the sensor is missing.
+        let shown = self
+            .data_buffer
+            .latest_value()
+            .map(|stored| self.sensor.display_value_from_stored(stored));
         let mut value = String::new();
-        match self.data_buffer.points.back() {
-            Some((_, stored)) => {
-                let shown = self.sensor.display_value_from_stored(*stored);
-                let _ = write!(value, "{:.*}", self.sensor.log_precision(), shown);
-            }
-            None => value.push_str(NO_VALUE_TEXT),
-        }
+        let _ = write_reading(&mut value, shown, self.sensor.log_precision());
 
         let top = frame.content_top();
         let bottom = frame.y_at(GRAPH_TOP_PERCENT);
@@ -152,26 +147,20 @@ impl TrendPage {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        if self.stats.count == 0 {
-            return Ok(());
-        }
         let band = self.stats_bounds;
-        let column_width = band.size.width / STATS_COLUMNS;
+        let column_width = band.size.width / STAT_COUNT as u32;
         let label_font = frame.detail_font();
         let value_font = frame.caption_font();
         let label_y = band.top_left.y + (label_font.character_size.height / 2) as i32;
         let value_y = label_y
             + ((label_font.character_size.height + value_font.character_size.height) / 2) as i32;
 
-        let stats = [
-            ("Avg", self.stats.avg),
-            ("Min", self.stats.min),
-            ("Max", self.stats.max),
-        ];
-        for (column, (label, stored)) in stats.into_iter().enumerate() {
+        // A window without a reading shows the placeholder in every column.
+        let stats = self.stats.labelled_values(self.sensor);
+        for (column, (label, shown)) in stats.into_iter().enumerate() {
             let center_x = column_center_x(band, column_width, column as u32);
             let value = stacked_stat_value(
-                self.sensor.display_value_from_stored(stored),
+                shown,
                 self.sensor.log_precision(),
                 self.sensor.unit(),
                 column_width,

@@ -17,6 +17,7 @@ use baro_core::ui::{PageId, TouchEvent, TouchPoint};
 
 use crate::app::{Simulator, SimulatorError};
 use crate::cli::NamedProfile;
+use crate::mock::SensorFaults;
 
 /// Target frame duration (~30 FPS).
 const FRAME_DURATION: Duration = Duration::from_millis(33);
@@ -73,13 +74,18 @@ struct LoopState {
     touching: bool,
 }
 
-/// Run the window until the user quits.
-pub fn run(profile: &NamedProfile, scale: u32) -> Result<(), SimulatorError> {
+/// Run the window until the user quits, with the sensors in `faults`
+/// reporting no reading.
+pub fn run(
+    profile: &NamedProfile,
+    scale: u32,
+    faults: &SensorFaults,
+) -> Result<(), SimulatorError> {
     let start_epoch_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let mut simulator = Simulator::new(profile.profile, start_epoch_secs)?;
+    let mut simulator = Simulator::new(profile.profile, start_epoch_secs, faults.clone())?;
 
     let size = profile.profile.size();
     info!(

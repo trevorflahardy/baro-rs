@@ -1,27 +1,38 @@
 //! Command-line parsing for the simulator.
 //!
 //! Arguments are hand-parsed from `std::env::args` to avoid pulling in an
-//! argument-parsing dependency for three flags.
+//! argument-parsing dependency for a handful of flags.
 
 use std::fmt;
 use std::path::PathBuf;
 
 use baro_core::display_profile::DisplayProfile;
+use baro_core::sensors::SensorType;
+
+use crate::mock::SensorFaults;
 
 /// Usage text printed for `--help` and after argument errors.
 pub const USAGE: &str = "\
 Usage: baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
+                      [--missing <sensors>] [--intermittent <sensors>]
 
 Options:
-  --profile <name>     Display to simulate (default: 320x240)
-                         round-240   240 px round panel
-                         round-360   360 px round panel
-                         round-<N>   any round panel, N px in diameter
-                         <W>x<H>     any rectangular panel, e.g. 480x320
-  --scale <n>          Pixel scale of the window / screenshots (default: 2)
-  --screenshots <dir>  Render every page to <dir>/<profile>-<page>.png and exit
-                       without opening a window
-  -h, --help           Show this help";
+  --profile <name>           Display to simulate (default: 320x240)
+                               round-240   240 px round panel
+                               round-360   360 px round panel
+                               round-<N>   any round panel, N px in diameter
+                               <W>x<H>     any rectangular panel, e.g. 480x320
+  --scale <n>                Pixel scale of the window / screenshots (default: 2)
+  --screenshots <dir>        Render every page to <dir>/<profile>-<page>.png and
+                             exit without opening a window
+  --missing <sensors>        Sensors that never deliver a reading, comma
+                             separated: temperature,humidity,co2,lux,pressure
+  --intermittent <sensors>   Sensors that drop out for the last 60 s of every
+                             5 minutes, then recover
+  -h, --help                 Show this help";
+
+/// Separator of the sensor lists given to `--missing` / `--intermittent`.
+const SENSOR_LIST_SEPARATOR: char = ',';
 
 /// Profile used when `--profile` is not given.
 const DEFAULT_PROFILE_NAME: &str = "320x240";
@@ -66,6 +77,8 @@ pub struct Options {
     pub profile: NamedProfile,
     pub scale: u32,
     pub mode: Mode,
+    /// Sensors the mock data reports as missing.
+    pub faults: SensorFaults,
 }
 
 /// Reasons the command line could not be turned into [`Options`].
@@ -77,6 +90,7 @@ pub enum CliError {
     UnknownArgument(String),
     InvalidProfile(String),
     InvalidScale(String),
+    InvalidSensor(String),
 }
 
 impl fmt::Display for CliError {
@@ -92,6 +106,10 @@ impl fmt::Display for CliError {
             Self::InvalidScale(value) => {
                 write!(f, "invalid scale '{value}' (expected 1-{MAX_SCALE})")
             }
+            Self::InvalidSensor(name) => write!(
+                f,
+                "unknown sensor '{name}' (expected temperature, humidity, co2, lux or pressure)"
+            ),
         }
     }
 }
@@ -101,6 +119,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, CliError
     let mut profile_name = String::from(DEFAULT_PROFILE_NAME);
     let mut scale = DEFAULT_SCALE;
     let mut mode = Mode::Interactive;
+    let mut faults = SensorFaults::default();
 
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -117,6 +136,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, CliError
                 let dir = args.next().ok_or(CliError::MissingValue("--screenshots"))?;
                 mode = Mode::Screenshots(PathBuf::from(dir));
             }
+            "--missing" => {
+                let list = args.next().ok_or(CliError::MissingValue("--missing"))?;
+                faults.missing.extend(parse_sensor_list(&list)?);
+            }
+            "--intermittent" => {
+                let list = args
+                    .next()
+                    .ok_or(CliError::MissingValue("--intermittent"))?;
+                faults.intermittent.extend(parse_sensor_list(&list)?);
+            }
             _ => return Err(CliError::UnknownArgument(arg)),
         }
     }
@@ -125,7 +154,33 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, CliError
         profile: parse_profile(&profile_name)?,
         scale,
         mode,
+        faults,
     })
+}
+
+/// Name of `sensor` on the command line and in screenshot file names.
+pub fn sensor_slug(sensor: SensorType) -> &'static str {
+    match sensor {
+        SensorType::Temperature => "temperature",
+        SensorType::Humidity => "humidity",
+        SensorType::Co2 => "co2",
+        SensorType::Lux => "lux",
+        SensorType::Pressure => "pressure",
+    }
+}
+
+/// Parse a comma-separated list of sensor slugs, e.g. `co2,lux`.
+fn parse_sensor_list(list: &str) -> Result<Vec<SensorType>, CliError> {
+    list.split(SENSOR_LIST_SEPARATOR)
+        .map(|name| {
+            let name = name.trim().to_ascii_lowercase();
+            SensorType::ALL
+                .iter()
+                .copied()
+                .find(|sensor| sensor_slug(*sensor) == name)
+                .ok_or(CliError::InvalidSensor(name))
+        })
+        .collect()
 }
 
 fn parse_scale(value: &str) -> Result<u32, CliError> {
@@ -195,6 +250,34 @@ mod tests {
         for name in ["round-", "round-10", "320x", "x240", "big", "99999x240"] {
             assert!(parse_profile(name).is_err(), "{name} should be rejected");
         }
+    }
+
+    #[test]
+    fn parses_missing_and_intermittent_sensors() {
+        let options = parse(args(&[
+            "--missing",
+            "co2,Lux",
+            "--intermittent",
+            "temperature",
+        ]))
+        .expect("valid arguments");
+        assert_eq!(
+            options.faults.missing,
+            vec![SensorType::Co2, SensorType::Lux]
+        );
+        assert_eq!(options.faults.intermittent, vec![SensorType::Temperature]);
+        assert_eq!(
+            parse(args(&[])).expect("valid").faults,
+            SensorFaults::default()
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_sensors() {
+        assert!(matches!(
+            parse(args(&["--missing", "co2,radon"])),
+            Err(CliError::InvalidSensor(name)) if name == "radon"
+        ));
     }
 
     #[test]

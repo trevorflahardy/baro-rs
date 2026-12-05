@@ -24,10 +24,6 @@ use crate::pages::wifi_status::{WifiState, WifiStatusPage};
 use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
-use crate::sensors::{
-    CO2 as SENSOR_CO2_INDEX, HUMIDITY as SENSOR_HUMIDITY_INDEX, LUX as SENSOR_LUX_INDEX,
-    PRESSURE as SENSOR_PRESSURE_INDEX, TEMPERATURE as SENSOR_TEMPERATURE_INDEX,
-};
 use crate::storage::accumulator::RollupEvent;
 use crate::storage::{RollupTier, TimeWindow};
 use crate::ui::{Action, PageEvent, PageId, SensorData, TouchEvent};
@@ -37,6 +33,14 @@ use alloc::boxed::Box;
 
 /// Channel capacity for page change requests
 const PAGE_CHANGE_CAPACITY: usize = 4;
+
+/// Sensors whose quality decides whether the auto-cycle keeps going.
+const HEALTH_CHECKED_SENSORS: [SensorType; 4] = [
+    SensorType::Temperature,
+    SensorType::Humidity,
+    SensorType::Co2,
+    SensorType::Lux,
+];
 
 /// Auto-cycle interval in seconds (Home grid mode only)
 const AUTO_CYCLE_INTERVAL_SECS: u64 = 15;
@@ -382,17 +386,19 @@ where
         }
     }
 
-    /// Check if all sensor values indicate Good or Excellent quality.
-    fn check_all_healthy(temp: f32, humidity: f32, co2: f32, lux: f32) -> bool {
-        let qualities = [
-            QualityLevel::assess(SensorType::Temperature, temp),
-            QualityLevel::assess(SensorType::Humidity, humidity),
-            QualityLevel::assess(SensorType::Co2, co2),
-            QualityLevel::assess(SensorType::Lux, lux),
-        ];
-        qualities
-            .iter()
-            .all(|q| matches!(q, QualityLevel::Good | QualityLevel::Excellent))
+    /// Check if every grid sensor has a reading of Good or Excellent quality.
+    ///
+    /// A missing reading counts as unhealthy, so the auto-cycle returns to the
+    /// grid, where the missing sensor shows its placeholder.
+    fn check_all_healthy(data: &SensorData) -> bool {
+        HEALTH_CHECKED_SENSORS.iter().all(|sensor| {
+            sensor.value_from(data).is_some_and(|value| {
+                matches!(
+                    QualityLevel::assess(*sensor, value),
+                    QualityLevel::Good | QualityLevel::Excellent
+                )
+            })
+        })
     }
 
     /// Build a `ConfigChanged` event from the current display manager state
@@ -439,36 +445,14 @@ where
         // Convert RollupEvent to PageEvent and dispatch to current page
         match *event {
             RollupEvent::RawSample(sample) => {
-                // Extract sensor values from the raw sample (in milli-units)
-                let temperature_mc = sample.values[SENSOR_TEMPERATURE_INDEX];
-                let humidity_mp = sample.values[SENSOR_HUMIDITY_INDEX];
-                let co2_mp = sample.values[SENSOR_CO2_INDEX];
-                let lux_ml = sample.values[SENSOR_LUX_INDEX];
-                let pressure_mpa = sample.values[SENSOR_PRESSURE_INDEX];
-
-                // Convert to float values (divide by 1000)
-                let temp_c = temperature_mc as f32 / 1000.0;
-                let humidity_pct = humidity_mp as f32 / 1000.0;
-                let co2_ppm = co2_mp as f32 / 1000.0;
-                let lux_val = lux_ml as f32 / 1000.0;
-                // Pressure: stored as milli-Pa, display as hPa (1 hPa = 100 Pa)
-                let pressure_hpa = pressure_mpa as f32 / 100_000.0;
-
                 debug!("{}", sample);
 
-                // Track health for auto-cycle
-                self.all_sensors_healthy =
-                    Self::check_all_healthy(temp_c, humidity_pct, co2_ppm, lux_val);
-                self.last_sensor_timestamp = sample.timestamp as u64;
+                // Readings in display units; a missing sensor stays `None`.
+                let sensor_data = SensorData::from_raw_sample(&sample);
 
-                let sensor_data = SensorData {
-                    temperature: Some(temp_c),
-                    humidity: Some(humidity_pct),
-                    co2: Some(co2_ppm),
-                    lux: Some(lux_val),
-                    pressure: Some(pressure_hpa),
-                    timestamp: sample.timestamp as u64,
-                };
+                // Track health for auto-cycle
+                self.all_sensors_healthy = Self::check_all_healthy(&sensor_data);
+                self.last_sensor_timestamp = sample.timestamp as u64;
 
                 // Persist into the centralized store so future page
                 // navigations start with current data.
@@ -485,37 +469,13 @@ where
             RollupEvent::Rollup5m(rollup)
             | RollupEvent::Rollup1h(rollup)
             | RollupEvent::RollupDaily(rollup) => {
-                // For rollups, use the average values
-                let temperature_mc = rollup.avg[SENSOR_TEMPERATURE_INDEX];
-                let humidity_mp = rollup.avg[SENSOR_HUMIDITY_INDEX];
-                let co2_mp = rollup.avg[SENSOR_CO2_INDEX];
-                let lux_ml = rollup.avg[SENSOR_LUX_INDEX];
-                let pressure_mpa = rollup.avg[SENSOR_PRESSURE_INDEX];
-
-                let temp_c = temperature_mc as f32 / 1000.0;
-                let humidity_pct = humidity_mp as f32 / 1000.0;
-                let co2_ppm = co2_mp as f32 / 1000.0;
-                let lux_val = lux_ml as f32 / 1000.0;
-                let pressure_hpa = pressure_mpa as f32 / 100_000.0;
-
                 debug!("{}", rollup);
 
-                let sensor_data = SensorData {
-                    temperature: Some(temp_c),
-                    humidity: Some(humidity_pct),
-                    co2: Some(co2_ppm),
-                    lux: Some(lux_val),
-                    pressure: Some(pressure_hpa),
-                    timestamp: rollup.start_ts as u64,
-                };
-
-                // Persist into the centralized store
-                self.sensor_store.push(&sensor_data);
-
-                let page_event = PageEvent::SensorUpdate(sensor_data);
-                let needs_redraw = Page::on_event(&mut self.current_page, &page_event);
-
-                if needs_redraw || needs_redraw_rollup {
+                // Rollups reach pages only as the `RollupEvent` above (trend
+                // graphs). Live readings come from raw samples alone, so a
+                // window average never stands in for a sensor that has just
+                // gone missing.
+                if needs_redraw_rollup {
                     debug!(" Page marked for redraw after rollup update");
                     self.needs_redraw = true;
                 }

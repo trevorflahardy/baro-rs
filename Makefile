@@ -20,6 +20,8 @@ FW_ARGS     := --target $(ESP_TARGET) $(BUILD_STD) $(FW_FEATURES)
 # Simulated panel for `make sim` / `make sim-shots`: round-<N> or <W>x<H>.
 PROFILE     ?= round-240
 SHOTS_DIR   := target/sim-shots
+# Extra simulator flags, e.g. SIM_ARGS="--missing co2 --intermittent temperature".
+SIM_ARGS    ?=
 
 # Directory where `make run` / `make run-release` tee their output.
 LOG_DIR     := .logs
@@ -65,11 +67,11 @@ fw-clippy-boards: ## Lint firmware for every board
 # ---------------------------------------------------------------------------
 .PHONY: sim sim-shots sim-check sim-clippy test
 
-sim:          ## Run the desktop simulator (PROFILE=round-<N>|<W>x<H>)
-	cargo run -p baro-simulator -- --profile $(PROFILE)
+sim:          ## Run the desktop simulator (PROFILE=round-<N>|<W>x<H>, SIM_ARGS=...)
+	cargo run -p baro-simulator -- --profile $(PROFILE) $(SIM_ARGS)
 
-sim-shots:    ## Render every page of PROFILE to PNGs in target/sim-shots/
-	cargo run -p baro-simulator -- --profile $(PROFILE) --screenshots $(SHOTS_DIR)
+sim-shots:    ## Render every page of PROFILE to PNGs in target/sim-shots/ (SIM_ARGS=...)
+	cargo run -p baro-simulator -- --profile $(PROFILE) --screenshots $(SHOTS_DIR) $(SIM_ARGS)
 
 sim-check:    ## Type-check the simulator
 	cargo check -p baro-simulator
