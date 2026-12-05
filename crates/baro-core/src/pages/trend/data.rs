@@ -50,14 +50,6 @@ impl TrendDataBuffer {
         self.points.back().and_then(|(_, value)| *value)
     }
 
-    /// Number of points that hold a value (gaps excluded)
-    pub(super) fn value_count(&self) -> usize {
-        self.points
-            .iter()
-            .filter(|(_, value)| value.is_some())
-            .count()
-    }
-
     /// Bulk load multiple rollups into the buffer (for initialization)
     /// This is more efficient than calling push_from_rollup repeatedly
     pub(super) fn load_rollups(&mut self, rollups: &[Rollup]) {
@@ -147,7 +139,6 @@ mod tests {
         ]);
 
         assert_eq!(buffer.points.len(), 3);
-        assert_eq!(buffer.value_count(), 2);
         let stats = buffer.calculate_stats(60, 120);
         assert_eq!(stats.count, 2);
         assert_eq!(stats.avg, 500_000);
