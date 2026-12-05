@@ -20,6 +20,7 @@ use embedded_graphics::primitives::Rectangle;
 use log::debug;
 
 use crate::display_profile::DisplayProfile;
+use crate::ui::gfx::{Canvas, blend};
 
 /// Granularity, in pixels, of the region [`FrameBuffer::flush`] sends.
 const FLUSH_ALIGNMENT_PX: usize = 2;
@@ -76,6 +77,8 @@ impl DirtyRect {
 /// display.
 pub struct FrameBuffer {
     pixels: Vec<Rgb565>,
+    /// What the panel currently shows: the frame as of the last flush.
+    shown: Vec<Rgb565>,
     width: usize,
     height: usize,
     dirty: Option<DirtyRect>,
@@ -88,6 +91,7 @@ impl FrameBuffer {
     pub fn new(profile: &DisplayProfile) -> Self {
         Self {
             pixels: vec![Rgb565::BLACK; profile.pixel_count()],
+            shown: vec![Rgb565::BLACK; profile.pixel_count()],
             width: profile.width_px() as usize,
             height: profile.height_px() as usize,
             dirty: None,
@@ -116,7 +120,12 @@ impl FrameBuffer {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        let Some(rect) = self.dirty.take() else {
+        let Some(touched) = self.dirty.take() else {
+            return Ok(());
+        };
+        // A page clears its area and redraws it, so most touched pixels end
+        // up exactly as the panel already shows them. Send only what differs.
+        let Some(rect) = self.changed_within(touched) else {
             return Ok(());
         };
         let rect = rect.aligned(self.width, self.height);
@@ -143,7 +152,75 @@ impl FrameBuffer {
             pixels[row_start..row_start + width].iter().copied()
         });
 
-        display.fill_contiguous(&area, pixel_iter)
+        display.fill_contiguous(&area, pixel_iter)?;
+
+        for y in rect.min_y..=rect.max_y {
+            let row = y * stride + rect.min_x..y * stride + rect.min_x + width;
+            self.shown[row.clone()].copy_from_slice(&self.pixels[row]);
+        }
+        Ok(())
+    }
+
+    /// Send the whole frame, whatever the panel is thought to show. For
+    /// targets whose contents were changed behind the framebuffer's back.
+    pub fn flush_all<D>(&mut self, display: &mut D) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        self.dirty = None;
+        self.shown.copy_from_slice(&self.pixels);
+        let area = Rectangle::new(
+            Point::zero(),
+            Size::new(self.width as u32, self.height as u32),
+        );
+        display.fill_contiguous(&area, self.pixels.iter().copied())
+    }
+
+    /// Bounding box of the pixels inside `touched` that differ from what the
+    /// panel shows, or `None` when the frame is unchanged.
+    fn changed_within(&self, touched: DirtyRect) -> Option<DirtyRect> {
+        let mut changed: Option<DirtyRect> = None;
+        for y in touched.min_y..=touched.max_y {
+            let row = y * self.width + touched.min_x..=y * self.width + touched.max_x;
+            let drawn = &self.pixels[row.clone()];
+            let shown = &self.shown[row];
+            let Some(first) = drawn.iter().zip(shown).position(|(a, b)| a != b) else {
+                continue;
+            };
+            let last = drawn
+                .iter()
+                .zip(shown)
+                .rposition(|(a, b)| a != b)
+                .unwrap_or(first);
+            for x in [touched.min_x + first, touched.min_x + last] {
+                match &mut changed {
+                    Some(rect) => rect.expand(x, y),
+                    None => changed = Some(DirtyRect::from_point(x, y)),
+                }
+            }
+        }
+        changed
+    }
+
+    /// Colour currently drawn at `point`; black outside the surface.
+    pub fn pixel(&self, point: Point) -> Rgb565 {
+        self.index_of(point)
+            .map_or(Rgb565::BLACK, |index| self.pixels[index])
+    }
+
+    fn index_of(&self, point: Point) -> Option<usize> {
+        let x = usize::try_from(point.x).ok()?;
+        let y = usize::try_from(point.y).ok()?;
+        (x < self.width && y < self.height).then_some(y * self.width + x)
+    }
+}
+
+impl Canvas for FrameBuffer {
+    fn blend_pixel(&mut self, point: Point, color: Rgb565, alpha: u8) {
+        if let Some(index) = self.index_of(point) {
+            let blended = blend(self.pixels[index], color, alpha);
+            self.set_pixel(point.x as usize, point.y as usize, blended);
+        }
     }
 }
 
