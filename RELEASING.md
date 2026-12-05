@@ -7,7 +7,7 @@ Firmware and hardware are released separately, each with its own version and tag
 | Firmware and software (`baro-firmware`, `baro-core`, `baro-simulator`) | `[workspace.package] version` in the root `Cargo.toml` | `vX.Y.Z` | `release_please.yml`, then `firmware_release.yml` |
 | Hardware (main board) | the tag | `hw-<board>-<revision>`, e.g. `hw-main-1` | `hardware_release.yml` |
 
-`v*` and `hw-*` tags cannot be moved or deleted, and a published release cannot be changed. A bad release is fixed by releasing a new version.
+`v*` and `hw-*` tags cannot be moved or deleted, and a published release cannot be changed. A bad release is fixed by releasing a new version. Never push a `v*` tag by hand. Only the release pull request creates them, and a tag pushed by hand builds nothing yet can never be removed.
 
 ## Versions
 
