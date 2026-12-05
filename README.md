@@ -23,13 +23,9 @@ This README is the project's roadmap.
 <img width="200" alt="Humidity trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-humidity.png" />
 <img width="200" alt="Pressure trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-pressure.png" />
 </p>
-<p align="center">
-<img width="300" alt="Home grid on a rectangular panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/cores3-home-grid.png" />
-<img width="300" alt="Temperature trend on a rectangular panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/cores3-trend-temperature.png" />
-</p>
 
 *The instrument UI as it stands today, rendered by the desktop simulator on a
-round and a rectangular panel.*
+round panel.*
 
 ---
 
@@ -164,6 +160,9 @@ Baro is in active development. **Working today:**
 - A resolution- and shape-independent UI layer (rectangular or round panels)
 - A desktop simulator that renders the real UI for any panel
 - A first main board designed as code in [`hardware/`](hardware/)
+- Firmware for two boards: the Waveshare ESP32-S3-Touch-AMOLED-1.43 bench
+  board (466 px round AMOLED, the default build) and the rev A main board
+  (`make fw BOARD=rev-a`)
 
 **Ahead:** everything in the [roadmap](#roadmap), starting with the hardware.
 
@@ -182,11 +181,11 @@ One board, one enclosure, everything on it.
 | Pressure | BMP388 | Altitude, rate of climb, incoming weather |
 | Light | BH1750 | Sleep and wake, light exposure |
 | Air quality | VOC/NOx sensor; particulates as an option | Cooking, fumes, smoke |
-| Motion | Low-power accelerometer with wake and tap-direction interrupts | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
+| Motion | QMI8658 accelerometer + gyroscope | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
 | Heading | Magnetometer | Compass, "look toward home" |
 | Position | GNSS receiver + antenna | Tracks, distance, speed, sunrise and sunset |
 | Clock | DS3231 with backup cell | Correct time with no network |
-| Voice | Small speaker and amplifier | Character sounds; a rare happy chime |
+| Voice | MAX98357A amplifier, small 8 Ω speaker | Character sounds; a rare happy chime |
 | Alarm | Piezo sounder | Piercing alarm for dangerous air and trail SOS |
 | Haptics | Vibration motor + driver | Long-press feedback, silent alerts |
 | Storage | microSD | Years of history and every track |
@@ -240,10 +239,10 @@ and then written into the [hardware table](#hardware) by part number.
 - [x] Storage: microSD
 - [ ] Display and touch: 1.43" 466×466 round AMOLED (CO5300, QSPI) with
       CST820 capacitive touch
-- [ ] Accelerometer
+- [ ] Motion: QMI8658 accelerometer + gyroscope
 - [ ] Magnetometer
 - [ ] GNSS receiver and antenna
-- [ ] Speaker and amplifier
+- [ ] Voice: MAX98357A amplifier and a small 8 Ω speaker
 - [ ] Alarm sounder
 - [ ] Haptic motor and driver
 - [ ] VOC/NOx sensor
@@ -343,8 +342,8 @@ crates/
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
 │       ├── app_state/         # Concrete sensor state
-│       ├── board/             # Per-board bring-up (rev A, CoreS3 prototype)
-│       ├── drivers/           # Small device drivers (CST816S touch)
+│       ├── board/             # Per-board bring-up (Waveshare AMOLED 1.43, rev A)
+│       ├── drivers/           # Small device drivers (QSPI AMOLED, FT3168, QMI8658, CST816S)
 │       ├── ntp.rs             # NTP time sync
 │       └── bin/main.rs        # Firmware entry point
 └── baro-simulator/   # Desktop simulator (SDL2 window)
@@ -398,7 +397,7 @@ brew install sdl2
 
 # Run the simulator (rev A round panel by default)
 make sim
-make sim PROFILE=cores3      # 320x240 CoreS3 panel
+make sim PROFILE=round-466   # 466 px Waveshare AMOLED panel
 make sim PROFILE=round-360   # any round panel: round-<N>
 make sim PROFILE=480x320     # any rectangular panel: <W>x<H>
 
@@ -449,7 +448,7 @@ profiles the area hidden by the bezel is hatched and ignores clicks.
 1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.100.0.0 via `espup`)
 2. **espflash** for flashing firmware
 3. **SDL2** for the desktop simulator (`brew install sdl2`)
-4. A **rev A board** or an **M5Stack CoreS3 SE** (for firmware deployment)
+4. A **Waveshare ESP32-S3-Touch-AMOLED-1.43** or a **rev A board** (for firmware deployment)
 5. MicroSD card (16GB recommended, FAT32 formatted)
 
 ### Building
@@ -464,7 +463,7 @@ make fw-check          # Type-check firmware
 make fw                # Build firmware (debug)
 make fw-release        # Build firmware (release, LTO)
 make fw-clippy         # Lint firmware
-make fw BOARD=cores3   # Any fw target for the CoreS3 SE prototype
+make fw BOARD=rev-a    # Any fw target for the rev A board (default: amoled-143)
 
 # --- Simulator (desktop) ---
 make sim-check         # Type-check simulator

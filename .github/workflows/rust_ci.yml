@@ -41,10 +41,10 @@ jobs:
       fail-fast: false
       matrix:
         action:
+          - name: Build (Waveshare AMOLED 1.43)
+            target: fw-release BOARD=amoled-143
           - name: Build (rev A)
-            target: fw-release
-          - name: Build (CoreS3 prototype)
-            target: fw-release BOARD=cores3
+            target: fw-release BOARD=rev-a
           - name: Clippy
             target: fw-clippy-boards
     steps:

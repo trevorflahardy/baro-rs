@@ -13,10 +13,10 @@ make fw-release      # Release build (LTO "fat", opt-level "s", single codegen u
 make fw-check        # Type-check
 make fw-clippy       # Lint (-D warnings)
 make run / run-release  # cargo run on device
-make fw BOARD=cores3 # Any fw/run target for the CoreS3 SE prototype (default BOARD=rev-a)
+make fw BOARD=rev-a  # Any fw/run target for the rev A board (default BOARD=amoled-143)
 
 # Simulator (desktop, SDL2)
-make sim             # PROFILE=round-240 (default) | cores3 | round-<N> | <W>x<H>
+make sim             # PROFILE=round-240 (default) | round-466 | round-<N> | <W>x<H>
 make sim-shots       # Render every page of PROFILE to target/sim-shots/*.png
 make sim-check
 make sim-clippy
@@ -113,8 +113,8 @@ crates/baro-core/src/
 crates/baro-firmware/src/
 ├── bin/main.rs           # Embassy entry point; spawns long-lived tasks
 ├── app_state/            # sensors_state.rs (reads every sensor off the shared bus)
-├── board/                # mod.rs (shared types), rev_a.rs, cores3.rs, dual_mode_pin.rs
-├── drivers/              # cst816s.rs (rev A touch controller)
+├── board/                # mod.rs (shared types), battery.rs, waveshare_amoled_143.rs, rev_a.rs
+├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, cst816s.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
@@ -161,9 +161,8 @@ type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1>;  // pressure      
 | `PRESSURE`    | 4     | BMP388 | 0x76        | hPa      |
 | —             | —     | DS3231 | 0x68        | time     |
 
-There is **no I2C multiplexer** in the code: every device has its own address
-on one shared bus. The CoreS3 prototype still has a TCA9548A physically; its
-board module opens every channel once at boot so it is transparent.
+Every I2C device has its own address and sits directly on one shared bus, together with each board's own touch controller (and, on the
+Waveshare board, its QMI8658 IMU at 0x6A and PCF85063 RTC at 0x51).
 
 The DS3231 is a real-time clock used as a **time source only** — it is not part
 of the `values[]` array and has no index. It keeps Unix time across power cycles
@@ -207,13 +206,15 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 ### Boards
 Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Nothing outside `board/` may name a pin, display controller or touch chip.
 
-- **Rev A** (default; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. Not yet run on real hardware.
-- **CoreS3 SE prototype** (`board-cores3` feature / `BOARD=cores3`): AXP2101 PMIC, AW9523 GPIO expander, FT6336U touch, ILI9342C 320×240.
-  - **GPIO35 dual-mode** — LCD DC shares the SPI MISO line. `DualModePin<const PIN: u8>` flips direction with raw register writes; wrapped by `OutputModeSpiDevice` / `InputModeSpiDevice`.
-- **Shared SPI bus** (both) — LCD and microSD share one SPI peripheral; access must be serialized.
+Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it.
+
+- **Waveshare ESP32-S3-Touch-AMOLED-1.43** (default; `board-amoled-143` feature / `BOARD=amoled-143`): ESP32-S3R8 + 16 MB flash, 466×466 round AMOLED over QSPI (GPIO9–14, reset GPIO21), FT3168 touch, QMI8658 IMU, PCF85063 RTC (unused; time comes from the DS3231), I²C on GPIO47/48, microSD on its own SPI bus (GPIO38–41), battery sense on GPIO4 through a 200k/100k divider.
+  - **AMOLED controller** is an SH8601 or a CO5300 depending on production lot. `drivers/qspi_amoled` reads ID1 at boot (as Waveshare's examples do) and falls back to the CO5300; `AMOLED_CONTROLLER` in the board module can pin one. The CO5300 needs even-aligned windows (the framebuffer always flushes 2 px aligned regions) and a 6 px column offset.
+  - The panel reset line also resets the touch controller, so touch is initialized after the display.
+- **Rev A** (`board-rev-a` feature / `BOARD=rev-a`; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. LCD and microSD share one SPI peripheral; access must be serialized. Not yet run on real hardware.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
 - **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile cores3 | round-<N> | <W>x<H>`, `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. This is the primary place to iterate on UI changes without flashing.

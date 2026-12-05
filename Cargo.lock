@@ -104,24 +104,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "aw9523-embedded"
-version = "1.0.0"
-source = "git+https://github.com/trevorflahardy/aw9523-embedded#c8f62c60979ed58b7c1f085296df6422856a3dec"
-dependencies = [
- "embedded-hal 1.0.0",
- "embedded-hal-async",
-]
-
-[[package]]
-name = "axp2101-embedded"
-version = "0.3.1"
-source = "git+https://github.com/trevorflahardy/axp2101-embedded#033fabeb46a2df80e8700969ebc579cbb1a50484"
-dependencies = [
- "embedded-hal 1.0.0",
- "embedded-hal-async",
-]
-
-[[package]]
 name = "az"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -155,8 +137,6 @@ dependencies = [
 name = "baro-firmware"
 version = "0.1.0"
 dependencies = [
- "aw9523-embedded",
- "axp2101-embedded",
  "baro-core",
  "bh1750-embedded",
  "bmp388-embedded",
@@ -179,7 +159,6 @@ dependencies = [
  "esp-hal",
  "esp-radio",
  "esp-rtos",
- "ft6336u-driver",
  "heapless 0.9.4",
  "log",
  "mipidsi",
@@ -1458,15 +1437,6 @@ name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
-name = "ft6336u-driver"
-version = "1.1.0"
-source = "git+https://github.com/trevorflahardy/ft6336u-driver#6d9eaccb5c76a5e87330f8d5b332b4640a413383"
-dependencies = [
- "embedded-hal 1.0.0",
- "embedded-hal-async",
-]
 
 [[package]]
 name = "fugit"

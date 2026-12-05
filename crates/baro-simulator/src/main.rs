@@ -11,11 +11,10 @@
 //! ```text
 //! baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
 //!
-//!   --profile cores3       320x240 rectangle (default, M5Stack CoreS3 SE)
 //!   --profile round-240    240 px round GC9A01 (rev A board)
 //!   --profile round-360    360 px round panel
 //!   --profile round-<N>    any round panel
-//!   --profile <W>x<H>      any rectangular panel, e.g. 480x320
+//!   --profile <W>x<H>      any rectangular panel (default 320x240)
 //!   --scale <n>            window / screenshot pixel scale (default 2)
 //!   --screenshots <dir>    write <dir>/<profile>-<page>.png for every page
 //!                          and exit without opening a window

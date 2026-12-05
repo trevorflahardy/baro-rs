@@ -3,6 +3,11 @@
 //! All page drawing targets this RAM buffer instead of the SPI display.
 //! After drawing completes, only the rectangular region containing changed
 //! pixels is flushed to the hardware display in a single SPI transaction.
+//!
+//! The flushed region always starts on an even pixel and spans an even number
+//! of pixels in both directions (when the panel itself has even sides). Some
+//! AMOLED controllers (the CO5300) ignore windows that do not; aligning on
+//! every panel costs at most one extra row and column per flush.
 
 extern crate alloc;
 
@@ -15,6 +20,9 @@ use embedded_graphics::primitives::Rectangle;
 use log::debug;
 
 use crate::display_profile::DisplayProfile;
+
+/// Granularity, in pixels, of the region [`FrameBuffer::flush`] sends.
+const FLUSH_ALIGNMENT_PX: usize = 2;
 
 /// Bounding box of pixels that have changed since the last flush.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +40,21 @@ impl DirtyRect {
         self.min_y = self.min_y.min(y);
         self.max_x = self.max_x.max(x);
         self.max_y = self.max_y.max(y);
+    }
+
+    /// Grow the rect outward to [`FLUSH_ALIGNMENT_PX`] boundaries, staying
+    /// inside a `width` x `height` panel.
+    fn aligned(self, width: usize, height: usize) -> Self {
+        let align_end = |max: usize, limit: usize| {
+            let end = (max / FLUSH_ALIGNMENT_PX + 1) * FLUSH_ALIGNMENT_PX;
+            end.min(limit) - 1
+        };
+        Self {
+            min_x: self.min_x / FLUSH_ALIGNMENT_PX * FLUSH_ALIGNMENT_PX,
+            min_y: self.min_y / FLUSH_ALIGNMENT_PX * FLUSH_ALIGNMENT_PX,
+            max_x: align_end(self.max_x, width),
+            max_y: align_end(self.max_y, height),
+        }
     }
 
     /// Create a new dirty rect covering a single pixel.
@@ -86,8 +109,9 @@ impl FrameBuffer {
 
     /// Flush the dirty region to a hardware display, then reset the dirty state.
     ///
-    /// Only the bounding rectangle of changed pixels is sent over SPI via
-    /// `fill_contiguous`. If nothing changed, this is a no-op.
+    /// Only the bounding rectangle of changed pixels, grown to even
+    /// boundaries, is sent via `fill_contiguous`. If nothing changed, this is
+    /// a no-op.
     pub fn flush<D>(&mut self, display: &mut D) -> Result<(), D::Error>
     where
         D: DrawTarget<Color = Rgb565>,
@@ -95,6 +119,7 @@ impl FrameBuffer {
         let Some(rect) = self.dirty.take() else {
             return Ok(());
         };
+        let rect = rect.aligned(self.width, self.height);
 
         let width = rect.max_x - rect.min_x + 1;
         let height = rect.max_y - rect.min_y + 1;
@@ -211,5 +236,45 @@ impl DrawTarget for FrameBuffer {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(min_x: usize, min_y: usize, max_x: usize, max_y: usize) -> DirtyRect {
+        DirtyRect {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
+    }
+
+    #[test]
+    fn dirty_region_grows_to_even_start_and_size() {
+        let aligned = rect(3, 5, 6, 8).aligned(466, 466);
+        assert_eq!(
+            (aligned.min_x, aligned.min_y, aligned.max_x, aligned.max_y),
+            (2, 4, 7, 9)
+        );
+    }
+
+    #[test]
+    fn aligned_region_already_even_is_unchanged() {
+        let aligned = rect(2, 4, 7, 9).aligned(466, 466);
+        assert_eq!(
+            (aligned.min_x, aligned.min_y, aligned.max_x, aligned.max_y),
+            (2, 4, 7, 9)
+        );
+    }
+
+    #[test]
+    fn aligned_region_never_leaves_the_panel() {
+        let aligned = rect(464, 464, 465, 465).aligned(466, 466);
+        assert_eq!((aligned.max_x, aligned.max_y), (465, 465));
+        let odd_panel = rect(0, 0, 238, 238).aligned(239, 239);
+        assert_eq!((odd_panel.max_x, odd_panel.max_y), (238, 238));
     }
 }

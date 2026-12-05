@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn regular_panels_follow_the_home_mode() {
         let store = SensorDataStore::new();
-        let context = context(DisplayProfile::CORES3, &store);
+        let context = context(DisplayProfile::rectangular(320, 240), &store);
         let page = PageWrapper::create(PageId::Home, &context).expect("home page exists");
         assert_eq!(page.id(), PageId::HomeGrid);
     }
@@ -166,7 +166,7 @@ mod tests {
     fn pages_are_laid_out_for_the_whole_panel() {
         let store = SensorDataStore::new();
         for profile in [
-            DisplayProfile::CORES3,
+            DisplayProfile::rectangular(320, 240),
             DisplayProfile::ROUND_240,
             DisplayProfile::round(360),
         ] {
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn unimplemented_ids_have_no_page() {
         let store = SensorDataStore::new();
-        let context = context(DisplayProfile::CORES3, &store);
+        let context = context(DisplayProfile::rectangular(320, 240), &store);
         assert!(PageWrapper::create(PageId::Graphs, &context).is_none());
     }
 }
