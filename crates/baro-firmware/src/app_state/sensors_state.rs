@@ -15,7 +15,7 @@ use baro_core::sensors::{BMP388Indexed, BMP388Sensor};
 use baro_core::sensors::{SCD41Indexed, SCD41Sensor};
 #[cfg(feature = "sensor-sht40")]
 use baro_core::sensors::{SHT40Indexed, SHT40Sensor};
-use baro_core::storage::MAX_SENSORS;
+use baro_core::storage::{MAX_SENSORS, MISSING_READING};
 use log::error;
 
 use crate::board::I2cBus;
@@ -51,10 +51,12 @@ impl SensorsState {
     /// Read all sensors into a fresh values array
     ///
     /// Sensors are read in sequence and store their results at their
-    /// designated indices. A failing sensor is logged and leaves its slots at
-    /// 0; it never prevents the others from being read.
+    /// designated indices. Every slot starts as [`MISSING_READING`]; a failing
+    /// or absent sensor is logged and leaves its slots missing, and never
+    /// prevents the others from being read. The array is rebuilt each cycle,
+    /// so a sensor that recovers reports values again on its next read.
     pub async fn read_all(&mut self) -> [i32; MAX_SENSORS] {
-        let mut values = [0_i32; MAX_SENSORS];
+        let mut values = [MISSING_READING; MAX_SENSORS];
 
         #[cfg(feature = "sensor-sht40")]
         {

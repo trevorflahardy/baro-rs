@@ -45,7 +45,7 @@ use super::constants::{
 use super::data::TrendDataBuffer;
 use super::layout::{StatText, choose_header_text, stat_text, text_width_px};
 use super::round::{GRAPH_BOTTOM_PERCENT, GRAPH_TOP_PERCENT, STATS_TOP_PERCENT};
-use super::stats::TrendStats;
+use super::stats::{STAT_COUNT, TrendStats};
 
 /// Trend page displaying time-series graph and statistics
 pub struct TrendPage {
@@ -351,8 +351,9 @@ impl TrendPage {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        // Check if we have enough data to draw a graph (need at least 2 points)
-        if self.data_buffer.points.len() < 2 {
+        // Check if we have enough data to draw a graph (need at least 2 values)
+        let value_count = self.data_buffer.value_count();
+        if value_count < 2 {
             // Draw empty graph background
             self.graph_bounds
                 .into_styled(PrimitiveStyle::with_fill(
@@ -360,7 +361,7 @@ impl TrendPage {
                 ))
                 .draw(display)?;
 
-            let msg = if self.data_buffer.is_empty() {
+            let msg = if value_count == 0 {
                 "No data available"
             } else {
                 "Collecting data..."
@@ -382,7 +383,8 @@ impl TrendPage {
             .data_buffer
             .get_window_data(effective_window_secs, self.current_timestamp);
 
-        if data.len() < 2 {
+        let window_value_count = data.iter().filter(|(_, value)| value.is_some()).count();
+        if window_value_count < 2 {
             // Draw empty graph background
             self.graph_bounds
                 .into_styled(PrimitiveStyle::with_fill(
@@ -390,7 +392,7 @@ impl TrendPage {
                 ))
                 .draw(display)?;
 
-            let msg = if data.is_empty() {
+            let msg = if window_value_count == 0 {
                 "No data in window"
             } else {
                 "Collecting data..."
@@ -431,28 +433,35 @@ impl TrendPage {
 
         let _ = self.graph.set_series_style(0, series_style);
 
+        // Missing samples become gap points, so the line breaks there.
         let mut series_points = Vec::with_capacity(data.len());
         for (ts, value) in data.iter() {
             let relative_ts = ts.saturating_sub(window_start) as f32;
-            let value_f32 = self.sensor.display_value_from_stored(*value);
-            let point = DataPoint::new(relative_ts, value_f32);
+            let point = match value {
+                Some(stored) => {
+                    DataPoint::new(relative_ts, self.sensor.display_value_from_stored(*stored))
+                }
+                None => DataPoint::gap(relative_ts),
+            };
             series_points.push(point);
         }
 
         let _ = self.graph.set_series_points(0, &series_points);
         let _ = self.graph.set_x_bounds(0.0, effective_window_secs as f32);
 
-        // Set current value display if we have data. Round panels show the
-        // value above the graph instead.
-        if let Some((_, current_value)) = self.data_buffer.points.back()
-            && self.round.is_none()
-        {
-            let value_f32 = self.sensor.display_value_from_stored(*current_value);
+        // Set current value display: the latest sample, or the placeholder
+        // when it is missing. Round panels show the value above the graph
+        // instead.
+        if self.round.is_none() {
+            let value = self
+                .data_buffer
+                .latest_value()
+                .map(|stored| self.sensor.display_value_from_stored(stored));
             let mut label = String::new();
             let _ = write!(&mut label, "{}", self.sensor.unit());
 
             self.graph.set_current_value(CurrentValueDisplay {
-                value: value_f32,
+                value,
                 label,
                 position: CurrentValuePosition::TopRight {
                     offset_x: CURRENT_VALUE_OFFSET_X_PX,
@@ -479,17 +488,10 @@ impl TrendPage {
             .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
             .draw(display)?;
 
-        if self.stats.count == 0 {
-            return Ok(());
-        }
-
-        let section_width = self.stats_bounds.size.width / 3;
+        let section_width = self.stats_bounds.size.width / STAT_COUNT as u32;
         let unit = self.sensor.unit();
-        let stats = [
-            ("Avg", self.sensor.display_value_from_stored(self.stats.avg)),
-            ("Min", self.sensor.display_value_from_stored(self.stats.min)),
-            ("Max", self.sensor.display_value_from_stored(self.stats.max)),
-        ];
+        // A window without a reading shows the placeholder in every column.
+        let stats = self.stats.labelled_values(self.sensor);
 
         for (column, (label, value)) in stats.into_iter().enumerate() {
             let center_x = self.stats_bounds.top_left.x

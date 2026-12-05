@@ -28,6 +28,7 @@ use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::core::{Action, PageEvent, PageId, SensorData, TouchEvent};
+use crate::ui::reading::write_reading;
 use crate::ui::scaled::{draw_scaled_text_centered, fit_text_scale};
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_BAD_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
 
@@ -70,9 +71,6 @@ const LARGE_CAPTION_MIN_DIAMETER_PX: u32 = 300;
 
 /// Width of the previous / next touch zones as a fraction of the diameter.
 const SIDE_ZONE_DIVISOR: i32 = 4;
-
-/// Placeholder shown before the first reading arrives.
-const NO_VALUE_TEXT: &str = "--";
 
 /// Number of sensors the dial pages through.
 const SENSOR_COUNT: usize = SensorType::ALL.len();
@@ -236,22 +234,18 @@ impl DialPage {
 
     fn draw_value<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
         let sensor = self.selected_sensor();
+        let shown = self.current_value().map(|value| {
+            if sensor == SensorType::Temperature {
+                self.temperature_unit.convert(value)
+            } else {
+                value
+            }
+        });
+        // A 16-byte buffer holds any formatted reading; on overflow the
+        // value is simply truncated rather than dropped. A missing reading
+        // (or none yet) is the placeholder dash.
         let mut text = heapless::String::<16>::new();
-        match self.current_value() {
-            Some(value) => {
-                let shown = if sensor == SensorType::Temperature {
-                    self.temperature_unit.convert(value)
-                } else {
-                    value
-                };
-                // A 16-byte buffer holds any formatted reading; on overflow the
-                // value is simply truncated rather than dropped.
-                let _ = write!(text, "{:.*}", sensor.log_precision(), shown);
-            }
-            None => {
-                let _ = text.push_str(NO_VALUE_TEXT);
-            }
-        }
+        let _ = write_reading(&mut text, shown, sensor.log_precision());
 
         let max_width = self.diameter() * VALUE_MAX_WIDTH_PERCENT / 100;
         let scale = fit_text_scale(&text, &FONT_10X20, max_width, VALUE_MAX_SCALE);
@@ -442,6 +436,29 @@ mod tests {
 
         assert_eq!(page.handle_touch(press(220, 120)), None);
         assert_eq!(page.selected_sensor(), SensorType::Temperature);
+    }
+
+    #[test]
+    fn a_missing_reading_has_no_value_until_the_sensor_recovers() {
+        let reading = |co2| {
+            PageEvent::SensorUpdate(SensorData {
+                temperature: Some(21.0),
+                humidity: Some(45.0),
+                co2,
+                lux: Some(300.0),
+                pressure: Some(1013.0),
+                timestamp: 0,
+            })
+        };
+        let mut page = DialPage::new(DisplayProfile::ROUND_240);
+        page.select(SensorType::Co2);
+
+        page.on_event(&reading(Some(600.0)));
+        assert_eq!(page.current_value(), Some(600.0));
+        page.on_event(&reading(None));
+        assert_eq!(page.current_value(), None);
+        page.on_event(&reading(Some(650.0)));
+        assert_eq!(page.current_value(), Some(650.0));
     }
 
     #[test]

@@ -25,24 +25,37 @@ impl TrendDataBuffer {
         }
     }
 
-    /// Add a data point from a raw sample
+    /// Add a data point from a raw sample; a missing reading is kept as a gap
     pub(super) fn push_from_raw_sample(&mut self, sample: &RawSample) {
-        let value = sample.values[self.sensor_index];
-        // If buffer is full, remove oldest
-        if self.points.is_full() {
-            self.points.pop_front();
-        }
-        let _ = self.points.push_back((sample.timestamp, value));
+        self.push((sample.timestamp, sample.value(self.sensor_index)));
     }
 
-    /// Add a data point from a rollup (using average)
+    /// Add a data point from a rollup (using average); a window without a
+    /// reading is kept as a gap
     pub(super) fn push_from_rollup(&mut self, rollup: &Rollup) {
-        let value = rollup.avg[self.sensor_index];
+        self.push((rollup.start_ts, rollup.avg_value(self.sensor_index)));
+    }
+
+    fn push(&mut self, point: DataPoint) {
         // If buffer is full, remove oldest
         if self.points.is_full() {
             self.points.pop_front();
         }
-        let _ = self.points.push_back((rollup.start_ts, value));
+        let _ = self.points.push_back(point);
+    }
+
+    /// The most recent sample's value; `None` when the buffer is empty or the
+    /// latest sample is missing
+    pub(super) fn latest_value(&self) -> Option<i32> {
+        self.points.back().and_then(|(_, value)| *value)
+    }
+
+    /// Number of points that hold a value (gaps excluded)
+    pub(super) fn value_count(&self) -> usize {
+        self.points
+            .iter()
+            .filter(|(_, value)| value.is_some())
+            .count()
     }
 
     /// Bulk load multiple rollups into the buffer (for initialization)
@@ -81,37 +94,76 @@ impl TrendDataBuffer {
             .collect()
     }
 
-    /// Calculate statistics for the current time window (seconds)
+    /// Calculate statistics for the current time window (seconds); missing
+    /// samples are left out
     pub(super) fn calculate_stats(&self, window_secs: u32, now: u32) -> TrendStats {
         let data = self.get_window_data(window_secs, now);
-
-        if data.is_empty() {
-            return TrendStats::default();
-        }
 
         let mut sum = 0i64;
         let mut min = i32::MAX;
         let mut max = i32::MIN;
+        let mut count = 0usize;
 
-        for (_, value) in data.iter() {
-            sum += *value as i64;
-            min = min.min(*value);
-            max = max.max(*value);
+        for value in data.iter().filter_map(|(_, value)| *value) {
+            sum += i64::from(value);
+            min = min.min(value);
+            max = max.max(value);
+            count += 1;
         }
 
-        let count = data.len();
-        let avg = (sum / count as i64) as i32;
+        if count == 0 {
+            return TrendStats::default();
+        }
 
         TrendStats {
-            avg,
+            avg: (sum / count as i64) as i32,
             min,
             max,
             count,
         }
     }
+}
 
-    /// Check if there's any data in the buffer
-    pub(super) fn is_empty(&self) -> bool {
-        self.points.len() == 0
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{MAX_SENSORS, MISSING_READING};
+
+    fn sample(timestamp: u32, co2: Option<i32>) -> RawSample {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        if let Some(co2) = co2 {
+            values[SensorType::Co2.index()] = co2;
+        }
+        RawSample::new(timestamp, &values)
+    }
+
+    #[test]
+    fn missing_samples_are_gaps_left_out_of_stats() {
+        let mut buffer = TrendDataBuffer::new(SensorType::Co2);
+        buffer.load_raw_samples(&[
+            sample(100, Some(400_000)),
+            sample(110, None),
+            sample(120, Some(600_000)),
+        ]);
+
+        assert_eq!(buffer.points.len(), 3);
+        assert_eq!(buffer.value_count(), 2);
+        let stats = buffer.calculate_stats(60, 120);
+        assert_eq!(stats.count, 2);
+        assert_eq!(stats.avg, 500_000);
+        assert_eq!(stats.min, 400_000);
+        assert_eq!(stats.max, 600_000);
+    }
+
+    #[test]
+    fn a_window_of_missing_samples_has_no_stats_and_no_latest_value() {
+        let mut buffer = TrendDataBuffer::new(SensorType::Co2);
+        buffer.load_raw_samples(&[sample(100, None), sample(110, None)]);
+
+        assert_eq!(buffer.calculate_stats(60, 110).count, 0);
+        assert_eq!(buffer.latest_value(), None);
+
+        buffer.push_from_raw_sample(&sample(120, Some(500_000)));
+        assert_eq!(buffer.latest_value(), Some(500_000));
     }
 }

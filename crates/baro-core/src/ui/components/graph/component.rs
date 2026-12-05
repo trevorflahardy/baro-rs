@@ -14,6 +14,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ui::core::Drawable;
+use crate::ui::reading::write_reading;
 
 use super::axis::{AxisConfig, XAxisConfig, YAxisConfig, draw_x_axis_labels, draw_y_axis_labels};
 use super::constants::AUTO_SCALE_MARGIN_FACTOR;
@@ -21,9 +22,12 @@ use super::grid::{GridConfig, draw_grid};
 use super::interpolation::{
     draw_linear_fill, draw_linear_series, draw_smooth_fill, draw_smooth_series,
 };
-use super::series::{DataPoint, DataSeries, InterpolationType, SeriesCollection};
+use super::series::{DataPoint, DataSeries, InterpolationType, SeriesCollection, segments};
 use super::viewport::{DataBounds, Viewport, ViewportPadding};
 use super::{GraphError, GraphResult};
+
+/// Fractional digits of the large current value.
+const CURRENT_VALUE_PRECISION: usize = 0;
 
 /// Position for current value display
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,8 +50,8 @@ pub enum CurrentValuePosition {
 
 /// Current value display configuration
 pub struct CurrentValueDisplay {
-    /// Value to display
-    pub value: f32,
+    /// Value to display; `None` shows the missing-reading placeholder
+    pub value: Option<f32>,
     /// Small label text (e.g., "temp", "co2")
     pub label: String,
     /// Position on the graph
@@ -276,53 +280,55 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
     }
 
     /// Draw all data series
+    ///
+    /// Each unbroken run between gap points is drawn on its own, so neither
+    /// the line nor its fill spans a gap.
     fn draw_series<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
         for series in self.series_collection.iter() {
-            if !series.is_visible() || series.points().is_empty() {
+            if !series.is_visible() {
                 continue;
             }
-
-            if let Some(fill) = &series.style().fill {
-                match series.interpolation() {
-                    InterpolationType::Linear => {
-                        draw_linear_fill(
-                            series.points(),
-                            &self.viewport,
-                            fill,
-                            self.background_color,
-                            display,
-                        )?;
-                    }
-                    InterpolationType::Smooth { tension } => {
-                        draw_smooth_fill(
-                            series.points(),
-                            &self.viewport,
-                            fill,
-                            tension,
-                            self.background_color,
-                            display,
-                        )?;
-                    }
-                }
+            for segment in segments(series.points()) {
+                self.draw_segment(series, segment, display)?;
             }
+        }
 
+        Ok(())
+    }
+
+    /// Draw one unbroken run of `series`: its fill, then its line.
+    fn draw_segment<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        series: &DataSeries<MAX_POINTS>,
+        points: &[DataPoint],
+        display: &mut D,
+    ) -> Result<(), D::Error> {
+        if let Some(fill) = &series.style().fill {
             match series.interpolation() {
                 InterpolationType::Linear => {
-                    draw_linear_series(series.points(), &self.viewport, series.style(), display)?;
+                    draw_linear_fill(points, &self.viewport, fill, self.background_color, display)?;
                 }
                 InterpolationType::Smooth { tension } => {
-                    draw_smooth_series(
-                        series.points(),
+                    draw_smooth_fill(
+                        points,
                         &self.viewport,
-                        series.style(),
+                        fill,
                         tension,
+                        self.background_color,
                         display,
                     )?;
                 }
             }
         }
 
-        Ok(())
+        match series.interpolation() {
+            InterpolationType::Linear => {
+                draw_linear_series(points, &self.viewport, series.style(), display)
+            }
+            InterpolationType::Smooth { tension } => {
+                draw_smooth_series(points, &self.viewport, series.style(), tension, display)
+            }
+        }
     }
 
     /// Draw current value display if configured
@@ -346,7 +352,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
 
             // Draw value (large)
             let mut value_str = String::new();
-            let _ = core::fmt::write(&mut value_str, format_args!("{:.0}", config.value));
+            let _ = write_reading(&mut value_str, config.value, CURRENT_VALUE_PRECISION);
 
             Text::with_alignment(
                 value_str.as_str(),

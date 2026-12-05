@@ -21,8 +21,9 @@ pub(super) const WINDOW_GROWTH_CHUNK_SECS: u32 = 300;
 /// Gradient fill opacity (80% transparent)
 pub(super) const GRADIENT_FILL_OPACITY: u8 = 51;
 
-/// Data point for graphing: (timestamp, value)
-pub(super) type DataPoint = (u32, i32);
+/// Data point for graphing: (timestamp, stored value), the value `None` when
+/// the sensor delivered no reading for that sample (a gap in the graph)
+pub(super) type DataPoint = (u32, Option<i32>);
 
 // ============================================================================
 // Layout Dimensions

@@ -20,7 +20,7 @@ use baro_core::storage::TimeWindow;
 use baro_core::ui::{Action, PageEvent, PageId};
 
 use crate::bezel::apply_bezel_mask;
-use crate::mock::{MockSensorGenerator, mock_battery};
+use crate::mock::{MockSensorGenerator, SensorFaults, mock_battery};
 
 /// Spacing of the synthetic history loaded into trend pages, in seconds.
 const HISTORY_SAMPLE_INTERVAL_SECS: u32 = 10;
@@ -62,9 +62,14 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    /// Start on the home page with the mock clock at `start_epoch_secs`.
-    pub fn new(profile: DisplayProfile, start_epoch_secs: u64) -> Result<Self, SimulatorError> {
-        let mut sensor_gen = MockSensorGenerator::new(start_epoch_secs);
+    /// Start on the home page with the mock clock at `start_epoch_secs` and
+    /// the sensors in `faults` reporting no reading.
+    pub fn new(
+        profile: DisplayProfile,
+        start_epoch_secs: u64,
+        faults: SensorFaults,
+    ) -> Result<Self, SimulatorError> {
+        let mut sensor_gen = MockSensorGenerator::new(start_epoch_secs, faults);
         let mut sensor_store = SensorDataStore::new();
         for _ in 0..WARM_UP_SAMPLE_COUNT {
             sensor_store.push(&sensor_gen.next_sample(WARM_UP_STEP_SECS));

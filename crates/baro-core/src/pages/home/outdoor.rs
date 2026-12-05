@@ -34,8 +34,11 @@ use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
-use crate::ui::core::{Action, Drawable, PageEvent, PageId, TouchEvent, TouchPoint, Touchable};
+use crate::ui::core::{
+    Action, Drawable, PageEvent, PageId, SensorData, TouchEvent, TouchPoint, Touchable,
+};
 use crate::ui::layouts::scrollable::{ScrollDirection, ScrollableContainer};
+use crate::ui::reading::write_reading;
 use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
 
@@ -177,13 +180,23 @@ impl SensorRow {
         }
     }
 
-    fn update_value(&mut self, value: f32) {
-        let new_quality = QualityLevel::assess(self.sensor, value);
-        if new_quality != self.quality || self.latest_value != Some(value) {
+    /// Record the latest reading; `None` means the sensor is missing.
+    fn update_value(&mut self, value: Option<f32>) {
+        let new_quality = value.map_or(self.quality, |v| QualityLevel::assess(self.sensor, v));
+        if new_quality != self.quality || self.latest_value != value {
             self.dirty = true;
         }
         self.quality = new_quality;
-        self.latest_value = Some(value);
+        self.latest_value = value;
+    }
+
+    /// Position in the worst-first list: by quality, rows without a reading
+    /// after every row that has one.
+    fn sort_key(&self) -> u8 {
+        match self.latest_value {
+            Some(_) => self.quality.sort_key(),
+            None => u8::MAX,
+        }
     }
 
     /// Map this sensor to its TrendPage PageId
@@ -252,9 +265,12 @@ impl SensorRow {
         let row_center_y = bounds.top_left.y + (bounds.size.height / 2) as i32 + 4;
         let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
 
+        // A missing reading has no quality: no alert icon, bar or label.
+        let has_reading = self.latest_value.is_some();
+
         // Alert indicator for Poor/Bad
         let label_x = bounds.top_left.x + 10;
-        if needs_attention(self.quality) {
+        if has_reading && needs_attention(self.quality) {
             // Poor or Bad — show alert triangle
             let icon_center = Point::new(
                 label_x + (STATUS_ICON_SIZE_PX / 2) as i32,
@@ -273,41 +289,39 @@ impl SensorRow {
         )
         .draw(display)?;
 
-        // Value (large, centered)
-        if let Some(val) = self.latest_value {
-            // Convert temperature to the user's preferred unit; other sensors pass through.
-            let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
-                (temperature_unit.convert(val), temperature_unit.unit_label())
-            } else {
-                (val, self.sensor.unit())
-            };
-
-            let mut buf = heapless::String::<16>::new();
-            let _ = match self.sensor {
-                SensorType::Temperature | SensorType::Humidity => {
-                    write!(buf, "{:.1} {}", display_val, unit_str)
-                }
-                SensorType::Co2 | SensorType::Lux => {
-                    write!(buf, "{:.0} {}", display_val, unit_str)
-                }
-                SensorType::Pressure => {
-                    write!(buf, "{:.1} {}", display_val, unit_str)
-                }
-            };
-
-            let offset_x = if show_quality_bar {
-                VALUE_OFFSET_BESIDE_BAR_PX
-            } else {
-                0
-            };
-            let val_x = bounds.top_left.x + (bounds.size.width / 2) as i32 + offset_x;
-            Text::with_alignment(
-                &buf,
-                Point::new(val_x, row_center_y),
-                text_style,
-                Alignment::Center,
+        // Value (large, centered), or the missing placeholder.
+        // Convert temperature to the user's preferred unit; other sensors pass through.
+        let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
+            (
+                self.latest_value.map(|val| temperature_unit.convert(val)),
+                temperature_unit.unit_label(),
             )
-            .draw(display)?;
+        } else {
+            (self.latest_value, self.sensor.unit())
+        };
+
+        let mut buf = heapless::String::<16>::new();
+        let _ = write_reading(&mut buf, display_val, self.sensor.log_precision());
+        if has_reading {
+            let _ = write!(buf, " {}", unit_str);
+        }
+
+        let offset_x = if show_quality_bar {
+            VALUE_OFFSET_BESIDE_BAR_PX
+        } else {
+            0
+        };
+        let val_x = bounds.top_left.x + (bounds.size.width / 2) as i32 + offset_x;
+        Text::with_alignment(
+            &buf,
+            Point::new(val_x, row_center_y),
+            text_style,
+            Alignment::Center,
+        )
+        .draw(display)?;
+
+        if !has_reading {
+            return Ok(());
         }
 
         // Quality bar + label (right side)
@@ -607,14 +621,8 @@ impl AlertOverlay {
         };
 
         let mut val_buf = heapless::String::<16>::new();
-        let _ = match self.sensor {
-            SensorType::Temperature | SensorType::Humidity | SensorType::Pressure => {
-                write!(val_buf, "{:.1} {}", display_val, unit_str)
-            }
-            SensorType::Co2 | SensorType::Lux => {
-                write!(val_buf, "{:.0} {}", display_val, unit_str)
-            }
-        };
+        let _ = write_reading(&mut val_buf, Some(display_val), self.sensor.log_precision());
+        let _ = write!(val_buf, " {}", unit_str);
         Text::with_alignment(
             &val_buf,
             Point::new(center_x, box_y + 58),
@@ -762,21 +770,7 @@ impl HomePage {
     pub fn load_from_store(&mut self, store: &SensorDataStore) {
         if let Some(data) = store.latest() {
             self.last_timestamp = data.timestamp;
-            if let Some(temp) = data.temperature {
-                self.rows[0].update_value(temp);
-            }
-            if let Some(hum) = data.humidity {
-                self.rows[1].update_value(hum);
-            }
-            if let Some(co2) = data.co2 {
-                self.rows[2].update_value(co2);
-            }
-            if let Some(lux) = data.lux {
-                self.rows[3].update_value(lux);
-            }
-            if let Some(pressure) = data.pressure {
-                self.rows[4].update_value(pressure);
-            }
+            self.update_rows(data);
             self.recompute_sort_order();
             self.banner.update(&self.rows, self.row_count);
             self.dirty = true;
@@ -836,7 +830,14 @@ impl HomePage {
         (row_count as u32 * row_height) + ((row_count - 1) as u32 * ROW_GAP_PX)
     }
 
-    /// Recompute the sort order (worst quality first)
+    /// Give every row its reading from `data`, missing ones included.
+    fn update_rows(&mut self, data: &SensorData) {
+        for row in &mut self.rows[..self.row_count] {
+            row.update_value(row.sensor.value_from(data));
+        }
+    }
+
+    /// Recompute the sort order (worst quality first, missing readings last)
     fn recompute_sort_order(&mut self) {
         for i in 0..self.row_count {
             self.sort_order[i] = i;
@@ -846,8 +847,8 @@ impl HomePage {
         for i in 1..self.row_count {
             let mut j = i;
             while j > 0
-                && self.rows[self.sort_order[j]].quality.sort_key()
-                    < self.rows[self.sort_order[j - 1]].quality.sort_key()
+                && self.rows[self.sort_order[j]].sort_key()
+                    < self.rows[self.sort_order[j - 1]].sort_key()
             {
                 self.sort_order.swap(j, j - 1);
                 j -= 1;
@@ -1071,23 +1072,7 @@ impl Page for HomePage {
         match event {
             PageEvent::SensorUpdate(data) => {
                 self.last_timestamp = data.timestamp;
-
-                if let Some(temp) = data.temperature {
-                    self.rows[0].update_value(temp);
-                }
-                if let Some(hum) = data.humidity {
-                    self.rows[1].update_value(hum);
-                }
-                if let Some(co2) = data.co2 {
-                    self.rows[2].update_value(co2);
-                }
-                if let Some(lux) = data.lux {
-                    self.rows[3].update_value(lux);
-                }
-                if let Some(pressure) = data.pressure {
-                    self.rows[4].update_value(pressure);
-                }
-
+                self.update_rows(data);
                 self.recompute_sort_order();
                 self.banner.update(&self.rows, self.row_count);
                 self.alert
@@ -1217,5 +1202,54 @@ impl Drawable for HomePage {
         for row in &mut self.rows {
             row.dirty = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A CO2 level well inside the Bad band.
+    const BAD_CO2_PPM: f32 = 3_000.0;
+
+    fn reading_with_co2(co2: Option<f32>) -> PageEvent {
+        PageEvent::SensorUpdate(SensorData {
+            temperature: Some(21.0),
+            humidity: Some(45.0),
+            co2,
+            lux: Some(300.0),
+            pressure: Some(1013.0),
+            timestamp: 0,
+        })
+    }
+
+    fn co2_row(page: &HomePage) -> &SensorRow {
+        page.rows[..page.row_count]
+            .iter()
+            .find(|row| row.sensor == SensorType::Co2)
+            .expect("the list shows CO2")
+    }
+
+    #[test]
+    fn a_missing_reading_clears_the_row_and_a_recovered_one_restores_it() {
+        let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+        page.on_event(&reading_with_co2(Some(600.0)));
+        assert_eq!(co2_row(&page).latest_value, Some(600.0));
+
+        page.on_event(&reading_with_co2(None));
+        assert_eq!(co2_row(&page).latest_value, None);
+
+        page.on_event(&reading_with_co2(Some(650.0)));
+        assert_eq!(co2_row(&page).latest_value, Some(650.0));
+    }
+
+    #[test]
+    fn a_missing_row_sorts_after_rows_with_readings() {
+        let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+        page.on_event(&reading_with_co2(Some(BAD_CO2_PPM)));
+        page.on_event(&reading_with_co2(None));
+
+        let last = page.sort_order[page.row_count - 1];
+        assert_eq!(page.rows[last].sensor, SensorType::Co2);
     }
 }

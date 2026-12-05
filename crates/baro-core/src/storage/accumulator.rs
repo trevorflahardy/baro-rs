@@ -3,7 +3,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, pubsub::Publish
 extern crate alloc;
 use alloc::vec::Vec;
 
-use super::{MAX_SENSORS, RawSample, Rollup};
+use super::{MAX_SENSORS, MISSING_READING, RawSample, Rollup};
 
 /// Channel capacity for pub-sub events
 /// Set to 8 to handle bursts without blocking the sensor task
@@ -92,67 +92,15 @@ impl<'a> RollupAccumulator<'a> {
         }
     }
 
-    fn compute_rollup(rollup: &[RawSample]) -> Rollup {
-        // Sum in i64: a single sensor value (e.g. pressure in milli-Pa ~1.0e8)
-        // summed over up to 30 samples exceeds i32::MAX and would overflow.
-        let mut sum = [0i64; MAX_SENSORS];
-        let mut min = [i32::MAX; MAX_SENSORS];
-        let mut max = [i32::MIN; MAX_SENSORS];
-
-        for r in rollup.iter() {
-            for i in 0..MAX_SENSORS {
-                sum[i] += i64::from(r.values[i]);
-                if r.values[i] < min[i] {
-                    min[i] = r.values[i];
-                }
-                if r.values[i] > max[i] {
-                    max[i] = r.values[i];
-                }
-            }
-        }
-
-        let count = rollup.len() as i64;
-        let mut avg = [0i32; MAX_SENSORS];
-        for i in 0..MAX_SENSORS {
-            avg[i] = (sum[i] / count) as i32;
-        }
-
-        Rollup::new(rollup[0].timestamp, &avg, &min, &max)
-    }
-
-    fn compute_rollup_from_rollups(rollup: &[Rollup]) -> Rollup {
-        // Sum in i64: averaged values stay large (pressure ~1.0e8), and summing
-        // up to 24 of them would overflow i32.
-        let mut sum = [0i64; MAX_SENSORS];
-        let mut min = [i32::MAX; MAX_SENSORS];
-        let mut max = [i32::MIN; MAX_SENSORS];
-
-        for r in rollup.iter() {
-            for i in 0..MAX_SENSORS {
-                sum[i] += i64::from(r.avg[i]);
-                if r.min[i] < min[i] {
-                    min[i] = r.min[i];
-                }
-                if r.max[i] > max[i] {
-                    max[i] = r.max[i];
-                }
-            }
-        }
-
-        let count = rollup.len() as i64;
-        let mut avg = [0i32; MAX_SENSORS];
-        for i in 0..MAX_SENSORS {
-            avg[i] = (sum[i] / count) as i32;
-        }
-
-        Rollup::new(rollup[0].start_ts, &avg, &min, &max)
-    }
-
     /// Add a new raw sample to the accumulator
     ///
     /// This should be called every 10 seconds with fresh sensor readings.
     /// When 30 samples accumulate, a 5-minute rollup is automatically generated.
     /// All events are published to subscribers (storage manager, UI tasks, etc.)
+    ///
+    /// Slots without a valid reading hold [`MISSING_READING`]; they are left
+    /// out of every rollup, and a window with no valid reading for a sensor
+    /// stores that sensor as missing.
     pub async fn add_sample(&mut self, timestamp: u32, values: &[i32; MAX_SENSORS]) {
         let sample = RawSample::new(timestamp, values);
 
@@ -173,11 +121,9 @@ impl<'a> RollupAccumulator<'a> {
 
     /// Generate a 5-minute rollup from accumulated raw samples
     async fn generate_5m_rollup(&mut self) {
-        if self.raw_buffer.is_empty() {
+        let Some(rollup) = rollup_of_samples(&self.raw_buffer) else {
             return;
-        }
-
-        let rollup = Self::compute_rollup(&self.raw_buffer);
+        };
 
         // Publish 5-minute rollup event
         self.publisher.publish(RollupEvent::Rollup5m(rollup)).await;
@@ -195,11 +141,9 @@ impl<'a> RollupAccumulator<'a> {
 
     /// Generate an hourly rollup from accumulated 5-minute rollups
     async fn generate_1h_rollup(&mut self) {
-        if self.rollup_5m_buffer.is_empty() {
+        let Some(rollup) = rollup_of_rollups(&self.rollup_5m_buffer) else {
             return;
-        }
-
-        let rollup = Self::compute_rollup_from_rollups(&self.rollup_5m_buffer);
+        };
 
         // Publish hourly rollup event
         self.publisher.publish(RollupEvent::Rollup1h(rollup)).await;
@@ -217,15 +161,167 @@ impl<'a> RollupAccumulator<'a> {
 
     /// Generate a daily rollup from accumulated hourly rollups
     async fn generate_daily_rollup(&mut self) {
-        if self.rollup_1h_buffer.is_empty() {
+        let Some(rollup) = rollup_of_rollups(&self.rollup_1h_buffer) else {
             return;
-        }
-
-        let rollup = Self::compute_rollup_from_rollups(&self.rollup_1h_buffer);
+        };
 
         // Publish daily rollup event
         self.publisher
             .publish(RollupEvent::RollupDaily(rollup))
             .await;
+    }
+}
+
+/// Running avg/min/max of one sensor slot over a window, fed only with
+/// valid readings.
+#[derive(Clone, Copy)]
+struct SlotAggregate {
+    // Sum in i64: a single sensor value (e.g. pressure in milli-Pa ~1.0e8)
+    // summed over up to 30 samples exceeds i32::MAX and would overflow.
+    sum: i64,
+    count: i64,
+    min: i32,
+    max: i32,
+}
+
+impl SlotAggregate {
+    const EMPTY: Self = Self {
+        sum: 0,
+        count: 0,
+        min: i32::MAX,
+        max: i32::MIN,
+    };
+
+    /// Fold in one valid entry: a reading (`avg == min == max`) or a
+    /// lower-tier rollup's aggregates.
+    fn include(&mut self, avg: i32, min: i32, max: i32) {
+        self.sum += i64::from(avg);
+        self.count += 1;
+        self.min = self.min.min(min);
+        self.max = self.max.max(max);
+    }
+
+    /// `(avg, min, max)` for storage; all [`MISSING_READING`] when the window
+    /// held no valid entry.
+    fn finish(self) -> (i32, i32, i32) {
+        if self.count == 0 {
+            return (MISSING_READING, MISSING_READING, MISSING_READING);
+        }
+        ((self.sum / self.count) as i32, self.min, self.max)
+    }
+}
+
+/// Build a rollup from aggregated slots, starting at `start_ts`.
+fn rollup_from_aggregates(start_ts: u32, slots: &[SlotAggregate; MAX_SENSORS]) -> Rollup {
+    let mut avg = [MISSING_READING; MAX_SENSORS];
+    let mut min = [MISSING_READING; MAX_SENSORS];
+    let mut max = [MISSING_READING; MAX_SENSORS];
+    for (i, slot) in slots.iter().enumerate() {
+        (avg[i], min[i], max[i]) = slot.finish();
+    }
+    Rollup::new(start_ts, &avg, &min, &max)
+}
+
+/// Aggregate raw samples into a rollup; missing readings are left out.
+///
+/// Returns `None` for an empty window.
+fn rollup_of_samples(samples: &[RawSample]) -> Option<Rollup> {
+    let start_ts = samples.first()?.timestamp;
+    let mut slots = [SlotAggregate::EMPTY; MAX_SENSORS];
+    for sample in samples {
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if let Some(value) = sample.value(i) {
+                slot.include(value, value, value);
+            }
+        }
+    }
+    Some(rollup_from_aggregates(start_ts, &slots))
+}
+
+/// Aggregate lower-tier rollups into one; rollups in which a sensor is
+/// missing are left out of that sensor's aggregates.
+///
+/// Returns `None` for an empty window.
+fn rollup_of_rollups(rollups: &[Rollup]) -> Option<Rollup> {
+    let start_ts = rollups.first()?.start_ts;
+    let mut slots = [SlotAggregate::EMPTY; MAX_SENSORS];
+    for rollup in rollups {
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if let (Some(avg), Some(min), Some(max)) = (
+                rollup.avg_value(i),
+                rollup.min_value(i),
+                rollup.max_value(i),
+            ) {
+                slot.include(avg, min, max);
+            }
+        }
+    }
+    Some(rollup_from_aggregates(start_ts, &slots))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::encode_reading;
+    use super::*;
+    use crate::sensors::{CO2, PRESSURE, TEMPERATURE};
+
+    fn sample(timestamp: u32, temperature: Option<i32>, co2: Option<i32>) -> RawSample {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[TEMPERATURE] = encode_reading(temperature);
+        values[CO2] = encode_reading(co2);
+        RawSample::new(timestamp, &values)
+    }
+
+    #[test]
+    fn missing_samples_are_left_out_of_avg_min_max() {
+        let samples = [
+            sample(100, Some(20_000), Some(400_000)),
+            sample(110, None, Some(600_000)),
+            sample(120, Some(22_000), None),
+        ];
+        let rollup = rollup_of_samples(&samples).expect("window is not empty");
+
+        assert_eq!(rollup.start_ts, 100);
+        // A missing reading is not a zero: the average stays between readings.
+        assert_eq!(rollup.avg_value(TEMPERATURE), Some(21_000));
+        assert_eq!(rollup.min_value(TEMPERATURE), Some(20_000));
+        assert_eq!(rollup.max_value(TEMPERATURE), Some(22_000));
+        assert_eq!(rollup.avg_value(CO2), Some(500_000));
+        assert_eq!(rollup.min_value(CO2), Some(400_000));
+    }
+
+    #[test]
+    fn a_window_without_valid_samples_is_missing() {
+        let samples = [sample(100, None, Some(400_000)), sample(110, None, None)];
+        let rollup = rollup_of_samples(&samples).expect("window is not empty");
+
+        assert_eq!(rollup.avg_value(TEMPERATURE), None);
+        assert_eq!(rollup.min_value(TEMPERATURE), None);
+        assert_eq!(rollup.max_value(TEMPERATURE), None);
+        // Slots no sensor fills are missing too.
+        assert_eq!(rollup.avg_value(PRESSURE), None);
+    }
+
+    #[test]
+    fn higher_tiers_skip_rollups_missing_a_sensor() {
+        let first = rollup_of_samples(&[sample(0, Some(20_000), None)]);
+        let second = rollup_of_samples(&[sample(300, None, None)]);
+        let third = rollup_of_samples(&[sample(600, Some(24_000), Some(500_000))]);
+        let rollups: alloc::vec::Vec<Rollup> =
+            [first, second, third].into_iter().flatten().collect();
+        let hourly = rollup_of_rollups(&rollups).expect("window is not empty");
+
+        assert_eq!(hourly.start_ts, 0);
+        assert_eq!(hourly.avg_value(TEMPERATURE), Some(22_000));
+        assert_eq!(hourly.min_value(TEMPERATURE), Some(20_000));
+        assert_eq!(hourly.max_value(TEMPERATURE), Some(24_000));
+        assert_eq!(hourly.avg_value(CO2), Some(500_000));
+        assert_eq!(hourly.avg_value(PRESSURE), None);
+    }
+
+    #[test]
+    fn empty_windows_produce_no_rollup() {
+        assert!(rollup_of_samples(&[]).is_none());
+        assert!(rollup_of_rollups(&[]).is_none());
     }
 }

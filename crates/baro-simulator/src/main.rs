@@ -10,6 +10,7 @@
 //!
 //! ```text
 //! baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
+//!                [--missing <sensors>] [--intermittent <sensors>]
 //!
 //!   --profile round-240    240 px round panel
 //!   --profile round-360    360 px round panel
@@ -18,6 +19,10 @@
 //!   --scale <n>            window / screenshot pixel scale (default 2)
 //!   --screenshots <dir>    write <dir>/<profile>-<page>.png for every page
 //!                          and exit without opening a window
+//!   --missing <sensors>    comma-separated sensors (temperature, humidity,
+//!                          co2, lux, pressure) that never deliver a reading
+//!   --intermittent <list>  sensors that drop out for the last 60 s of every
+//!                          5 minutes and recover
 //! ```
 //!
 //! # Key bindings (interactive mode)
@@ -66,8 +71,10 @@ fn main() -> ExitCode {
     };
 
     let result = match &options.mode {
-        Mode::Interactive => interactive::run(&options.profile, options.scale),
-        Mode::Screenshots(dir) => screenshots::run(&options.profile, options.scale, dir),
+        Mode::Interactive => interactive::run(&options.profile, options.scale, &options.faults),
+        Mode::Screenshots(dir) => {
+            screenshots::run(&options.profile, options.scale, dir, &options.faults)
+        }
     };
 
     match result {

@@ -22,6 +22,31 @@ pub enum StorageError {
 /// Maximum number of sensor values stored per sample
 pub const MAX_SENSORS: usize = 20;
 
+/// Stored in a sensor slot that holds no valid reading: the sensor is absent,
+/// failed its read, or (in a rollup) delivered no reading in the whole window.
+///
+/// No sensor produces this value, so it is unambiguous on disk and in RAM.
+/// Read slots through [`decode_reading`] (or the `Option` accessors on
+/// [`RawSample`] and [`Rollup`]) rather than comparing against it.
+pub const MISSING_READING: i32 = i32::MIN;
+
+/// Decode a stored slot: `None` when it holds [`MISSING_READING`].
+pub const fn decode_reading(stored: i32) -> Option<i32> {
+    if stored == MISSING_READING {
+        None
+    } else {
+        Some(stored)
+    }
+}
+
+/// Encode a reading for storage: `None` becomes [`MISSING_READING`].
+pub const fn encode_reading(reading: Option<i32>) -> i32 {
+    match reading {
+        Some(value) => value,
+        None => MISSING_READING,
+    }
+}
+
 /// Time window for data aggregation and display
 ///
 /// Defines the different time scales over which sensor data can be viewed.
@@ -106,4 +131,17 @@ pub enum RollupTier {
     Hourly,
     /// Daily rollups
     Daily,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readings_round_trip_through_the_missing_sentinel() {
+        assert_eq!(decode_reading(encode_reading(None)), None);
+        assert_eq!(decode_reading(encode_reading(Some(0))), Some(0));
+        assert_eq!(decode_reading(encode_reading(Some(-40_000))), Some(-40_000));
+        assert_eq!(encode_reading(None), MISSING_READING);
+    }
 }

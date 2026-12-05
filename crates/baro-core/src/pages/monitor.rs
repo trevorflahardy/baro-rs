@@ -28,6 +28,7 @@ use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, SensorData, StorageEvent, TouchEvent};
+use crate::ui::reading::write_reading;
 use crate::ui::round::RoundFrame;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, FONT_6X10_CHAR_WIDTH_PX, WHITE};
 
@@ -168,32 +169,34 @@ impl MonitorPage {
         }
     }
 
-    /// Copy every present reading in `data` into [`Self::last_values`].
+    /// Copy every reading in `data` into [`Self::last_values`]; a missing
+    /// reading replaces the previous value with `None`.
     fn ingest_sensor_data(&mut self, data: &SensorData) {
         for (slot, sensor) in self.last_values.iter_mut().zip(SensorType::ALL.iter()) {
-            if let Some(value) = sensor.value_from(data) {
-                *slot = Some(value);
-            }
+            *slot = sensor.value_from(data);
         }
     }
 
     /// Format a single sensor reading as an ASCII-safe log segment such as
-    /// `"Temp:21.3C"`. Returned buffer is at most [`LOG_SEGMENT_CAPACITY`]
-    /// characters — enough for any supported sensor's short name + value.
+    /// `"Temp:21.3C"`, or `"Temp:--"` when it is missing. Returned buffer is
+    /// at most [`LOG_SEGMENT_CAPACITY`] characters — enough for any supported
+    /// sensor's short name + value.
     fn format_sensor_segment(
         sensor: SensorType,
-        value: f32,
+        value: Option<f32>,
     ) -> HeaplessString<LOG_SEGMENT_CAPACITY> {
         let mut buf = HeaplessString::<LOG_SEGMENT_CAPACITY>::new();
-        let _ = write!(
-            buf,
-            "{}:{:.*}{}",
-            sensor.short_name(),
-            sensor.log_precision(),
-            value,
-            sensor.unit(),
-        );
+        let _ = write!(buf, "{}:", sensor.short_name());
+        Self::write_value_with_unit(&mut buf, sensor, value);
         buf
+    }
+
+    /// Append `value` and its unit, or only the missing placeholder.
+    fn write_value_with_unit<W: Write>(out: &mut W, sensor: SensorType, value: Option<f32>) {
+        let _ = write_reading(out, value, sensor.log_precision());
+        if value.is_some() {
+            let _ = out.write_str(sensor.unit());
+        }
     }
 
     fn back_touch_bounds(&self) -> Rectangle {
@@ -209,21 +212,8 @@ impl MonitorPage {
     /// Format the live value of the sensor at `index` in [`SensorType::ALL`].
     fn live_value_text(&self, index: usize, sensor: SensorType) -> HeaplessString<32> {
         let mut buf = HeaplessString::<32>::new();
-        match self.last_values[index] {
-            Some(value) => {
-                let _ = write!(
-                    buf,
-                    "{}: {:.*}{}",
-                    sensor.short_name(),
-                    sensor.log_precision(),
-                    value,
-                    sensor.unit(),
-                );
-            }
-            None => {
-                let _ = write!(buf, "{}: --", sensor.short_name());
-            }
-        }
+        let _ = write!(buf, "{}: ", sensor.short_name());
+        Self::write_value_with_unit(&mut buf, sensor, self.last_values[index]);
         buf
     }
 
@@ -393,9 +383,7 @@ impl MonitorPage {
         let font = lines.font;
 
         for sensor in SensorType::ALL {
-            let Some(value) = sensor.value_from(data) else {
-                continue;
-            };
+            let value = sensor.value_from(data);
             let segment = Self::format_sensor_segment(*sensor, value);
             let segment_width = segment.chars().count() as i32 * char_w;
             let gap = if first_on_line { 0 } else { LOG_SEGMENT_GAP_PX };
@@ -412,7 +400,9 @@ impl MonitorPage {
             }
 
             let name_width = sensor.short_name().len() as i32 * char_w;
-            let quality_color = QualityLevel::assess(*sensor, value).foreground_color();
+            let quality_color = value.map_or(COLOR_MUTED_TEXT, |value| {
+                QualityLevel::assess(*sensor, value).foreground_color()
+            });
 
             // Coloured sensor name (e.g. "Temp").
             Text::new(
@@ -586,9 +576,8 @@ impl Page for MonitorPage {
         match event {
             PageEvent::SensorUpdate(data) => {
                 self.ingest_sensor_data(data);
-                if SensorType::ALL.iter().any(|s| s.value_from(data).is_some()) {
-                    self.push_log_entry(LogEntry::Sensor(*data));
-                }
+                // Logged even when every sensor is missing: the dashes are news.
+                self.push_log_entry(LogEntry::Sensor(*data));
                 self.dirty = true;
                 true
             }
@@ -672,5 +661,57 @@ impl Drawable for MonitorPage {
 
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Position of CO2 in [`SensorType::ALL`].
+    const CO2_SLOT: usize = 2;
+
+    fn reading_with_co2(co2: Option<f32>) -> SensorData {
+        SensorData {
+            temperature: Some(21.0),
+            humidity: Some(45.0),
+            co2,
+            lux: Some(300.0),
+            pressure: Some(1013.0),
+            timestamp: 0,
+        }
+    }
+
+    #[test]
+    fn missing_segments_show_a_dash() {
+        assert_eq!(
+            MonitorPage::format_sensor_segment(SensorType::Co2, None).as_str(),
+            "CO2:--"
+        );
+        assert_eq!(
+            MonitorPage::format_sensor_segment(SensorType::Co2, Some(612.4)).as_str(),
+            "CO2:612ppm"
+        );
+    }
+
+    #[test]
+    fn live_values_follow_a_sensor_out_and_back() {
+        let mut page = MonitorPage::new(DisplayProfile::rectangular(320, 240));
+        assert_eq!(SensorType::ALL[CO2_SLOT], SensorType::Co2);
+
+        page.on_event(&PageEvent::SensorUpdate(reading_with_co2(Some(600.0))));
+        assert_eq!(
+            page.live_value_text(CO2_SLOT, SensorType::Co2),
+            "CO2: 600ppm"
+        );
+
+        page.on_event(&PageEvent::SensorUpdate(reading_with_co2(None)));
+        assert_eq!(page.live_value_text(CO2_SLOT, SensorType::Co2), "CO2: --");
+
+        page.on_event(&PageEvent::SensorUpdate(reading_with_co2(Some(650.0))));
+        assert_eq!(
+            page.live_value_text(CO2_SLOT, SensorType::Co2),
+            "CO2: 650ppm"
+        );
     }
 }

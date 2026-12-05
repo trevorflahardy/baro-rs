@@ -38,16 +38,16 @@ impl DataBounds {
 
     /// Calculate bounds from a slice of data points with optional margin
     pub fn from_points(points: &[DataPoint], margin_factor: f32) -> Option<Self> {
-        if points.is_empty() {
-            return None;
-        }
+        // Gaps carry no value, so they take no part in the bounds.
+        let mut values = points.iter().filter(|point| !point.is_gap());
+        let first = values.next()?;
 
-        let mut x_min = points[0].x;
-        let mut x_max = points[0].x;
-        let mut y_min = points[0].y;
-        let mut y_max = points[0].y;
+        let mut x_min = first.x;
+        let mut x_max = first.x;
+        let mut y_min = first.y;
+        let mut y_max = first.y;
 
-        for point in points.iter().skip(1) {
+        for point in values {
             x_min = x_min.min(point.x);
             x_max = x_max.max(point.x);
             y_min = y_min.min(point.y);

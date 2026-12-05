@@ -5,6 +5,8 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 use crate::config::{DeviceConfig, HomePageMode, TemperatureUnit};
+use crate::sensors::SensorType;
+use crate::storage::RawSample;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
@@ -225,6 +227,9 @@ pub enum PageEvent {
 }
 
 /// Sensor data for event system
+///
+/// Each reading is in its display unit, or `None` when the sensor delivered
+/// no valid reading for this sample.
 #[derive(Debug, Clone, Copy)]
 pub struct SensorData {
     pub temperature: Option<f32>,
@@ -233,6 +238,26 @@ pub struct SensorData {
     pub lux: Option<f32>,
     pub pressure: Option<f32>,
     pub timestamp: u64,
+}
+
+impl SensorData {
+    /// Live readings from a raw sample, converted to display units; missing
+    /// slots stay `None`.
+    pub fn from_raw_sample(sample: &RawSample) -> Self {
+        let read = |sensor: SensorType| {
+            sample
+                .value(sensor.index())
+                .map(|stored| sensor.display_value_from_stored(stored))
+        };
+        Self {
+            temperature: read(SensorType::Temperature),
+            humidity: read(SensorType::Humidity),
+            co2: read(SensorType::Co2),
+            lux: read(SensorType::Lux),
+            pressure: read(SensorType::Pressure),
+            timestamp: u64::from(sample.timestamp),
+        }
+    }
 }
 
 /// Storage events for live monitoring
@@ -256,4 +281,27 @@ pub enum SystemEvent {
     LowMemory,
     NetworkConnected,
     NetworkDisconnected,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensors::{CO2, PRESSURE, TEMPERATURE};
+    use crate::storage::{MAX_SENSORS, MISSING_READING};
+
+    #[test]
+    fn missing_slots_become_none_and_present_ones_convert() {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[TEMPERATURE] = 21_500;
+        values[PRESSURE] = 101_325_000;
+        values[CO2] = MISSING_READING;
+        let data = SensorData::from_raw_sample(&RawSample::new(42, &values));
+
+        assert_eq!(data.temperature, Some(21.5));
+        assert_eq!(data.co2, None);
+        assert_eq!(data.humidity, None);
+        let pressure = data.pressure.expect("pressure is present");
+        assert!((pressure - 1013.25).abs() < 0.01, "{pressure}");
+        assert_eq!(data.timestamp, 42);
+    }
 }

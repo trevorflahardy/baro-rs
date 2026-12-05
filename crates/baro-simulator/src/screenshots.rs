@@ -17,7 +17,8 @@ use baro_core::sensors::SensorType;
 use baro_core::ui::PageId;
 
 use crate::app::{Simulator, SimulatorError};
-use crate::cli::NamedProfile;
+use crate::cli::{NamedProfile, sensor_slug};
+use crate::mock::SensorFaults;
 
 /// Mock clock start for screenshots: 2025-12-04 00:00:00 UTC.
 const SCREENSHOT_EPOCH_SECS: u64 = 1_764_806_400;
@@ -73,20 +74,16 @@ fn shot_list() -> Vec<(String, Shot)> {
     shots
 }
 
-fn sensor_slug(sensor: SensorType) -> &'static str {
-    match sensor {
-        SensorType::Temperature => "temperature",
-        SensorType::Humidity => "humidity",
-        SensorType::Co2 => "co2",
-        SensorType::Lux => "lux",
-        SensorType::Pressure => "pressure",
-    }
-}
-
-/// Render every page for `profile` into `dir`.
-pub fn run(profile: &NamedProfile, scale: u32, dir: &Path) -> Result<(), SimulatorError> {
+/// Render every page for `profile` into `dir`, with the sensors in `faults`
+/// reporting no reading.
+pub fn run(
+    profile: &NamedProfile,
+    scale: u32,
+    dir: &Path,
+    faults: &SensorFaults,
+) -> Result<(), SimulatorError> {
     fs::create_dir_all(dir).map_err(|e| SimulatorError::Screenshot(e.to_string()))?;
-    let mut simulator = Simulator::new(profile.profile, SCREENSHOT_EPOCH_SECS)?;
+    let mut simulator = Simulator::new(profile.profile, SCREENSHOT_EPOCH_SECS, faults.clone())?;
     let mut display = SimulatorDisplay::<Rgb565>::new(profile.profile.size());
     let output_settings = OutputSettingsBuilder::new().scale(scale).build();
 

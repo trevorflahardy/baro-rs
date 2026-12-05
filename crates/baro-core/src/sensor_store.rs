@@ -4,6 +4,7 @@
 //! across page navigations so that home pages and grid pages can be
 //! initialized with existing data instead of starting from scratch.
 
+use crate::sensors::SensorType;
 use crate::ui::core::SensorData;
 
 /// Number of sparkline data points retained per sensor.
@@ -43,22 +44,13 @@ impl SensorDataStore {
     }
 
     /// Record a new sensor reading, updating latest values and sparklines.
+    ///
+    /// A missing reading is recorded as `None` in its sparkline, so the
+    /// sparkline skips it instead of plotting a zero.
     pub fn push(&mut self, data: &SensorData) {
         self.latest = Some(*data);
-        if let Some(temp) = data.temperature {
-            self.push_sparkline(0, temp);
-        }
-        if let Some(hum) = data.humidity {
-            self.push_sparkline(1, hum);
-        }
-        if let Some(co2) = data.co2 {
-            self.push_sparkline(2, co2);
-        }
-        if let Some(lux) = data.lux {
-            self.push_sparkline(3, lux);
-        }
-        if let Some(pressure) = data.pressure {
-            self.push_sparkline(4, pressure);
+        for (sensor_idx, sensor) in SensorType::ALL.iter().enumerate().take(SENSOR_COUNT) {
+            self.push_sparkline(sensor_idx, sensor.value_from(data));
         }
     }
 
@@ -84,9 +76,9 @@ impl SensorDataStore {
         )
     }
 
-    fn push_sparkline(&mut self, sensor_idx: usize, value: f32) {
+    fn push_sparkline(&mut self, sensor_idx: usize, value: Option<f32>) {
         let head = self.sparkline_heads[sensor_idx];
-        self.sparklines[sensor_idx][head] = Some(value);
+        self.sparklines[sensor_idx][head] = value;
         self.sparkline_heads[sensor_idx] = (head + 1) % SPARKLINE_CAPACITY;
         if self.sparkline_counts[sensor_idx] < SPARKLINE_CAPACITY {
             self.sparkline_counts[sensor_idx] += 1;
