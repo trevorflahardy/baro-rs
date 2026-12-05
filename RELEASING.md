@@ -64,7 +64,7 @@ Published images carry no Wi-Fi credentials. To join a network, build from sourc
 
 ## One-time setup
 
-The **Release Please** workflow needs a repository secret named `RELEASE_PLEASE_TOKEN`. It is a fine-grained personal access token for this repository only, with read and write access to **Contents**, **Pull requests** and **Issues**. Renew it before it expires.
+The **Release Please** workflow needs a repository secret named `RELEASE_PLEASE_TOKEN`. It is a fine-grained personal access token for this repository only, with read and write access to **Contents**, **Pull requests** and **Issues**. Renew it before it expires. While the secret is absent the workflow passes with a warning and keeps no release pull request.
 
 `GITHUB_TOKEN` cannot be used for this:
 

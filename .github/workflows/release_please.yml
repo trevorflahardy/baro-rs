@@ -30,16 +30,20 @@ jobs:
       # The release pull request must be opened with a token other than
       # GITHUB_TOKEN: GitHub Actions may not open pull requests here, and a
       # pull request opened by GITHUB_TOKEN never runs the required checks.
-      - name: Require the release token
+      - name: Check for the release token
+        id: token
         env:
           RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_PLEASE_TOKEN" ]; then
-            echo "::error::The RELEASE_PLEASE_TOKEN secret is not set; see RELEASING.md."
-            exit 1
+            echo "::warning::The RELEASE_PLEASE_TOKEN secret is not set, so no release pull request is kept; see RELEASING.md."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Run release-please
         id: release
+        if: steps.token.outputs.present == 'true'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
