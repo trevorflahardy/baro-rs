@@ -2,13 +2,11 @@
 //!
 //! Three home page implementations for different use cases:
 //!
-//! - **Outdoor** (`outdoor.rs`): Compact status-first dashboard with a quality
-//!   banner and priority-sorted sensor rows. Designed for backpack glanceability
-//!   on the trail.
+//! - **Outdoor** (`outdoor.rs`): status-first dashboard with a headline and
+//!   sensor rows sorted worst first.
 //!
-//! - **Grid** (`grid.rs`): 2×2 mini-graph grid with auto-cycling through
-//!   full-page trend views. Designed for stationary indoor use where the
-//!   device sits on a shelf and cycles through data automatically.
+//! - **Grid** (`grid.rs`): 2x2 cards, each with a reading and a sparkline;
+//!   touching a card opens that sensor's trend page.
 //!
 //! - **Dial** (`dial.rs`): One sensor at a time with a bezel-following gauge.
 //!   Used on compact and round displays, where a dashboard does not fit.
