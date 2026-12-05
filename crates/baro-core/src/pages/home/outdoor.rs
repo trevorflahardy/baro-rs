@@ -358,7 +358,14 @@ struct StatusBanner {
     overall_quality: QualityLevel,
     worst_sensor_name: &'static str,
     attention_count: u8,
+    /// Rows without a reading.
+    missing_count: u8,
     dirty: bool,
+}
+
+/// Plural suffix for a count of sensors: "" for one, "s" otherwise.
+fn plural_s(count: u8) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 impl StatusBanner {
@@ -367,8 +374,34 @@ impl StatusBanner {
             overall_quality: QualityLevel::Good,
             worst_sensor_name: "",
             attention_count: 0,
+            missing_count: 0,
             dirty: true,
         }
+    }
+
+    /// Second banner line: sensors needing attention first, then missing
+    /// ones, else "All sensors nominal".
+    fn subtitle(&self) -> heapless::String<32> {
+        let mut text = heapless::String::new();
+        if self.attention_count > 0 {
+            let _ = write!(
+                text,
+                "{} sensor{} need{} attention",
+                self.attention_count,
+                plural_s(self.attention_count),
+                if self.attention_count == 1 { "s" } else { "" },
+            );
+        } else if self.missing_count > 0 {
+            let _ = write!(
+                text,
+                "{} sensor{} missing",
+                self.missing_count,
+                plural_s(self.missing_count),
+            );
+        } else {
+            let _ = text.push_str("All sensors nominal");
+        }
+        text
     }
 
     fn update(&mut self, rows: &[SensorRow], row_count: usize) {
@@ -389,12 +422,16 @@ impl StatusBanner {
             .map(|r| r.sensor.short_name())
             .unwrap_or("");
 
+        let new_missing = (row_count - qualities.len()) as u8;
+
         if new_quality != self.overall_quality
             || new_count != self.attention_count
+            || new_missing != self.missing_count
             || worst_name != self.worst_sensor_name
         {
             self.overall_quality = new_quality;
             self.attention_count = new_count;
+            self.missing_count = new_missing;
             self.worst_sensor_name = worst_name;
             self.dirty = true;
         }
@@ -426,31 +463,13 @@ impl StatusBanner {
 
         // Subtitle
         let line2_y = line1_y + 16;
-        if self.attention_count > 0 {
-            let mut sub_buf = heapless::String::<32>::new();
-            let _ = write!(
-                sub_buf,
-                "{} sensor{} need{} attention",
-                self.attention_count,
-                if self.attention_count > 1 { "s" } else { "" },
-                if self.attention_count > 1 { "" } else { "s" },
-            );
-            Text::with_alignment(
-                &sub_buf,
-                Point::new(center_x, line2_y),
-                MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
-                Alignment::Center,
-            )
-            .draw(display)?;
-        } else {
-            Text::with_alignment(
-                "All sensors nominal",
-                Point::new(center_x, line2_y),
-                MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
-                Alignment::Center,
-            )
-            .draw(display)?;
-        }
+        Text::with_alignment(
+            &self.subtitle(),
+            Point::new(center_x, line2_y),
+            MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
+            Alignment::Center,
+        )
+        .draw(display)?;
 
         Ok(())
     }
@@ -1251,5 +1270,15 @@ mod tests {
 
         let last = page.sort_order[page.row_count - 1];
         assert_eq!(page.rows[last].sensor, SensorType::Co2);
+    }
+
+    #[test]
+    fn the_banner_reports_a_missing_sensor_instead_of_nominal() {
+        let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+        page.on_event(&reading_with_co2(None));
+        assert_eq!(page.banner.subtitle().as_str(), "1 sensor missing");
+
+        page.on_event(&reading_with_co2(Some(600.0)));
+        assert_eq!(page.banner.subtitle().as_str(), "All sensors nominal");
     }
 }
