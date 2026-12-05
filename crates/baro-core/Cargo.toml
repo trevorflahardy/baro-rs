@@ -2,7 +2,7 @@
 name = "baro-core"
 edition = "2024"
 rust-version = "1.95"
-version = "0.1.0"
+version.workspace = true
 description = "Hardware-independent core library for the baro-rs environmental instrumentation project"
 
 [dependencies]

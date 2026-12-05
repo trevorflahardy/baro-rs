@@ -1,8 +1,8 @@
 name: Hardware Release
 
-# Push a tag like `hw-main-1` to publish a versioned fabrication bundle.
-# The first step refuses to release while hardware/src/orderable.ts says the
-# board is not orderable.
+# Push a tag `hw-<board>-<revision>` (for example `hw-main-1`) to publish that
+# board revision's fabrication bundle. The first step refuses to release while
+# hardware/src/orderable.ts says the board is not orderable. See RELEASING.md.
 on:
   push:
     tags:
@@ -17,19 +17,33 @@ permissions:
 
 jobs:
   release:
-    permissions:
-      contents: write # create the GitHub release
     name: Fabrication bundle
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+    concurrency:
+      group: hardware-release-${{ github.ref_name }}
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the release notes list hardware commits since the previous hw-* tag
+          persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Refuse to release a board that is not orderable
         run: make hw-release-gate
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^hw-[a-z0-9]+-[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not an hw-<board>-<revision> tag."
+            exit 1
+          fi
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -41,14 +55,44 @@ jobs:
       - name: Export fabrication outputs
         run: make hw-export
       - name: Bundle outputs
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          cd hardware/out
-          sha256sum * > SHA256SUMS
-          zip -r "../../baro-${GITHUB_REF_NAME}.zip" .
+          mkdir dist
+          (cd hardware/out && find . -maxdepth 1 -type f -printf '%P\n' | sort | xargs sha256sum -- > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" hardware/out/SHA256SUMS
+          (cd hardware/out && zip -q -r "../../dist/baro-$TAG.zip" .)
+          (cd dist && sha256sum -- "baro-$TAG.zip" > SHA256SUMS)
+          cat hardware/out/SHA256SUMS dist/SHA256SUMS
+      - name: Write release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          previous=$(git tag --list 'hw-*' --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)
+          {
+            echo "Fabrication bundle for \`$TAG\`, built from $SHA."
+            echo
+            echo "\`baro-$TAG.zip\` holds the Gerbers, KiCad board and schematic, netlist, BOM, pick-and-place, PCB image and a SHA256SUMS of its contents. Check the download with \`sha256sum --check SHA256SUMS\`."
+            echo
+            if [ -n "$previous" ]; then
+              echo "## Hardware changes since $previous"
+              echo
+              git log --format='- %s (%h)' "$previous..$TAG" -- hardware/
+            else
+              echo "## Hardware changes"
+              echo
+              git log --format='- %s (%h)' "$TAG" -- hardware/
+            fi
+          } > notes.md
+          cat notes.md
+      # With assets given, gh creates a draft, uploads them and only then
+      # publishes, which immutable releases require.
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "baro-${GITHUB_REF_NAME}.zip" \
-            --title "Hardware ${GITHUB_REF_NAME}" \
-            --notes "Fabrication bundle built from ${GITHUB_SHA}: Gerbers, KiCad board and schematic, netlist, BOM, pick-and-place, PCB image, checksums."
+          gh release create "$TAG" "dist/baro-$TAG.zip" dist/SHA256SUMS \
+            --verify-tag --title "Hardware $TAG" --notes-file notes.md

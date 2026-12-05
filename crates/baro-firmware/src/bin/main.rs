@@ -51,6 +51,10 @@ type DelayImpl = esp_hal::delay::Delay;
 /// Type alias for the concrete global state type
 type ConcreteGlobalStateType = GlobalStateType<'static, SdCardSpi, DelayImpl, SimpleTimeSource>;
 
+/// Firmware version: the workspace version in the root `Cargo.toml`. The same
+/// value is in the image's app descriptor (`esp_app_desc!`).
+const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Heap carved out of internal RAM; the framebuffer and other large
 /// allocations land in PSRAM.
 const INTERNAL_HEAP_BYTES: usize = 74_000;
@@ -131,6 +135,11 @@ fn station_config() -> Option<WifiConfig> {
 /// is logged and reported as `None`: the device then runs offline from the RTC.
 #[allow(clippy::large_stack_frames)]
 async fn setup_wifi(wifi_peripheral: esp_hal::peripherals::WIFI<'static>) -> Option<Interface> {
+    if wifi_secrets::WIFI_SSID.is_empty() {
+        info!("No WiFi network configured at build time; running offline");
+        return None;
+    }
+
     info!("Configuring radio...");
     let controller = match WifiController::new(wifi_peripheral, Default::default()) {
         Ok(controller) => WIFI_CONTROLLER.init(controller),
@@ -306,6 +315,7 @@ async fn main(spawner: Spawner) -> ! {
     // === Core System Init ===
     rtt_target::rtt_init_log!(log::LevelFilter::Debug);
     info!("Logger initialized");
+    info!("baro-firmware {}", FIRMWARE_VERSION);
 
     let hal_config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(hal_config);

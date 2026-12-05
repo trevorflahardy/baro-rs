@@ -32,9 +32,11 @@ make fmt-check       # cargo fmt --all -- --check
 espflash flash --monitor target/xtensa-esp32s3-none-elf/release/baro-firmware
 ```
 
-**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.95. CI pins Xtensa Rust via `ESP_RUST_VERSION` in `.github/workflows/rust_ci.yml`; keep the local `esp` toolchain (`espup`) on the same version.
+**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.95. CI pins Xtensa Rust via `ESP_RUST_VERSION` in `.github/workflows/rust_ci.yml` and `firmware_release.yml` (bump both together); keep the local `esp` toolchain (`espup`) on the same version.
 
-**WiFi secrets:** copy `.env.example` → `.env` and set `WIFI_SSID` / `WIFI_PASSWORD`. `baro-firmware/build.rs` bakes them in via `env!()` at compile time.
+**Versions & releases:** the firmware/software version is `[workspace.package] version` in the root `Cargo.toml` (every crate inherits it); never bump it by hand, release-please does it in its release PR. Hardware revisions are `hw-<board>-<N>` tags. PR titles must be conventional commits, they drive the version and `CHANGELOG.md`. See [RELEASING.md](RELEASING.md).
+
+**WiFi secrets:** copy `.env.example` → `.env` and set `WIFI_SSID` / `WIFI_PASSWORD`. `baro-firmware/build.rs` bakes them in via `env!()` at compile time; variables set in the environment win over `.env`. An empty `WIFI_SSID` builds an offline image (the release workflow builds with `WIFI_SSID= WIFI_PASSWORD=`).
 
 **Simulator prereq:** SDL2 (`brew install sdl2` on macOS). `.cargo/config.toml` points `aarch64-apple-darwin` rustflags at `/opt/homebrew/lib`.
 
