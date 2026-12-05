@@ -435,6 +435,13 @@ cargo run -p baro-simulator
 cargo clippy -p baro-simulator -- -D warnings
 ```
 
+### Sensor wiring check
+
+Every boot logs an I²C bus scan before the sensors are first read: one line
+per address that answered (`0x44 SHT40`, or `unknown device`), a summary, and
+a warning for each expected device that did not answer. Expected devices follow
+the enabled sensor features plus the board's own touch controller, IMU and RTC.
+
 ### Voice wiring (Waveshare board)
 
 The voice is a MAX98357A I²S amplifier breakout with a small 8 Ω speaker on

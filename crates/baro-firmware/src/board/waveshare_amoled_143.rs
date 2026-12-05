@@ -44,6 +44,7 @@
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
 use baro_core::display_profile::DisplayProfile;
+use baro_core::i2c_scan::KnownDevice;
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_hal::Blocking;
@@ -65,9 +66,9 @@ use static_cell::StaticCell;
 
 use super::battery::{BatteryGauge, SenseDivider};
 use super::{Board, BoardError, I2C_FREQUENCY_KHZ, I2cBus, SharedI2c, probe_sd_card};
-use crate::drivers::ft3168::Ft3168;
+use crate::drivers::ft3168::{self, Ft3168};
 use crate::drivers::max98357a::{self, Max98357a, STREAM_BUFFER_BYTES, STREAM_CHUNK_BYTES};
-use crate::drivers::qmi8658::Qmi8658;
+use crate::drivers::qmi8658::{self, Qmi8658};
 use crate::drivers::qspi_amoled::{
     ControllerChoice, PanelController, QspiAmoled, hardware_reset, identify_controller,
 };
@@ -106,6 +107,17 @@ const BATTERY_DIVIDER: SenseDivider = SenseDivider {
     top: 200_000,
     bottom: 100_000,
 };
+
+/// PCF85063 RTC on the board (fixed address); unused, time comes from the DS3231.
+const PCF85063_I2C_ADDRESS: u8 = 0x51;
+
+/// Parts on the board itself that share the I2C bus with the external
+/// sensors; the boot-time bus scan expects every one of them.
+pub const I2C_DEVICES: &[KnownDevice] = &[
+    KnownDevice::new("FT3168", &[ft3168::I2C_ADDRESS], true),
+    KnownDevice::new("QMI8658", &qmi8658::I2C_ADDRESSES, true),
+    KnownDevice::new("PCF85063", &[PCF85063_I2C_ADDRESS], true),
+];
 
 /// Display driver type.
 pub type Display = QspiAmoled;
