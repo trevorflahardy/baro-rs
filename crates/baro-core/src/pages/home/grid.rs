@@ -1,22 +1,16 @@
-// src/pages/home_grid.rs
-//! Home Grid page — a 2×2 grid of sensor cards with mini-graphs.
+//! Home Grid page — a 2×2 grid of sensor cards with sparklines.
 //!
 //! Designed for stationary indoor use. Each card shows the sensor name,
-//! current value, quality level, and a small trend sparkline. Tapping
-//! a card navigates to its full TrendPage.
+//! current value, a quality dot, and a small trend sparkline. Tapping a card
+//! navigates to its full TrendPage.
 //!
-//! On round panels the title sits under the top of the bezel, each row of
-//! cards is as wide as the chord over it, and the settings gear moves to the
-//! bottom cap.
+//! On round panels the grid is centred on the glass, each row as wide as the
+//! chord over it, with the title above and the settings dots below. On
+//! rectangular panels the grid fills the area under the header and the
+//! settings dots sit in the header's right corner.
 
-use crate::ui::gfx::Canvas;
-use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
-use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::primitives::Rectangle;
 
 use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
@@ -24,84 +18,58 @@ use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
-use crate::ui::Drawable;
 use crate::ui::core::{Action, PageEvent, PageId, SensorData, TouchEvent};
+use crate::ui::gfx::{
+    Canvas, CurvePoint, HAlign, LEFT_MIDDLE, SUBPIXELS_PER_PX, VAlign, fill_circle,
+    fill_rounded_rect, fill_under_curve, stroke_curve,
+};
+use crate::ui::kit::{Look, draw_header, draw_more_dots};
 use crate::ui::reading::write_reading;
-use crate::ui::round::RoundFrame;
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
+const PAGE_TITLE: &str = "Home";
 
-/// Height of the top header bar
-const HEADER_HEIGHT_PX: u32 = 36;
+// Sizes at the reference panel (466 px), scaled by `Look::px`.
+/// Gap between cards.
+const GRID_GAP_REF_PX: u32 = 10;
+/// Height of one card on a round panel.
+const ROUND_CARD_HEIGHT_REF_PX: u32 = 132;
+/// Clearance between a card and the edge of the glass.
+const ROUND_EDGE_MARGIN_REF_PX: u32 = 12;
+/// Height of the band at the bottom of a round panel that opens settings.
+const ROUND_FOOTER_REF_PX: u32 = 86;
+/// Padding around the grid on a rectangular panel.
+const RECT_PADDING_REF_PX: u32 = 12;
+/// Width of the settings target in a rectangular panel's header.
+const RECT_SETTINGS_WIDTH_REF_PX: u32 = 116;
+const CARD_CORNER_REF_PX: u32 = 26;
+const CARD_PADDING_REF_PX: u32 = 16;
+const QUALITY_DOT_RADIUS_REF_PX: u32 = 6;
+const MORE_DOT_RADIUS_REF_PX: u32 = 5;
+const MIN_DOT_RADIUS_PX: u32 = 2;
+const UNIT_GAP_REF_PX: u32 = 6;
+const SPARKLINE_STROKE_REF_PX: u32 = 3;
+const MIN_SPARKLINE_STROKE_PX: u32 = 2;
 
-/// Corner radius for cards
-const CORNER_RADIUS: u32 = 12;
+// Vertical positions inside a card, as a percentage of its height.
+const NAME_CENTER_PERCENT: u32 = 18;
+const VALUE_BASELINE_PERCENT: u32 = 59;
+const SPARKLINE_TOP_PERCENT: u32 = 68;
+const SPARKLINE_BOTTOM_PERCENT: u32 = 91;
 
-/// Gap between the header and the grid
-const GRID_Y_OFFSET: u32 = HEADER_HEIGHT_PX + 4;
+/// Opacity of the sparkline's fill directly under the line.
+const SPARKLINE_FILL_ALPHA: u8 = 80;
+/// Smallest value span the sparkline scales to; anything flatter is drawn
+/// as a level line instead of amplified noise.
+const SPARKLINE_MIN_RANGE: f32 = 0.001;
 
-/// Horizontal gap between grid cards
-const GRID_GAP_X: u32 = 4;
-
-/// Vertical gap between grid cards
-const GRID_GAP_Y: u32 = 4;
-
-/// Horizontal padding around the grid
-const GRID_PADDING_X: u32 = 4;
-
-/// Pill corner radius for cards
-const CARD_CORNER_RADIUS: u32 = 8;
-
-/// Settings gear icon touch target width
-const SETTINGS_TOUCH_WIDTH: u32 = 44;
-
-/// Maximum number of sparkline points per card
+/// Maximum number of data points in each sparkline ring buffer.
 const SPARKLINE_MAX_POINTS: usize = 30;
 
-/// Height of the sparkline as a share of the card height (40 px on the
-/// 98 px cards of a 320x240 panel; taller cards get a taller sparkline)
-const SPARKLINE_HEIGHT_PERCENT: u32 = 41;
-
-/// Gap above the card's name line
-const CARD_TEXT_TOP_PADDING_PX: i32 = 4;
-
-/// Gap between the name line and the value line
-const CARD_LINE_GAP_PX: i32 = 6;
-
-/// Horizontal inset of card text from the card edges
-const CARD_TEXT_INSET_X: i32 = 8;
-
-/// Title shown in the header
-const PAGE_TITLE: &str = "HOME";
-
-/// Settings affordance (a gear stand-in)
-const SETTINGS_GLYPH: &str = "*";
-
-/// Sparkline horizontal padding within card
-const SPARKLINE_PADDING_X: u32 = 6;
-
-/// Sparkline bottom margin within card
-const SPARKLINE_BOTTOM_MARGIN: u32 = 4;
-
-/// Number of gradient bands below the sparkline
-const SPARKLINE_GRADIENT_BANDS: u32 = 4;
-
-/// Header text color (muted)
-const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
-
-/// Muted text for labels
-const COLOR_MUTED_TEXT: Rgb565 = Rgb565::new(18, 36, 18);
-
-/// Number of sensors displayed in the grid
+const GRID_COLUMNS: usize = 2;
 const GRID_SENSOR_COUNT: usize = 4;
 
-// ---------------------------------------------------------------------------
-// Sensor assignment (same order as HomePage)
-// ---------------------------------------------------------------------------
-
+/// Sensors shown in the grid, in reading order.
 const GRID_SENSORS: [SensorType; GRID_SENSOR_COUNT] = [
     SensorType::Temperature,
     SensorType::Humidity,
@@ -109,44 +77,11 @@ const GRID_SENSORS: [SensorType; GRID_SENSOR_COUNT] = [
     SensorType::Lux,
 ];
 
-// ---------------------------------------------------------------------------
-// SensorCard
-// ---------------------------------------------------------------------------
-
-/// Fonts used inside a card.
-#[derive(Clone, Copy)]
-struct CardFonts {
-    /// Sensor name, quality and unit
-    label: &'static MonoFont<'static>,
-    /// Current value
-    value: &'static MonoFont<'static>,
-}
-
-impl CardFonts {
-    const REGULAR: Self = Self {
-        label: &FONT_6X10,
-        value: &FONT_6X10,
-    };
-
-    /// Large round panels have room for bigger card text.
-    fn for_round(frame: &RoundFrame) -> Self {
-        if frame.is_large() {
-            Self {
-                label: frame.detail_font(),
-                value: &FONT_10X20,
-            }
-        } else {
-            Self::REGULAR
-        }
-    }
-}
-
-/// A single card in the 2×2 grid showing sensor data and a sparkline.
+/// One card of the grid: a sensor's latest value and recent history.
 struct SensorCard {
     sensor: SensorType,
     quality: QualityLevel,
     latest_value: Option<f32>,
-    /// Ring buffer of recent values for sparkline rendering
     sparkline: [Option<f32>; SPARKLINE_MAX_POINTS],
     sparkline_count: usize,
     sparkline_head: usize,
@@ -166,7 +101,7 @@ impl SensorCard {
         }
     }
 
-    /// Record the latest reading; `None` means the sensor is missing.
+    /// Record the latest reading; `None` marks the sensor as missing.
     fn update_value(&mut self, value: Option<f32>) {
         let new_quality = value.map_or(self.quality, |v| QualityLevel::assess(self.sensor, v));
         if new_quality != self.quality || self.latest_value != value {
@@ -175,7 +110,6 @@ impl SensorCard {
         self.quality = new_quality;
         self.latest_value = value;
 
-        // Push into sparkline ring buffer; missing readings are skipped when drawn.
         self.sparkline[self.sparkline_head] = value;
         self.sparkline_head = (self.sparkline_head + 1) % SPARKLINE_MAX_POINTS;
         if self.sparkline_count < SPARKLINE_MAX_POINTS {
@@ -183,7 +117,6 @@ impl SensorCard {
         }
     }
 
-    /// Map this sensor to its TrendPage PageId
     fn trend_page_id(&self) -> PageId {
         match self.sensor {
             SensorType::Temperature => PageId::TrendTemperature,
@@ -194,336 +127,276 @@ impl SensorCard {
         }
     }
 
-    /// Draw the card at the given bounds
+    /// Readings held in the ring buffer, oldest first, skipping gaps.
+    fn history(&self) -> heapless::Vec<f32, SPARKLINE_MAX_POINTS> {
+        let start = if self.sparkline_count < SPARKLINE_MAX_POINTS {
+            0
+        } else {
+            self.sparkline_head
+        };
+        (0..self.sparkline_count)
+            .filter_map(|offset| self.sparkline[(start + offset) % SPARKLINE_MAX_POINTS])
+            .collect()
+    }
+
     fn draw<D: Canvas>(
         &self,
         display: &mut D,
+        look: &Look,
         bounds: Rectangle,
         temperature_unit: TemperatureUnit,
-        fonts: CardFonts,
-    ) -> Result<(), D::Error> {
-        // Card background with quality-tinted color
-        RoundedRectangle::with_equal_corners(
+    ) {
+        fill_rounded_rect(
+            display,
             bounds,
-            Size::new(CARD_CORNER_RADIUS, CARD_CORNER_RADIUS),
-        )
-        .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
-        .draw(display)?;
+            look.px(CARD_CORNER_REF_PX),
+            COLOR_FOREGROUND,
+        );
 
-        let left_x = bounds.top_left.x + CARD_TEXT_INSET_X;
-        let right_x = bounds.top_left.x + bounds.size.width as i32 - CARD_TEXT_INSET_X;
+        let padding = look.px(CARD_PADDING_REF_PX) as i32;
+        let left = bounds.top_left.x + padding;
+        let right = bounds.top_left.x + bounds.size.width as i32 - padding;
+        let row_at = |percent: u32| bounds.top_left.y + (bounds.size.height * percent / 100) as i32;
+        let fonts = look.type_scale;
 
-        // Sensor name (top-left)
-        let name_y =
-            bounds.top_left.y + CARD_TEXT_TOP_PADDING_PX + fonts.label.character_size.height as i32;
-        Text::with_alignment(
-            self.sensor.short_name(),
-            Point::new(left_x, name_y),
-            MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Quality label (top-right); a missing reading has no quality.
+        let name_y = row_at(NAME_CENTER_PERCENT);
+        let dot_radius = look.px(QUALITY_DOT_RADIUS_REF_PX).max(MIN_DOT_RADIUS_PX);
+        let name_room = (right - left) as u32 - 3 * dot_radius;
+        let name = if fonts.caption.text_width(self.sensor.name()) <= name_room {
+            self.sensor.name()
+        } else {
+            self.sensor.short_name()
+        };
+        fonts.caption.draw(
+            display,
+            name,
+            Point::new(left, name_y),
+            LEFT_MIDDLE,
+            LIGHT_GRAY,
+        );
         if self.latest_value.is_some() {
-            Text::with_alignment(
-                self.quality.short_label(),
-                Point::new(right_x, name_y),
-                MonoTextStyle::new(fonts.label, self.quality.foreground_color()),
-                Alignment::Right,
-            )
-            .draw(display)?;
+            let dot = Point::new(right - dot_radius as i32, name_y);
+            fill_circle(display, dot, dot_radius, self.quality.foreground_color());
         }
 
-        // Current value (large, centered below name), or the missing placeholder.
-        // Convert temperature to user's preferred unit; other sensors pass through.
-        let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
+        let (shown, unit) = if self.sensor == SensorType::Temperature {
             (
-                self.latest_value.map(|val| temperature_unit.convert(val)),
+                self.latest_value
+                    .map(|value| temperature_unit.convert(value)),
                 temperature_unit.unit_label(),
             )
         } else {
             (self.latest_value, self.sensor.unit())
         };
+        let mut text = heapless::String::<16>::new();
+        let _ = write_reading(&mut text, shown, self.sensor.log_precision());
 
-        let mut buf = heapless::String::<16>::new();
-        let _ = write_reading(&mut buf, display_val, self.sensor.log_precision());
+        let baseline = Point::new(left, row_at(VALUE_BASELINE_PERCENT));
+        let on_baseline = (HAlign::Left, VAlign::Baseline);
+        let value_color = if shown.is_some() { WHITE } else { LIGHT_GRAY };
+        let value_width = fonts
+            .value
+            .draw(display, &text, baseline, on_baseline, value_color);
+        if shown.is_some() {
+            let unit_x = left + value_width as i32 + look.px(UNIT_GAP_REF_PX) as i32;
+            fonts.caption.draw(
+                display,
+                unit,
+                Point::new(unit_x, baseline.y),
+                on_baseline,
+                LIGHT_GRAY,
+            );
+        }
 
-        let val_y = name_y + CARD_LINE_GAP_PX + fonts.value.character_size.height as i32;
-        Text::with_alignment(
-            &buf,
-            Point::new(left_x, val_y),
-            MonoTextStyle::new(fonts.value, WHITE),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Unit
-        Text::with_alignment(
-            unit_str,
-            Point::new(right_x, val_y),
-            MonoTextStyle::new(fonts.label, COLOR_MUTED_TEXT),
-            Alignment::Right,
-        )
-        .draw(display)?;
-
-        // Sparkline
-        self.draw_sparkline(display, bounds)?;
-
-        Ok(())
+        let plot = Rectangle::with_corners(
+            Point::new(left, row_at(SPARKLINE_TOP_PERCENT)),
+            Point::new(right - 1, row_at(SPARKLINE_BOTTOM_PERCENT)),
+        );
+        self.draw_sparkline(display, look, plot);
     }
 
-    /// Draw a sparkline with gradient fill at the bottom of the card.
-    fn draw_sparkline<D: Canvas>(
-        &self,
-        display: &mut D,
-        card_bounds: Rectangle,
-    ) -> Result<(), D::Error> {
-        let sparkline_height = card_bounds.size.height * SPARKLINE_HEIGHT_PERCENT / 100;
-        if self.sparkline_count < 2 {
-            // Show placeholder when insufficient data for a graph
-            let placeholder_y = card_bounds.top_left.y + card_bounds.size.height as i32
-                - SPARKLINE_BOTTOM_MARGIN as i32
-                - (sparkline_height / 2) as i32;
-            Text::with_alignment(
-                "Collecting data...",
-                Point::new(
-                    card_bounds.top_left.x + (card_bounds.size.width / 2) as i32,
-                    placeholder_y,
-                ),
-                MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
-                Alignment::Center,
-            )
-            .draw(display)?;
-            return Ok(());
-        }
+    /// Screen-space curve of `values` scaled to fill `plot`.
+    fn curve(values: &[f32], plot: Rectangle) -> heapless::Vec<CurvePoint, SPARKLINE_MAX_POINTS> {
+        let low = values.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let range = high - low;
+        let width = (plot.size.width as i32 * SUBPIXELS_PER_PX) as f32;
+        let height = (plot.size.height as i32 * SUBPIXELS_PER_PX) as f32;
+        let left = plot.top_left.x * SUBPIXELS_PER_PX;
+        let bottom = (plot.top_left.y + plot.size.height as i32) * SUBPIXELS_PER_PX;
+        let last = (values.len().max(2) - 1) as f32;
 
-        let spark_x = card_bounds.top_left.x + SPARKLINE_PADDING_X as i32;
-        let spark_width = card_bounds
-            .size
-            .width
-            .saturating_sub(SPARKLINE_PADDING_X * 2) as i32;
-        let spark_y_bottom = card_bounds.top_left.y + card_bounds.size.height as i32
-            - SPARKLINE_BOTTOM_MARGIN as i32;
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                // A flat series sits mid-plot rather than on the floor.
+                let level = if range < SPARKLINE_MIN_RANGE {
+                    0.5
+                } else {
+                    (value - low) / range
+                };
+                CurvePoint {
+                    x: left + (width * index as f32 / last) as i32,
+                    y: bottom - (height * level) as i32,
+                }
+            })
+            .collect()
+    }
 
-        // Collect valid values in order (oldest first)
-        let mut values: heapless::Vec<f32, SPARKLINE_MAX_POINTS> = heapless::Vec::new();
-        for i in 0..self.sparkline_count {
-            let idx = if self.sparkline_count < SPARKLINE_MAX_POINTS {
-                i
-            } else {
-                (self.sparkline_head + i) % SPARKLINE_MAX_POINTS
-            };
-            if let Some(v) = self.sparkline[idx] {
-                let _ = values.push(v);
-            }
-        }
+    fn draw_sparkline<D: Canvas>(&self, display: &mut D, look: &Look, plot: Rectangle) {
+        let stroke = look
+            .px(SPARKLINE_STROKE_REF_PX)
+            .max(MIN_SPARKLINE_STROKE_PX);
+        let values = self.history();
+        let bottom = plot.top_left.y + plot.size.height as i32;
 
         if values.len() < 2 {
-            return Ok(());
+            // Nothing to plot yet: a quiet baseline keeps the card's shape.
+            let level = [
+                CurvePoint::from_px(plot.top_left.x, bottom),
+                CurvePoint::from_px(plot.top_left.x + plot.size.width as i32, bottom),
+            ];
+            stroke_curve(display, &level, stroke, COLOR_STROKE);
+            return;
         }
 
-        // Find min/max for scaling
-        let mut min_val = values[0];
-        let mut max_val = values[0];
-        for &v in &values {
-            if v < min_val {
-                min_val = v;
-            }
-            if v > max_val {
-                max_val = v;
-            }
-        }
-
-        let range = max_val - min_val;
-        let range = if range < 0.001 { 1.0 } else { range };
-
-        let line_color = self.quality.foreground_color();
-        let bg_color = COLOR_FOREGROUND; // card background
-
-        // Pre-compute gradient band colors (line_color → bg_color)
-        let line_r = ((line_color.into_storage() >> 11) & 0x1F) as u32;
-        let line_g = ((line_color.into_storage() >> 5) & 0x3F) as u32;
-        let line_b = (line_color.into_storage() & 0x1F) as u32;
-        let bg_r = ((bg_color.into_storage() >> 11) & 0x1F) as u32;
-        let bg_g = ((bg_color.into_storage() >> 5) & 0x3F) as u32;
-        let bg_b = (bg_color.into_storage() & 0x1F) as u32;
-
-        // Draw gradient fill below the line, column by column
-        let point_count = values.len();
-        for px in 0..spark_width {
-            // Interpolate the Y value at this x position
-            let frac = px as f32 / (spark_width - 1).max(1) as f32;
-            let data_pos = frac * (point_count - 1) as f32;
-            let idx_left = (data_pos as usize).min(point_count - 2);
-            let t = data_pos - idx_left as f32;
-            let val = values[idx_left] * (1.0 - t) + values[idx_left + 1] * t;
-
-            let line_y =
-                spark_y_bottom - ((val - min_val) / range * sparkline_height as f32) as i32;
-            let fill_height = (spark_y_bottom - line_y).max(0);
-
-            if fill_height <= 0 {
-                continue;
-            }
-
-            let x = spark_x + px;
-            let bands = SPARKLINE_GRADIENT_BANDS.min(fill_height as u32).max(1);
-            let band_h = fill_height as u32 / bands;
-
-            for band in 0..bands {
-                // t_band: 0 at line → 1 at bottom
-                let t_band = (band * 256) / bands;
-                let r = (line_r as i32 + (bg_r as i32 - line_r as i32) * t_band as i32 / 256)
-                    .clamp(0, 31) as u32;
-                let g = (line_g as i32 + (bg_g as i32 - line_g as i32) * t_band as i32 / 256)
-                    .clamp(0, 63) as u32;
-                let b = (line_b as i32 + (bg_b as i32 - line_b as i32) * t_band as i32 / 256)
-                    .clamp(0, 31) as u32;
-                let color = Rgb565::new(r as u8, g as u8, b as u8);
-
-                let by = line_y + (band * band_h) as i32;
-                let bh = if band == bands - 1 {
-                    (spark_y_bottom - by) as u32
-                } else {
-                    band_h
-                };
-
-                Rectangle::new(Point::new(x, by), Size::new(1, bh))
-                    .into_styled(PrimitiveStyle::with_fill(color))
-                    .draw(display)?;
-            }
-        }
-
-        // Draw line segments on top of gradient
-        for i in 0..(point_count - 1) {
-            let x1 = spark_x + (i as i32 * spark_width) / (point_count as i32 - 1);
-            let x2 = spark_x + ((i + 1) as i32 * spark_width) / (point_count as i32 - 1);
-
-            let y1 =
-                spark_y_bottom - ((values[i] - min_val) / range * sparkline_height as f32) as i32;
-            let y2 = spark_y_bottom
-                - ((values[i + 1] - min_val) / range * sparkline_height as f32) as i32;
-
-            draw_line(display, x1, y1, x2, y2, line_color)?;
-        }
-
-        Ok(())
+        // Keep the stroke's full width inside the plot at both extremes.
+        let inset = stroke.div_ceil(2);
+        let inner = Rectangle::new(
+            plot.top_left + Point::new(0, inset as i32),
+            Size::new(
+                plot.size.width,
+                plot.size.height.saturating_sub(2 * inset).max(1),
+            ),
+        );
+        let curve = Self::curve(&values, inner);
+        let color = self.quality.foreground_color();
+        fill_under_curve(
+            display,
+            &curve,
+            plot.top_left.y,
+            bottom,
+            color,
+            SPARKLINE_FILL_ALPHA,
+        );
+        stroke_curve(display, &curve, stroke, color);
     }
 }
 
-/// Draw a 1px line between two points using incremental steps.
-fn draw_line<D: Canvas>(
-    display: &mut D,
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    color: Rgb565,
-) -> Result<(), D::Error> {
-    let dx = (x1 - x0).abs();
-    let dy = -(y1 - y0).abs();
-    let sx = if x0 < x1 { 1 } else { -1 };
-    let sy = if y0 < y1 { 1 } else { -1 };
-    let mut err = dx + dy;
+/// Where everything on the page sits for one panel.
+struct GridLayout {
+    cards: [Rectangle; GRID_SENSOR_COUNT],
+    /// Area that opens settings when touched.
+    settings_zone: Rectangle,
+    /// Centre of the settings dots.
+    settings_dots: Point,
+}
 
-    let mut cx = x0;
-    let mut cy = y0;
-
-    let style = PrimitiveStyle::with_fill(color);
-
-    loop {
-        Rectangle::new(Point::new(cx, cy), Size::new(1, 1))
-            .into_styled(style)
-            .draw(display)?;
-
-        if cx == x1 && cy == y1 {
-            break;
-        }
-
-        let e2 = 2 * err;
-        if e2 >= dy {
-            if cx == x1 {
-                break;
-            }
-            err += dy;
-            cx += sx;
-        }
-        if e2 <= dx {
-            if cy == y1 {
-                break;
-            }
-            err += dx;
-            cy += sy;
+impl GridLayout {
+    fn new(look: &Look) -> Self {
+        if look.profile.is_round() {
+            Self::round(look)
+        } else {
+            Self::rectangular(look)
         }
     }
 
-    Ok(())
+    fn round(look: &Look) -> Self {
+        let profile = look.profile;
+        let gap = look.px(GRID_GAP_REF_PX);
+        let card_height = look.px(ROUND_CARD_HEIGHT_REF_PX);
+        let margin = look.px(ROUND_EDGE_MARGIN_REF_PX);
+        let grid_top = profile.center().y - (card_height + gap / 2) as i32;
+
+        let mut cards = [Rectangle::zero(); GRID_SENSOR_COUNT];
+        for (index, card) in cards.iter_mut().enumerate() {
+            let (row, column) = (index / GRID_COLUMNS, index % GRID_COLUMNS);
+            let top = grid_top + (row as u32 * (card_height + gap)) as i32;
+            let band = profile.safe_band(top, card_height, margin);
+            let width = band.size.width.saturating_sub(gap) / GRID_COLUMNS as u32;
+            let x = band.top_left.x + (column as u32 * (width + gap)) as i32;
+            *card = Rectangle::new(Point::new(x, top), Size::new(width, card_height));
+        }
+
+        let footer = look.px(ROUND_FOOTER_REF_PX);
+        let footer_top = profile.height_px() as i32 - footer as i32;
+        Self {
+            cards,
+            settings_zone: Rectangle::new(
+                Point::new(0, footer_top),
+                Size::new(profile.width_px() as u32, footer),
+            ),
+            settings_dots: Point::new(profile.center().x, footer_top + footer as i32 / 2),
+        }
+    }
+
+    fn rectangular(look: &Look) -> Self {
+        let profile = look.profile;
+        let gap = look.px(GRID_GAP_REF_PX);
+        let padding = look.px(RECT_PADDING_REF_PX);
+        let header = look.header_zone();
+        let top = header.size.height as i32;
+        let width =
+            (profile.width_px() as u32).saturating_sub(2 * padding + gap) / GRID_COLUMNS as u32;
+        let rows = (GRID_SENSOR_COUNT / GRID_COLUMNS) as u32;
+        let height = (profile.height_px() as u32)
+            .saturating_sub(header.size.height + padding + gap * (rows - 1))
+            / rows;
+
+        let mut cards = [Rectangle::zero(); GRID_SENSOR_COUNT];
+        for (index, card) in cards.iter_mut().enumerate() {
+            let (row, column) = (index / GRID_COLUMNS, index % GRID_COLUMNS);
+            let x = padding as i32 + (column as u32 * (width + gap)) as i32;
+            let y = top + (row as u32 * (height + gap)) as i32;
+            *card = Rectangle::new(Point::new(x, y), Size::new(width, height));
+        }
+
+        let zone_width = look.px(RECT_SETTINGS_WIDTH_REF_PX);
+        let zone_left = profile.width_px() as i32 - zone_width as i32;
+        Self {
+            cards,
+            settings_zone: Rectangle::new(
+                Point::new(zone_left, 0),
+                Size::new(zone_width, header.size.height),
+            ),
+            settings_dots: Point::new(zone_left + zone_width as i32 / 2, look.header_center().y),
+        }
+    }
 }
 
-// ---------------------------------------------------------------------------
-// HomeGridPage
-// ---------------------------------------------------------------------------
-
-/// Home Grid page showing a 2×2 grid of sensor cards with mini sparklines.
+/// Home page showing a 2×2 grid of sensor cards.
 pub struct HomeGridPage {
     bounds: Rectangle,
-    /// Set on round panels, which use the centred, chord-aware layout.
-    round: Option<RoundFrame>,
+    look: Look,
+    layout: GridLayout,
     cards: [SensorCard; GRID_SENSOR_COUNT],
-    settings_touch_bounds: Rectangle,
-    /// Current temperature display unit (updated via `ConfigChanged` events).
     temperature_unit: TemperatureUnit,
     dirty: bool,
 }
 
 impl HomeGridPage {
-    /// Create the page for the panel described by `profile`.
     pub fn new(profile: DisplayProfile) -> Self {
-        let bounds = profile.bounds();
-        let round = RoundFrame::new(profile);
-        let cards = [
-            SensorCard::new(GRID_SENSORS[0]),
-            SensorCard::new(GRID_SENSORS[1]),
-            SensorCard::new(GRID_SENSORS[2]),
-            SensorCard::new(GRID_SENSORS[3]),
-        ];
-
-        let settings_touch_bounds = match round {
-            Some(frame) => frame.footer_zone(),
-            None => Rectangle::new(
-                Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
-                    bounds.top_left.y,
-                ),
-                Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-            ),
-        };
-
+        let look = Look::new(profile);
         Self {
-            bounds,
-            round,
-            cards,
-            settings_touch_bounds,
+            bounds: profile.bounds(),
+            look,
+            layout: GridLayout::new(&look),
+            cards: GRID_SENSORS.map(SensorCard::new),
             temperature_unit: TemperatureUnit::default(),
             dirty: true,
         }
     }
 
-    /// Initialize the page from the centralized sensor data store.
-    ///
-    /// Restores latest sensor values and sparkline ring buffers so the page
-    /// does not start blank after a navigation round-trip.
+    /// Populate cards and sparklines from the background data store.
     pub fn load_from_store(&mut self, store: &SensorDataStore) {
-        // Restore latest values
         if let Some(data) = store.latest() {
             self.update_cards(data);
         }
 
-        // Restore sparkline ring buffers
-        for (i, card) in self.cards.iter_mut().enumerate() {
-            let (buf, count, head) = store.sparkline(i);
-            card.sparkline = *buf;
+        for card in &mut self.cards {
+            let (buffer, count, head) = store.sparkline(card.sensor.index());
+            card.sparkline = *buffer;
             card.sparkline_count = count;
             card.sparkline_head = head;
         }
@@ -531,126 +404,12 @@ impl HomeGridPage {
         self.dirty = true;
     }
 
-    /// Give every card its reading from `data`, missing ones included.
     fn update_cards(&mut self, data: &SensorData) {
         for card in &mut self.cards {
             card.update_value(card.sensor.value_from(data));
         }
     }
-
-    /// Calculate the bounding rectangle for a card at grid position (row, col).
-    fn card_bounds(&self, row: usize, col: usize) -> Rectangle {
-        if let Some(frame) = self.round {
-            return Self::round_card_bounds(&frame, row, col);
-        }
-        let available_width = self
-            .bounds
-            .size
-            .width
-            .saturating_sub(GRID_PADDING_X * 2 + GRID_GAP_X);
-        let card_width = available_width / 2;
-
-        let available_height = self
-            .bounds
-            .size
-            .height
-            .saturating_sub(GRID_Y_OFFSET + GRID_GAP_Y);
-        let card_height = available_height / 2;
-
-        let x = self.bounds.top_left.x
-            + GRID_PADDING_X as i32
-            + (col as u32 * (card_width + GRID_GAP_X)) as i32;
-        let y = self.bounds.top_left.y
-            + GRID_Y_OFFSET as i32
-            + (row as u32 * (card_height + GRID_GAP_Y)) as i32;
-
-        Rectangle::new(Point::new(x, y), Size::new(card_width, card_height))
-    }
-
-    /// Card at (row, col) on a round panel: the rows split the content area,
-    /// and each row is as wide as the chord over it.
-    fn round_card_bounds(frame: &RoundFrame, row: usize, col: usize) -> Rectangle {
-        let top = frame.content_top();
-        let height = (frame.content_bottom() - top) as u32;
-        let card_height = height.saturating_sub(GRID_GAP_Y) / 2;
-        let row_top = top + (row as u32 * (card_height + GRID_GAP_Y)) as i32;
-        let row_band = frame.band(row_top, card_height);
-        let card_width = row_band.size.width.saturating_sub(GRID_GAP_X) / 2;
-        let x = row_band.top_left.x + (col as u32 * (card_width + GRID_GAP_X)) as i32;
-        Rectangle::new(Point::new(x, row_top), Size::new(card_width, card_height))
-    }
-
-    fn card_fonts(&self) -> CardFonts {
-        self.round
-            .map_or(CardFonts::REGULAR, |frame| CardFonts::for_round(&frame))
-    }
-
-    /// Map a flat card index (0–3) to (row, col)
-    fn card_grid_position(index: usize) -> (usize, usize) {
-        (index / 2, index % 2)
-    }
-
-    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
-        let header_rect = Rectangle::new(
-            self.bounds.top_left,
-            Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
-        );
-
-        RoundedRectangle::with_equal_corners(header_rect, Size::new(CORNER_RADIUS, CORNER_RADIUS))
-            .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
-            .draw(display)?;
-
-        // Grid icon (4 small squares)
-        let grid_x = self.bounds.top_left.x + 12;
-        let grid_y = self.bounds.top_left.y + 10;
-        let sq = 6u32;
-        let gap: i32 = 2;
-        let sq_style = PrimitiveStyle::with_fill(COLOR_HEADER_TEXT);
-
-        for row in 0..2 {
-            for col in 0..2 {
-                Rectangle::new(
-                    Point::new(
-                        grid_x + col * (sq as i32 + gap),
-                        grid_y + row * (sq as i32 + gap),
-                    ),
-                    Size::new(sq, sq),
-                )
-                .into_styled(sq_style)
-                .draw(display)?;
-            }
-        }
-
-        // Title
-        Text::with_alignment(
-            PAGE_TITLE,
-            Point::new(
-                self.bounds.top_left.x + 36,
-                self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32,
-            ),
-            MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Settings gear icon (right side)
-        let gear_x = self.bounds.top_left.x + self.bounds.size.width as i32 - 24;
-        let gear_y = self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32;
-        Text::with_alignment(
-            SETTINGS_GLYPH,
-            Point::new(gear_x, gear_y),
-            MonoTextStyle::new(&FONT_10X20, COLOR_HEADER_TEXT),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        Ok(())
-    }
 }
-
-// ---------------------------------------------------------------------------
-// Page trait
-// ---------------------------------------------------------------------------
 
 impl Page for HomeGridPage {
     fn id(&self) -> PageId {
@@ -666,24 +425,18 @@ impl Page for HomeGridPage {
     }
 
     fn handle_touch(&mut self, event: TouchEvent) -> Option<Action> {
-        if let TouchEvent::Press(point) = event {
-            let pt = point.to_point();
-
-            // Settings gear
-            if self.settings_touch_bounds.contains(pt) {
-                return Some(Action::NavigateToPage(PageId::Settings));
-            }
-
-            // Check each card
-            for i in 0..GRID_SENSOR_COUNT {
-                let (row, col) = Self::card_grid_position(i);
-                let card_rect = self.card_bounds(row, col);
-                if card_rect.contains(pt) {
-                    return Some(Action::NavigateToPage(self.cards[i].trend_page_id()));
-                }
-            }
+        let TouchEvent::Press(point) = event else {
+            return None;
+        };
+        let point = point.to_point();
+        if self.layout.settings_zone.contains(point) {
+            return Some(Action::NavigateToPage(PageId::Settings));
         }
-        None
+        self.cards
+            .iter()
+            .zip(&self.layout.cards)
+            .find(|(_, bounds)| bounds.contains(point))
+            .map(|(card, _)| Action::NavigateToPage(card.trend_page_id()))
     }
 
     fn update(&mut self) {}
@@ -708,56 +461,14 @@ impl Page for HomeGridPage {
     }
 
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
-        Drawable::draw(self, display)
-    }
+        display.clear(COLOR_BACKGROUND)?;
+        draw_header(display, &self.look, PAGE_TITLE, false);
+        let dot_radius = self.look.px(MORE_DOT_RADIUS_REF_PX).max(MIN_DOT_RADIUS_PX);
+        draw_more_dots(display, self.layout.settings_dots, dot_radius, LIGHT_GRAY);
 
-    fn bounds(&self) -> Rectangle {
-        Drawable::bounds(self)
-    }
-
-    fn is_dirty(&self) -> bool {
-        Drawable::is_dirty(self)
-    }
-
-    fn mark_clean(&mut self) {
-        Drawable::mark_clean(self)
-    }
-
-    fn mark_dirty(&mut self) {
-        Drawable::mark_dirty(self)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Drawable
-// ---------------------------------------------------------------------------
-
-impl Drawable for HomeGridPage {
-    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
-        if !self.dirty {
-            return Ok(());
+        for (card, bounds) in self.cards.iter().zip(&self.layout.cards) {
+            card.draw(display, &self.look, *bounds, self.temperature_unit);
         }
-
-        match self.round {
-            Some(frame) => {
-                frame.draw_background(display)?;
-                frame.draw_title(display, PAGE_TITLE, false, COLOR_HEADER_TEXT)?;
-                frame.draw_footer_label(display, SETTINGS_GLYPH, COLOR_HEADER_TEXT)?;
-            }
-            None => {
-                display.clear(COLOR_BACKGROUND)?;
-                self.draw_header(display)?;
-            }
-        }
-
-        // Draw 2×2 grid of sensor cards
-        let fonts = self.card_fonts();
-        for i in 0..GRID_SENSOR_COUNT {
-            let (row, col) = Self::card_grid_position(i);
-            let card_rect = self.card_bounds(row, col);
-            self.cards[i].draw(display, card_rect, self.temperature_unit, fonts)?;
-        }
-
         Ok(())
     }
 
@@ -766,7 +477,7 @@ impl Drawable for HomeGridPage {
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty || self.cards.iter().any(|c| c.dirty)
+        self.dirty || self.cards.iter().any(|card| card.dirty)
     }
 
     fn mark_clean(&mut self) {
@@ -787,6 +498,13 @@ impl Drawable for HomeGridPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::core::TouchPoint;
+
+    const PROFILES: [DisplayProfile; 3] = [
+        DisplayProfile::ROUND_466,
+        DisplayProfile::ROUND_240,
+        DisplayProfile::rectangular(320, 240),
+    ];
 
     fn reading_with_co2(co2: Option<f32>) -> PageEvent {
         PageEvent::SensorUpdate(SensorData {
@@ -806,9 +524,17 @@ mod tests {
             .expect("the grid shows CO2")
     }
 
+    fn press(point: Point) -> TouchEvent {
+        TouchEvent::Press(TouchPoint {
+            x: point.x as u16,
+            y: point.y as u16,
+        })
+    }
+
     #[test]
     fn a_missing_reading_clears_the_card_and_a_recovered_one_restores_it() {
         let mut page = HomeGridPage::new(DisplayProfile::rectangular(320, 240));
+
         page.on_event(&reading_with_co2(Some(600.0)));
         assert_eq!(co2_card(&page).latest_value, Some(600.0));
 
@@ -817,5 +543,91 @@ mod tests {
 
         page.on_event(&reading_with_co2(Some(650.0)));
         assert_eq!(co2_card(&page).latest_value, Some(650.0));
+    }
+
+    #[test]
+    fn cards_stay_on_the_glass_and_do_not_overlap() {
+        for profile in PROFILES {
+            let layout = GridLayout::new(&Look::new(profile));
+            for (index, card) in layout.cards.iter().enumerate() {
+                let bottom_right = card.bottom_right().expect("card is not empty");
+                for corner in [
+                    card.top_left,
+                    Point::new(bottom_right.x, card.top_left.y),
+                    Point::new(card.top_left.x, bottom_right.y),
+                    bottom_right,
+                ] {
+                    assert!(profile.is_visible(corner), "{profile:?} card {index}");
+                }
+                for other in &layout.cards[index + 1..] {
+                    assert!(card.intersection(other).is_zero_sized());
+                }
+                assert!(card.intersection(&layout.settings_zone).is_zero_sized());
+            }
+        }
+    }
+
+    #[test]
+    fn cards_on_the_amoled_are_finger_sized() {
+        /// 9 mm on the 466 px, 36.35 mm panel.
+        const MIN_TOUCH_PX: u32 = 116;
+        let layout = GridLayout::new(&Look::new(DisplayProfile::ROUND_466));
+        for card in layout.cards {
+            assert!(card.size.width >= MIN_TOUCH_PX && card.size.height >= MIN_TOUCH_PX);
+        }
+    }
+
+    #[test]
+    fn touching_a_card_opens_its_trend_and_the_dots_open_settings() {
+        for profile in PROFILES {
+            let mut page = HomeGridPage::new(profile);
+            let expected = [
+                PageId::TrendTemperature,
+                PageId::TrendHumidity,
+                PageId::TrendCo2,
+                PageId::TrendLux,
+            ];
+            for (index, page_id) in expected.into_iter().enumerate() {
+                let center = page.layout.cards[index].center();
+                assert_eq!(
+                    page.handle_touch(press(center)),
+                    Some(Action::NavigateToPage(page_id))
+                );
+            }
+            let dots = page.layout.settings_dots;
+            assert_eq!(
+                page.handle_touch(press(dots)),
+                Some(Action::NavigateToPage(PageId::Settings))
+            );
+        }
+    }
+
+    #[test]
+    fn history_is_oldest_first_and_skips_gaps() {
+        let mut card = SensorCard::new(SensorType::Co2);
+        for value in [Some(1.0), None, Some(3.0)] {
+            card.update_value(value);
+        }
+        assert_eq!(card.history().as_slice(), &[1.0, 3.0]);
+
+        for step in 0..SPARKLINE_MAX_POINTS {
+            card.update_value(Some(step as f32));
+        }
+        let history = card.history();
+        assert_eq!(history.len(), SPARKLINE_MAX_POINTS);
+        assert_eq!(history.first(), Some(&0.0));
+        assert_eq!(history.last(), Some(&((SPARKLINE_MAX_POINTS - 1) as f32)));
+    }
+
+    #[test]
+    fn sparkline_curve_spans_the_plot() {
+        let plot = Rectangle::new(Point::new(10, 20), Size::new(100, 40));
+        let curve = SensorCard::curve(&[1.0, 3.0, 2.0], plot);
+        assert_eq!(curve[0], CurvePoint::from_px(10, 60));
+        assert_eq!(curve[1], CurvePoint::from_px(60, 20));
+        assert_eq!(curve[2].x, 110 * SUBPIXELS_PER_PX);
+
+        let flat = SensorCard::curve(&[5.0, 5.0], plot);
+        assert!(flat.iter().all(|point| point.y == 40 * SUBPIXELS_PER_PX));
     }
 }

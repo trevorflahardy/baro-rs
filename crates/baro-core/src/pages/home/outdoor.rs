@@ -1,34 +1,25 @@
-//! Home page with status banner and priority-sorted sensor list
+//! Home page with an overall status and a priority-sorted sensor list.
 //!
-//! Displays a status banner showing overall air quality at a glance,
-//! followed by a vertically scrollable list of sensor rows sorted worst-first.
-//! Tapping a sensor row navigates to its trend page; tapping the
-//! gear icon navigates to settings.
+//! The top of the page says how the air is in two lines: a headline in the
+//! colour of the worst reading and one line of detail. Below it is a
+//! vertically scrollable list of sensor rows sorted worst-first. Tapping a
+//! row navigates to its trend page; tapping the settings dots opens settings.
 //!
-//! When any sensor reaches `Bad` quality, an alert overlay appears
-//! that must be manually dismissed (with a 5-minute per-sensor cooldown).
+//! When any sensor reaches `Bad` quality, an alert appears that must be
+//! dismissed by hand (with a 5-minute per-sensor cooldown).
 //!
-//! On round panels the title sits under the top of the bezel, banner and
-//! rows are centred and as wide as the chord at their height, the scroll
-//! position is an arc on the right of the bezel and the settings gear moves
-//! to the bottom cap.
+//! On round panels every row is as wide as the chord at its height, so the
+//! list follows the glass as it scrolls; the scroll position is an arc on the
+//! right of the bezel and the settings dots sit in the bottom cap. On
+//! rectangular panels the dots sit in the top right corner.
 
-use crate::ui::gfx::{Canvas, Clip};
 use core::fmt::Write;
 
-use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{
-    PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle,
-};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::primitives::Rectangle;
 
-use super::status_icon::{
-    STATUS_ICON_GAP_PX, STATUS_ICON_SIZE_PX, draw_status_icon, needs_attention,
-};
+use super::status_icon::{draw_status_icon, needs_attention};
 use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
@@ -38,119 +29,73 @@ use crate::sensors::SensorType;
 use crate::ui::core::{
     Action, Drawable, PageEvent, PageId, SensorData, TouchEvent, TouchPoint, Touchable,
 };
+use crate::ui::gfx::{
+    Arc, CENTERED, Canvas, Clip, HAlign, LEFT_MIDDLE, RIGHT_MIDDLE, VAlign, fill_circle,
+    fill_rounded_rect, stroke_arc,
+};
+use crate::ui::kit::{Look, draw_more_dots};
 use crate::ui::layouts::scrollable::{ScrollDirection, ScrollableContainer};
 use crate::ui::reading::write_reading;
-use crate::ui::round::RoundFrame;
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, WHITE};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
+// Sizes at the reference panel (466 px), scaled by `Look::px`.
+/// Row of the status headline's centre.
+const HEADLINE_CENTER_REF_PX: u32 = 52;
+/// Row of the status detail line's centre.
+const DETAIL_CENTER_REF_PX: u32 = 86;
+/// First row of the sensor list.
+const LIST_TOP_REF_PX: u32 = 112;
+const ROW_HEIGHT_REF_PX: u32 = 84;
+const ROW_GAP_REF_PX: u32 = 8;
+/// Clearance between a row and the edge of the glass on a round panel.
+const ROUND_EDGE_MARGIN_REF_PX: u32 = 18;
+/// Height of the band at the bottom of a round panel that opens settings.
+const ROUND_FOOTER_REF_PX: u32 = 86;
+/// Padding either side of the list on a rectangular panel.
+const RECT_PADDING_REF_PX: u32 = 12;
+/// Size of the settings target in a rectangular panel's top right corner.
+const RECT_SETTINGS_REF_PX: u32 = 116;
+/// Inset of a row's contents from its ends.
+const ROW_PADDING_REF_PX: u32 = 28;
+const ROW_ICON_REF_PX: u32 = 18;
+const ROW_ICON_GAP_REF_PX: u32 = 16;
+const ROW_UNIT_GAP_REF_PX: u32 = 6;
+const HEADLINE_ICON_GAP_REF_PX: u32 = 12;
+const MORE_DOT_RADIUS_REF_PX: u32 = 5;
+const MIN_DOT_RADIUS_PX: u32 = 2;
+const MIN_ICON_PX: u32 = 8;
 
-/// Height of the top header bar
-const HEADER_HEIGHT_PX: u32 = 36;
+/// The round scroll indicator: an arc centred on 3 o'clock.
+const SCROLL_ARC_START_DECIDEGREES: i32 = -250;
+const SCROLL_ARC_SWEEP_DECIDEGREES: i32 = 500;
+const SCROLL_ARC_INSET_REF_PX: u32 = 5;
+const SCROLL_STROKE_REF_PX: u32 = 5;
+const MIN_SCROLL_STROKE_PX: u32 = 3;
 
-/// Height of the status banner
-const BANNER_HEIGHT_PX: u32 = 44;
-
-/// Y position of the banner (header + gap)
-const BANNER_Y_OFFSET: u32 = HEADER_HEIGHT_PX + 2;
-
-/// Y position of the sensor list (banner bottom + gap)
-const LIST_Y_OFFSET: u32 = BANNER_Y_OFFSET + BANNER_HEIGHT_PX + 2;
-
-/// Height of each sensor row
-const ROW_HEIGHT_PX: u32 = 36;
-
-/// Vertical gap between rows
-const ROW_GAP_PX: u32 = 2;
-
-/// Horizontal padding for list area
-const LIST_PADDING_X: u32 = 8;
-
-/// Corner radius for cards and banner
-const CORNER_RADIUS: u32 = 12;
+// The alert card, at the reference panel.
+const ALERT_WIDTH_REF_PX: u32 = 330;
+const ALERT_HEIGHT_REF_PX: u32 = 260;
+const ALERT_CORNER_REF_PX: u32 = 40;
+const ALERT_TITLE_OFFSET_REF_PX: i32 = -84;
+const ALERT_VALUE_OFFSET_REF_PX: i32 = -22;
+const ALERT_BUTTON_OFFSET_REF_PX: i32 = 70;
+const ALERT_BUTTON_WIDTH_REF_PX: u32 = 220;
+/// 9 mm on the reference panel.
+const ALERT_BUTTON_HEIGHT_REF_PX: u32 = 116;
+/// The pill drawn inside the dismiss target.
+const ALERT_BUTTON_PILL_HEIGHT_REF_PX: u32 = 68;
+const ALERT_DISMISS_LABEL: &str = "Dismiss";
 
 /// Maximum number of sensors the home page can display
 const MAX_HOME_SENSORS: usize = 8;
 
-/// Alert cooldown period in seconds
+/// Seconds before a dismissed alert can re-trigger for the same sensor
 const ALERT_COOLDOWN_SECS: u64 = 300;
 
-/// Width/height of the settings gear icon touch target
-const SETTINGS_TOUCH_WIDTH: u32 = 44;
+/// Movement beyond which a press becomes a scroll instead of a tap.
+const DRAG_THRESHOLD_PX: i32 = 8;
 
-/// Title shown in the header
-const PAGE_TITLE: &str = "AIR AROUND YOU";
-
-/// Settings affordance (a gear stand-in)
-const SETTINGS_GLYPH: &str = "*";
-
-/// Shift of a row's value right of centre, balancing the quality bar
-const VALUE_OFFSET_BESIDE_BAR_PX: i32 = 10;
-
-/// The 6x10 capitals end one row above the baseline; the status icon is
-/// centred on the capitals, not on the baseline
-const CAPITALS_BASELINE_GAP_PX: i32 = 1;
-
-/// Width of one 6x10 glyph, for centring the banner's status line
-const BANNER_GLYPH_ADVANCE_PX: i32 = 6;
-
-/// Pill corner radius
-const PILL_CORNER_RADIUS: u32 = 4;
-
-// ---------------------------------------------------------------------------
-// Quality bar constants
-// ---------------------------------------------------------------------------
-
-/// Number of segments in the quality bar
-const QUALITY_BAR_SEGMENTS: usize = 4;
-
-/// Width of each quality bar segment
-const QUALITY_BAR_SEG_WIDTH: u32 = 6;
-
-/// Height of each quality bar segment
-const QUALITY_BAR_SEG_HEIGHT: u32 = 10;
-
-/// Gap between quality bar segments
-const QUALITY_BAR_GAP: u32 = 2;
-
-// ---------------------------------------------------------------------------
-// Alert overlay constants
-// ---------------------------------------------------------------------------
-
-/// Width of the alert dialog box
-const ALERT_BOX_WIDTH: u32 = 240;
-
-/// Height of the alert dialog box
-const ALERT_BOX_HEIGHT: u32 = 120;
-
-/// Width of the dismiss button
-const ALERT_BTN_WIDTH: u32 = 80;
-
-/// Height of the dismiss button
-const ALERT_BTN_HEIGHT: u32 = 24;
-
-/// Bottom margin of the dismiss button inside the alert box
-const ALERT_BTN_BOTTOM_MARGIN: u32 = 12;
-
-// ---------------------------------------------------------------------------
-// Colors
-// ---------------------------------------------------------------------------
-
-/// Header text color (muted)
-const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
-
-/// Muted text for labels
-const COLOR_MUTED_TEXT: Rgb565 = Rgb565::new(18, 36, 18);
-
-/// Semi-transparent overlay (dark)
-const COLOR_OVERLAY: Rgb565 = Rgb565::new(5, 10, 5);
-
-// ---------------------------------------------------------------------------
-// Default sensor assignment
-// ---------------------------------------------------------------------------
-
+/// Sensors shown on the home page in default order
 const DEFAULT_SENSORS: [SensorType; 5] = [
     SensorType::Temperature,
     SensorType::Humidity,
@@ -159,14 +104,27 @@ const DEFAULT_SENSORS: [SensorType; 5] = [
     SensorType::Pressure,
 ];
 
-// ---------------------------------------------------------------------------
-// SensorRow
-// ---------------------------------------------------------------------------
+/// The value and unit a sensor shows, converted to the user's units.
+fn shown_reading(
+    sensor: SensorType,
+    value: Option<f32>,
+    temperature_unit: TemperatureUnit,
+) -> (Option<f32>, &'static str) {
+    if sensor == SensorType::Temperature {
+        (
+            value.map(|celsius| temperature_unit.convert(celsius)),
+            temperature_unit.unit_label(),
+        )
+    } else {
+        (value, sensor.unit())
+    }
+}
 
-/// A single sensor row in the priority-sorted list.
+/// A single sensor row on the home page.
 struct SensorRow {
     sensor: SensorType,
     quality: QualityLevel,
+    /// `None` until the first reading and whenever the sensor is missing.
     latest_value: Option<f32>,
     dirty: bool,
 }
@@ -181,7 +139,7 @@ impl SensorRow {
         }
     }
 
-    /// Record the latest reading; `None` means the sensor is missing.
+    /// Record the latest reading; `None` marks the sensor as missing.
     fn update_value(&mut self, value: Option<f32>) {
         let new_quality = value.map_or(self.quality, |v| QualityLevel::assess(self.sensor, v));
         if new_quality != self.quality || self.latest_value != value {
@@ -191,8 +149,7 @@ impl SensorRow {
         self.latest_value = value;
     }
 
-    /// Position in the worst-first list: by quality, rows without a reading
-    /// after every row that has one.
+    /// Worst readings first; rows with no reading sort last.
     fn sort_key(&self) -> u8 {
         match self.latest_value {
             Some(_) => self.quality.sort_key(),
@@ -200,7 +157,6 @@ impl SensorRow {
         }
     }
 
-    /// Map this sensor to its TrendPage PageId
     fn trend_page_id(&self) -> PageId {
         match self.sensor {
             SensorType::Temperature => PageId::TrendTemperature,
@@ -211,155 +167,81 @@ impl SensorRow {
         }
     }
 
-    /// Draw a quality bar (filled segments based on quality level)
-    fn draw_quality_bar<D: Canvas>(&self, display: &mut D, x: i32, y: i32) -> Result<(), D::Error> {
-        let filled_count = match self.quality {
-            QualityLevel::Bad => 1,
-            QualityLevel::Poor => 2,
-            QualityLevel::Good => 3,
-            QualityLevel::Excellent => 4,
-        };
-
-        for i in 0..QUALITY_BAR_SEGMENTS {
-            let seg_x = x + (i as u32 * (QUALITY_BAR_SEG_WIDTH + QUALITY_BAR_GAP)) as i32;
-            let color = if i < filled_count {
-                self.quality.foreground_color()
-            } else {
-                COLOR_MUTED_TEXT
-            };
-
-            Rectangle::new(
-                Point::new(seg_x, y),
-                Size::new(QUALITY_BAR_SEG_WIDTH, QUALITY_BAR_SEG_HEIGHT),
-            )
-            .into_styled(PrimitiveStyle::with_fill(color))
-            .draw(display)?;
-        }
-
-        Ok(())
-    }
-
-    /// Draw the row at the given bounds
-    ///
-    /// Narrow rows (round panels) leave out the quality bar and centre the
-    /// value.
+    /// Draw the row as a pill: mark and name on the left, reading on the right.
     fn draw<D: Canvas>(
         &self,
         display: &mut D,
+        look: &Look,
         bounds: Rectangle,
         temperature_unit: TemperatureUnit,
-        show_quality_bar: bool,
-    ) -> Result<(), D::Error> {
-        // Row background
-        RoundedRectangle::with_equal_corners(
-            bounds,
-            Size::new(PILL_CORNER_RADIUS, PILL_CORNER_RADIUS),
-        )
-        .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
-        .draw(display)?;
+    ) {
+        fill_rounded_rect(display, bounds, bounds.size.height / 2, COLOR_FOREGROUND);
 
-        let row_center_y = bounds.top_left.y + (bounds.size.height / 2) as i32 + 4;
-        let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
+        let fonts = look.type_scale;
+        let padding = look.px(ROW_PADDING_REF_PX) as i32;
+        let center_y = bounds.center().y;
+        let left = bounds.top_left.x + padding;
+        let right = bounds.top_left.x + bounds.size.width as i32 - padding;
 
-        // A missing reading has no quality: no alert icon, bar or label.
-        let has_reading = self.latest_value.is_some();
+        let icon = look.px(ROW_ICON_REF_PX).max(MIN_ICON_PX);
+        let icon_center = Point::new(left + icon as i32 / 2, center_y);
+        match self.latest_value {
+            Some(_) => draw_status_icon(display, self.quality, icon_center, icon),
+            None => fill_circle(display, icon_center, icon / 2, COLOR_STROKE),
+        }
 
-        // Alert indicator for Poor/Bad
-        let label_x = bounds.top_left.x + 10;
-        if has_reading && needs_attention(self.quality) {
-            // Poor or Bad — show alert triangle
-            let icon_center = Point::new(
-                label_x + (STATUS_ICON_SIZE_PX / 2) as i32,
-                bounds.center().y,
+        let (shown, unit) = shown_reading(self.sensor, self.latest_value, temperature_unit);
+        let mut text = heapless::String::<16>::new();
+        let _ = write_reading(&mut text, shown, self.sensor.log_precision());
+
+        let mut value_right = right;
+        if shown.is_some() {
+            let baseline = center_y + fonts.title.cap_height_px / 2;
+            let unit_width = fonts.caption.draw(
+                display,
+                unit,
+                Point::new(right, baseline),
+                (HAlign::Right, VAlign::Baseline),
+                LIGHT_GRAY,
             );
-            draw_status_icon(display, self.quality, icon_center)?;
+            value_right -= unit_width as i32 + look.px(ROW_UNIT_GAP_REF_PX) as i32;
         }
+        let value_color = if shown.is_some() { WHITE } else { LIGHT_GRAY };
+        let value_width = fonts.title.draw(
+            display,
+            &text,
+            Point::new(value_right, center_y),
+            RIGHT_MIDDLE,
+            value_color,
+        );
 
-        // Sensor label
-        let name_x = label_x + 14;
-        Text::with_alignment(
-            self.sensor.short_name(),
-            Point::new(name_x, row_center_y),
-            MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Value (large, centered), or the missing placeholder.
-        // Convert temperature to the user's preferred unit; other sensors pass through.
-        let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
-            (
-                self.latest_value.map(|val| temperature_unit.convert(val)),
-                temperature_unit.unit_label(),
-            )
+        let name_left = left + icon as i32 + look.px(ROW_ICON_GAP_REF_PX) as i32;
+        let name_room = value_right - value_width as i32 - name_left;
+        let name = if fonts.body.text_width(self.sensor.name()) as i32 <= name_room {
+            self.sensor.name()
         } else {
-            (self.latest_value, self.sensor.unit())
+            self.sensor.short_name()
         };
-
-        let mut buf = heapless::String::<16>::new();
-        let _ = write_reading(&mut buf, display_val, self.sensor.log_precision());
-        if has_reading {
-            let _ = write!(buf, " {}", unit_str);
-        }
-
-        let offset_x = if show_quality_bar {
-            VALUE_OFFSET_BESIDE_BAR_PX
-        } else {
-            0
-        };
-        let val_x = bounds.top_left.x + (bounds.size.width / 2) as i32 + offset_x;
-        Text::with_alignment(
-            &buf,
-            Point::new(val_x, row_center_y),
-            text_style,
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        if !has_reading {
-            return Ok(());
-        }
-
-        // Quality bar + label (right side)
-        let quality_total_width =
-            QUALITY_BAR_SEGMENTS as u32 * (QUALITY_BAR_SEG_WIDTH + QUALITY_BAR_GAP);
-        let right_x = bounds.top_left.x + bounds.size.width as i32 - 10;
-        let bar_x = right_x - quality_total_width as i32 - 30;
-        let bar_y = bounds.top_left.y + (bounds.size.height / 2) as i32
-            - (QUALITY_BAR_SEG_HEIGHT / 2) as i32;
-
-        if show_quality_bar {
-            self.draw_quality_bar(display, bar_x, bar_y)?;
-        }
-
-        // Quality text label
-        Text::with_alignment(
-            self.quality.short_label(),
-            Point::new(right_x, row_center_y),
-            MonoTextStyle::new(&FONT_6X10, self.quality.foreground_color()),
-            Alignment::Right,
-        )
-        .draw(display)?;
-
-        Ok(())
+        fonts.body.draw(
+            display,
+            name,
+            Point::new(name_left, center_y),
+            LEFT_MIDDLE,
+            LIGHT_GRAY,
+        );
     }
 }
 
-// ---------------------------------------------------------------------------
-// StatusBanner
-// ---------------------------------------------------------------------------
-
-/// Draws the overall status banner with color-coded background.
+/// Overall status shown above the list: the worst quality among sensors.
 struct StatusBanner {
     overall_quality: QualityLevel,
-    worst_sensor_name: &'static str,
     attention_count: u8,
-    /// Rows without a reading.
+    /// Sensors with no reading; they cannot count towards the status.
     missing_count: u8,
     dirty: bool,
 }
 
-/// Plural suffix for a count of sensors: "" for one, "s" otherwise.
+/// `""` for one, `"s"` otherwise.
 fn plural_s(count: u8) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
@@ -368,15 +250,23 @@ impl StatusBanner {
     fn new() -> Self {
         Self {
             overall_quality: QualityLevel::Good,
-            worst_sensor_name: "",
             attention_count: 0,
             missing_count: 0,
             dirty: true,
         }
     }
 
-    /// Second banner line: sensors needing attention first, then missing
-    /// ones, else "All sensors nominal".
+    /// The status in a word or two, short enough for the top of a round
+    /// panel.
+    fn headline(&self) -> &'static str {
+        match self.overall_quality {
+            QualityLevel::Excellent | QualityLevel::Good => "All good",
+            QualityLevel::Poor => "Heads up",
+            QualityLevel::Bad => "Critical",
+        }
+    }
+
+    /// Second line of the status, most urgent fact first.
     fn subtitle(&self) -> heapless::String<32> {
         let mut text = heapless::String::new();
         if self.attention_count > 0 {
@@ -400,110 +290,65 @@ impl StatusBanner {
         text
     }
 
+    /// Recompute status from the sensor rows.
     fn update(&mut self, rows: &[SensorRow], row_count: usize) {
         let qualities: heapless::Vec<QualityLevel, MAX_HOME_SENSORS> = rows[..row_count]
             .iter()
             .filter(|r| r.latest_value.is_some())
             .map(|r| r.quality)
             .collect();
-
         let new_quality = QualityLevel::worst(&qualities);
-        let new_count = qualities.iter().filter(|q| q.sort_key() <= 1).count() as u8;
-
-        // Find worst sensor name
-        let worst_name = rows[..row_count]
-            .iter()
-            .filter(|r| r.latest_value.is_some())
-            .min_by_key(|r| r.quality.sort_key())
-            .map(|r| r.sensor.short_name())
-            .unwrap_or("");
-
+        let new_count = qualities.iter().filter(|q| needs_attention(**q)).count() as u8;
         let new_missing = (row_count - qualities.len()) as u8;
 
         if new_quality != self.overall_quality
             || new_count != self.attention_count
             || new_missing != self.missing_count
-            || worst_name != self.worst_sensor_name
         {
             self.overall_quality = new_quality;
             self.attention_count = new_count;
             self.missing_count = new_missing;
-            self.worst_sensor_name = worst_name;
             self.dirty = true;
         }
     }
 
-    fn draw<D: Canvas>(&self, display: &mut D, bounds: Rectangle) -> Result<(), D::Error> {
-        // Banner background with quality color
-        RoundedRectangle::with_equal_corners(bounds, Size::new(CORNER_RADIUS, CORNER_RADIUS))
-            .into_styled(PrimitiveStyle::with_fill(
-                self.overall_quality.background_color(),
-            ))
-            .draw(display)?;
+    /// Draw the mark and headline as one centred group, the detail below.
+    fn draw<D: Canvas>(&self, display: &mut D, look: &Look) {
+        let fonts = look.type_scale;
+        let center_x = look.profile.center().x;
+        let headline = self.headline();
+        let color = self.overall_quality.foreground_color();
 
-        // Main status line: "(dot) ALL GOOD" or "(triangle) POOR - CO2"
-        let mut status_buf = heapless::String::<32>::new();
-        let _ = write!(status_buf, "{}", self.overall_quality.status_text());
+        let icon = (fonts.title.cap_height_px as u32).max(MIN_ICON_PX);
+        let gap = look.px(HEADLINE_ICON_GAP_REF_PX) as i32;
+        let text_width = fonts.title.text_width(headline) as i32;
+        let group_left = center_x - (icon as i32 + gap + text_width) / 2;
+        let headline_y = look.px(HEADLINE_CENTER_REF_PX) as i32;
 
-        if needs_attention(self.overall_quality) && !self.worst_sensor_name.is_empty() {
-            let _ = write!(status_buf, " - {}", self.worst_sensor_name);
-        }
-
-        let center_x = bounds.top_left.x + (bounds.size.width / 2) as i32;
-        let line1_y = bounds.top_left.y + 18;
-        self.draw_status_line(display, &status_buf, center_x, line1_y)?;
-
-        // Subtitle
-        let line2_y = line1_y + 16;
-        Text::with_alignment(
-            &self.subtitle(),
-            Point::new(center_x, line2_y),
-            MonoTextStyle::new(&FONT_6X10, COLOR_MUTED_TEXT),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        Ok(())
-    }
-
-    /// Draw the status icon followed by `text`, the pair centred on
-    /// `center_x`, the text sitting on `baseline_y`.
-    fn draw_status_line<D: Canvas>(
-        &self,
-        display: &mut D,
-        text: &str,
-        center_x: i32,
-        baseline_y: i32,
-    ) -> Result<(), D::Error> {
-        let icon_width = STATUS_ICON_SIZE_PX as i32 + STATUS_ICON_GAP_PX;
-        let text_width = text.chars().count() as i32 * BANNER_GLYPH_ADVANCE_PX;
-        let left = center_x - (icon_width + text_width) / 2;
-        let icon_center = Point::new(
-            left + (STATUS_ICON_SIZE_PX / 2) as i32,
-            baseline_y - (STATUS_ICON_SIZE_PX / 2) as i32 - CAPITALS_BASELINE_GAP_PX,
+        let icon_center = Point::new(group_left + icon as i32 / 2, headline_y);
+        draw_status_icon(display, self.overall_quality, icon_center, icon);
+        fonts.title.draw(
+            display,
+            headline,
+            Point::new(group_left + icon as i32 + gap, headline_y),
+            LEFT_MIDDLE,
+            color,
         );
-        draw_status_icon(display, self.overall_quality, icon_center)?;
-        Text::with_alignment(
-            text,
-            Point::new(left + icon_width, baseline_y),
-            MonoTextStyle::new(&FONT_6X10, self.overall_quality.foreground_color()),
-            Alignment::Left,
-        )
-        .draw(display)?;
-        Ok(())
+
+        let detail = Point::new(center_x, look.px(DETAIL_CENTER_REF_PX) as i32);
+        fonts
+            .caption
+            .draw(display, &self.subtitle(), detail, CENTERED, LIGHT_GRAY);
     }
 }
 
-// ---------------------------------------------------------------------------
-// AlertOverlay
-// ---------------------------------------------------------------------------
-
-/// Modal overlay shown when a sensor reaches Bad quality.
+/// Full-page alert for Bad quality sensors.
 struct AlertOverlay {
     active: bool,
     sensor: SensorType,
     value: f32,
     quality: QualityLevel,
+    /// Timestamp of the last dismissal per sensor index (0 = never dismissed)
     cooldowns: [u64; MAX_HOME_SENSORS],
 }
 
@@ -518,30 +363,23 @@ impl AlertOverlay {
         }
     }
 
-    /// Compute the dismiss button bounds dynamically from the page bounds
-    fn dismiss_bounds(page_bounds: Rectangle) -> Rectangle {
-        let box_x = page_bounds.top_left.x
-            + (page_bounds.size.width.saturating_sub(ALERT_BOX_WIDTH) / 2) as i32;
-        let box_y = page_bounds.top_left.y
-            + (page_bounds.size.height.saturating_sub(ALERT_BOX_HEIGHT) / 2) as i32;
-
-        let btn_x = box_x + (ALERT_BOX_WIDTH / 2) as i32 - (ALERT_BTN_WIDTH / 2) as i32;
-        let btn_y = box_y + ALERT_BOX_HEIGHT as i32
-            - ALERT_BTN_HEIGHT as i32
-            - ALERT_BTN_BOTTOM_MARGIN as i32;
-
-        Rectangle::new(
-            Point::new(btn_x, btn_y),
-            Size::new(ALERT_BTN_WIDTH, ALERT_BTN_HEIGHT),
+    /// The area that dismisses the alert when touched.
+    fn dismiss_bounds(look: &Look) -> Rectangle {
+        let center = look.profile.center() + Point::new(0, look.offset(ALERT_BUTTON_OFFSET_REF_PX));
+        Rectangle::with_center(
+            center,
+            Size::new(
+                look.px(ALERT_BUTTON_WIDTH_REF_PX),
+                look.px(ALERT_BUTTON_HEIGHT_REF_PX),
+            ),
         )
     }
 
-    /// Check if an alert should be triggered for a sensor
+    /// Check sensor rows for Bad quality and trigger an alert if not in cooldown.
     fn check_trigger(&mut self, rows: &[SensorRow], row_count: usize, timestamp: u64) {
         if self.active {
             return;
         }
-
         for row in &rows[..row_count] {
             if row.quality == QualityLevel::Bad
                 && let Some(val) = row.latest_value
@@ -560,7 +398,6 @@ impl AlertOverlay {
         }
     }
 
-    /// Dismiss the current alert
     fn dismiss(&mut self, timestamp: u64) {
         if self.active {
             let idx = self.sensor.index();
@@ -571,195 +408,181 @@ impl AlertOverlay {
         }
     }
 
+    /// Replace the page with the alert card.
     fn draw<D: Canvas>(
         &self,
         display: &mut D,
-        page_bounds: Rectangle,
+        look: &Look,
         temperature_unit: TemperatureUnit,
     ) -> Result<(), D::Error> {
-        if !self.active {
-            return Ok(());
-        }
+        display.clear(COLOR_BACKGROUND)?;
+        let fonts = look.type_scale;
+        let center = look.profile.center();
+        let color = self.quality.foreground_color();
 
-        // Semi-transparent overlay (draw a dark rectangle over the whole page)
-        page_bounds
-            .into_styled(PrimitiveStyle::with_fill(COLOR_OVERLAY))
-            .draw(display)?;
-
-        // Alert box centered on screen
-        let box_x = page_bounds.top_left.x
-            + (page_bounds.size.width.saturating_sub(ALERT_BOX_WIDTH) / 2) as i32;
-        let box_y = page_bounds.top_left.y
-            + (page_bounds.size.height.saturating_sub(ALERT_BOX_HEIGHT) / 2) as i32;
-
-        let alert_rect = Rectangle::new(
-            Point::new(box_x, box_y),
-            Size::new(ALERT_BOX_WIDTH, ALERT_BOX_HEIGHT),
+        let card = Rectangle::with_center(
+            center,
+            Size::new(look.px(ALERT_WIDTH_REF_PX), look.px(ALERT_HEIGHT_REF_PX)),
+        );
+        fill_rounded_rect(
+            display,
+            card,
+            look.px(ALERT_CORNER_REF_PX),
+            self.quality.background_color(),
         );
 
-        // Alert box background
-        RoundedRectangle::with_equal_corners(alert_rect, Size::new(CORNER_RADIUS, CORNER_RADIUS))
-            .into_styled(
-                PrimitiveStyleBuilder::new()
-                    .fill_color(self.quality.background_color())
-                    .stroke_color(self.quality.foreground_color())
-                    .stroke_width(2)
-                    .build(),
-            )
-            .draw(display)?;
+        let mut title = heapless::String::<32>::new();
+        let _ = write!(title, "{} is critical", self.sensor.name());
+        let title_at = center + Point::new(0, look.offset(ALERT_TITLE_OFFSET_REF_PX));
+        fonts
+            .strong
+            .draw(display, &title, title_at, CENTERED, color);
 
-        let center_x = box_x + (ALERT_BOX_WIDTH / 2) as i32;
+        let (shown, unit) = shown_reading(self.sensor, Some(self.value), temperature_unit);
+        let mut value = heapless::String::<16>::new();
+        let _ = write_reading(&mut value, shown, self.sensor.log_precision());
+        let gap = look.px(ROW_UNIT_GAP_REF_PX) as i32;
+        let value_width = fonts.value.text_width(&value) as i32;
+        let unit_width = fonts.body.text_width(unit) as i32;
+        let value_left = center.x - (value_width + gap + unit_width) / 2;
+        let baseline =
+            center.y + look.offset(ALERT_VALUE_OFFSET_REF_PX) + fonts.value.cap_height_px / 2;
+        let on_baseline = (HAlign::Left, VAlign::Baseline);
+        fonts.value.draw(
+            display,
+            &value,
+            Point::new(value_left, baseline),
+            on_baseline,
+            WHITE,
+        );
+        fonts.body.draw(
+            display,
+            unit,
+            Point::new(value_left + value_width + gap, baseline),
+            on_baseline,
+            LIGHT_GRAY,
+        );
 
-        // Title: "! CO2 LEVEL HIGH"
-        let mut title_buf = heapless::String::<32>::new();
-        let _ = write!(title_buf, "! {} LEVEL HIGH", self.sensor.short_name());
-        Text::with_alignment(
-            &title_buf,
-            Point::new(center_x, box_y + 30),
-            MonoTextStyle::new(&FONT_6X10, self.quality.foreground_color()),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        // Value — convert temperature to user's preferred unit
-        let (display_val, unit_str) = if self.sensor == SensorType::Temperature {
-            (
-                temperature_unit.convert(self.value),
-                temperature_unit.unit_label(),
-            )
-        } else {
-            (self.value, self.sensor.unit())
-        };
-
-        let mut val_buf = heapless::String::<16>::new();
-        let _ = write_reading(&mut val_buf, Some(display_val), self.sensor.log_precision());
-        let _ = write!(val_buf, " {}", unit_str);
-        Text::with_alignment(
-            &val_buf,
-            Point::new(center_x, box_y + 58),
-            MonoTextStyle::new(&FONT_10X20, WHITE),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        // Dismiss button
-        let btn_rect = Self::dismiss_bounds(page_bounds);
-
-        RoundedRectangle::with_equal_corners(
-            btn_rect,
-            Size::new(PILL_CORNER_RADIUS, PILL_CORNER_RADIUS),
-        )
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .fill_color(COLOR_FOREGROUND)
-                .stroke_color(self.quality.foreground_color())
-                .stroke_width(1)
-                .build(),
-        )
-        .draw(display)?;
-
-        Text::with_alignment(
-            "DISMISS",
-            Point::new(
-                btn_rect.top_left.x + (ALERT_BTN_WIDTH / 2) as i32,
-                btn_rect.top_left.y + 16,
-            ),
-            MonoTextStyle::new(&FONT_6X10, WHITE),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
+        let target = Self::dismiss_bounds(look);
+        let pill_height = look.px(ALERT_BUTTON_PILL_HEIGHT_REF_PX);
+        let pill =
+            Rectangle::with_center(target.center(), Size::new(target.size.width, pill_height));
+        fill_rounded_rect(display, pill, pill_height / 2, color);
+        fonts.strong.draw(
+            display,
+            ALERT_DISMISS_LABEL,
+            pill.center(),
+            CENTERED,
+            COLOR_BACKGROUND,
+        );
         Ok(())
     }
 }
 
-// ---------------------------------------------------------------------------
-// HomePage
-// ---------------------------------------------------------------------------
+/// Where the fixed parts of the page sit for one panel.
+struct HomeLayout {
+    list_viewport: Rectangle,
+    /// Area that opens settings when touched.
+    settings_zone: Rectangle,
+    /// Centre of the settings dots.
+    settings_dots: Point,
+}
 
-/// Minimum drag distance (in pixels) to distinguish scroll from tap
-const DRAG_THRESHOLD_PX: i32 = 8;
+impl HomeLayout {
+    fn new(look: &Look) -> Self {
+        let profile = look.profile;
+        let width = profile.width_px() as u32;
+        let height = profile.height_px() as i32;
+        let list_top = look.px(LIST_TOP_REF_PX) as i32;
 
-/// Home page showing status banner and priority-sorted sensor list.
+        if profile.is_round() {
+            let footer = look.px(ROUND_FOOTER_REF_PX) as i32;
+            let footer_top = height - footer;
+            return Self {
+                list_viewport: Rectangle::new(
+                    Point::new(0, list_top),
+                    Size::new(width, (footer_top - list_top).max(0) as u32),
+                ),
+                settings_zone: Rectangle::new(
+                    Point::new(0, footer_top),
+                    Size::new(width, footer as u32),
+                ),
+                settings_dots: Point::new(profile.center().x, footer_top + footer / 2),
+            };
+        }
+
+        let zone = look.px(RECT_SETTINGS_REF_PX);
+        let zone_left = width as i32 - zone as i32;
+        Self {
+            list_viewport: Rectangle::new(
+                Point::new(0, list_top),
+                Size::new(width, (height - list_top).max(0) as u32),
+            ),
+            settings_zone: Rectangle::new(
+                Point::new(zone_left, 0),
+                Size::new(zone, (list_top as u32).min(zone)),
+            ),
+            settings_dots: Point::new(
+                zone_left + zone as i32 * 2 / 3,
+                look.px(HEADLINE_CENTER_REF_PX) as i32,
+            ),
+        }
+    }
+}
+
+/// Home page displaying overall status and a scrollable sensor list.
 pub struct HomePage {
     bounds: Rectangle,
-    /// Set on round panels, which use the centred, chord-aware layout.
-    round: Option<RoundFrame>,
-    banner_bounds: Rectangle,
-    list_viewport: Rectangle,
+    look: Look,
+    layout: HomeLayout,
     banner: StatusBanner,
     rows: [SensorRow; MAX_HOME_SENSORS],
     row_count: usize,
+    /// Indices into `rows`, sorted worst-first
     sort_order: [usize; MAX_HOME_SENSORS],
     scroll: ScrollableContainer,
     alert: AlertOverlay,
-    settings_touch_bounds: Rectangle,
     last_timestamp: u64,
-    /// Current temperature display unit (updated via `ConfigChanged` events).
     temperature_unit: TemperatureUnit,
     dirty: bool,
-    /// Action deferred until Release (to distinguish taps from scrolls)
+    /// Action to fire on release if the touch stays a tap.
     pending_tap_action: Option<Action>,
-    /// Original press point for drag-distance calculation
     press_origin: Option<TouchPoint>,
-    /// Whether a drag exceeding the threshold has occurred since last press
     is_dragging: bool,
 }
 
 impl HomePage {
-    /// Create the page for the panel described by `profile`.
     pub fn new(profile: DisplayProfile) -> Self {
-        let bounds = profile.bounds();
-        let round = RoundFrame::new(profile);
-        let rows = [
-            SensorRow::new(DEFAULT_SENSORS[0]),
-            SensorRow::new(DEFAULT_SENSORS[1]),
-            SensorRow::new(DEFAULT_SENSORS[2]),
-            SensorRow::new(DEFAULT_SENSORS[3]),
-            SensorRow::new(DEFAULT_SENSORS[4]),
-            SensorRow::new(SensorType::Temperature), // unused slots
-            SensorRow::new(SensorType::Temperature),
-            SensorRow::new(SensorType::Temperature),
-        ];
+        let look = Look::new(profile);
+        let layout = HomeLayout::new(&look);
+        let row_count = DEFAULT_SENSORS.len();
+        let rows = core::array::from_fn(|index| {
+            // Slots past `row_count` are never shown.
+            SensorRow::new(
+                DEFAULT_SENSORS
+                    .get(index)
+                    .copied()
+                    .unwrap_or(SensorType::Temperature),
+            )
+        });
 
-        let settings_touch_bounds = match round {
-            Some(frame) => frame.footer_zone(),
-            None => Rectangle::new(
-                Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 - SETTINGS_TOUCH_WIDTH as i32,
-                    bounds.top_left.y,
-                ),
-                Size::new(SETTINGS_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-            ),
-        };
-
-        let row_count = 5;
-        let (banner_bounds, list_viewport) = match round {
-            Some(frame) => Self::round_sections(&frame),
-            None => (
-                Self::rect_banner_bounds(bounds),
-                Self::rect_list_viewport(bounds),
-            ),
-        };
-        let content_height = Self::content_height(list_viewport, row_count);
+        let viewport = layout.list_viewport;
         let scroll = ScrollableContainer::new(
-            list_viewport,
-            Size::new(list_viewport.size.width, content_height),
+            viewport,
+            Size::new(viewport.size.width, Self::content_height(&look, row_count)),
             ScrollDirection::Vertical,
         );
 
         Self {
-            bounds,
-            round,
-            banner_bounds,
-            list_viewport,
+            bounds: profile.bounds(),
+            look,
+            layout,
             banner: StatusBanner::new(),
             rows,
             row_count,
-            sort_order: [0, 1, 2, 3, 4, 5, 6, 7],
+            sort_order: core::array::from_fn(|index| index),
             scroll,
             alert: AlertOverlay::new(),
-            settings_touch_bounds,
             last_timestamp: 0,
             temperature_unit: TemperatureUnit::default(),
             dirty: true,
@@ -769,15 +592,11 @@ impl HomePage {
         }
     }
 
-    /// Kept for API compatibility.
     pub fn init(&mut self) {
         self.dirty = true;
     }
 
-    /// Initialize the page from the centralized sensor data store.
-    ///
-    /// Restores latest sensor values so rows, banner, and alert state
-    /// are populated immediately instead of waiting for the next sample.
+    /// Populate rows from the background data store's latest values.
     pub fn load_from_store(&mut self, store: &SensorDataStore) {
         if let Some(data) = store.latest() {
             self.last_timestamp = data.timestamp;
@@ -788,73 +607,31 @@ impl HomePage {
         }
     }
 
-    /// Banner below the header on rectangular panels.
-    fn rect_banner_bounds(bounds: Rectangle) -> Rectangle {
-        Rectangle::new(
-            Point::new(
-                bounds.top_left.x + LIST_PADDING_X as i32,
-                bounds.top_left.y + BANNER_Y_OFFSET as i32,
-            ),
-            Size::new(
-                bounds.size.width.saturating_sub(LIST_PADDING_X * 2),
-                BANNER_HEIGHT_PX,
-            ),
-        )
+    fn row_height(look: &Look) -> u32 {
+        look.px(ROW_HEIGHT_REF_PX)
     }
 
-    /// Banner and list viewport on round panels: the banner opens the
-    /// content area, and the list fills the full-width strip below it (rows
-    /// themselves are narrowed to the chord).
-    fn round_sections(frame: &RoundFrame) -> (Rectangle, Rectangle) {
-        let banner = frame.row(frame.content_top(), BANNER_HEIGHT_PX);
-        let list_top = frame.content_top() + (BANNER_HEIGHT_PX + ROW_GAP_PX) as i32;
-        (banner, frame.strip(list_top, frame.content_bottom()))
+    fn row_pitch(look: &Look) -> u32 {
+        Self::row_height(look) + look.px(ROW_GAP_REF_PX)
     }
 
-    /// Calculate the viewport rectangle for the scrollable sensor list
-    fn rect_list_viewport(bounds: Rectangle) -> Rectangle {
-        let x = bounds.top_left.x + LIST_PADDING_X as i32;
-        let y = bounds.top_left.y + LIST_Y_OFFSET as i32;
-        let width = bounds.size.width.saturating_sub(LIST_PADDING_X * 2);
-        let height = bounds.size.height.saturating_sub(LIST_Y_OFFSET);
-
-        Rectangle::new(Point::new(x, y), Size::new(width, height))
+    /// Height of the whole list, scrolled or not.
+    fn content_height(look: &Look, row_count: usize) -> u32 {
+        (row_count as u32 * Self::row_pitch(look)).saturating_sub(look.px(ROW_GAP_REF_PX))
     }
 
-    /// Height of each row: [`ROW_HEIGHT_PX`], stretched so the rows fill a
-    /// viewport tall enough to show all of them.
-    fn row_height(viewport: Rectangle, row_count: usize) -> u32 {
-        if row_count == 0 {
-            return ROW_HEIGHT_PX;
-        }
-        let gaps = (row_count as u32 - 1) * ROW_GAP_PX;
-        let stretched = viewport.size.height.saturating_sub(gaps) / row_count as u32;
-        stretched.max(ROW_HEIGHT_PX)
-    }
-
-    /// Calculate total content height for the given number of rows
-    fn content_height(viewport: Rectangle, row_count: usize) -> u32 {
-        if row_count == 0 {
-            return 0;
-        }
-        let row_height = Self::row_height(viewport, row_count);
-        (row_count as u32 * row_height) + ((row_count - 1) as u32 * ROW_GAP_PX)
-    }
-
-    /// Give every row its reading from `data`, missing ones included.
     fn update_rows(&mut self, data: &SensorData) {
         for row in &mut self.rows[..self.row_count] {
             row.update_value(row.sensor.value_from(data));
         }
     }
 
-    /// Recompute the sort order (worst quality first, missing readings last)
+    /// Recompute sort order: worst quality first, missing sensors last.
     fn recompute_sort_order(&mut self) {
         for i in 0..self.row_count {
             self.sort_order[i] = i;
         }
-
-        // Simple insertion sort (small N)
+        // Insertion sort: stable and the list is tiny.
         for i in 1..self.row_count {
             let mut j = i;
             while j > 0
@@ -867,112 +644,82 @@ impl HomePage {
         }
     }
 
-    /// Calculate the screen-space bounds for a row, accounting for scroll offset
+    /// Screen-space bounds of the row at `visual_index`, after scrolling.
+    ///
+    /// On a round panel the row is as wide as the glass at its height.
     fn row_screen_bounds(&self, visual_index: usize) -> Rectangle {
-        let viewport = self.list_viewport;
-        let scroll_y = self.scroll.scroll_offset().y;
-        let width = viewport.size.width;
-        let row_height = Self::row_height(viewport, self.row_count);
+        let look = &self.look;
+        let viewport = self.layout.list_viewport;
+        let height = Self::row_height(look);
+        let content_y = (visual_index as u32 * Self::row_pitch(look)) as i32;
+        let screen_y = viewport.top_left.y + content_y - self.scroll.scroll_offset().y;
 
-        let content_y = (visual_index as u32 * (row_height + ROW_GAP_PX)) as i32;
-        let screen_y = viewport.top_left.y + content_y - scroll_y;
-        if let Some(frame) = self.round {
-            return frame.row(screen_y, row_height);
+        if look.profile.is_round() {
+            let margin = look.px(ROUND_EDGE_MARGIN_REF_PX);
+            return look.profile.safe_band(screen_y, height, margin);
         }
-
+        let padding = look.px(RECT_PADDING_REF_PX);
         Rectangle::new(
-            Point::new(viewport.top_left.x, screen_y),
-            Size::new(width, row_height),
+            Point::new(viewport.top_left.x + padding as i32, screen_y),
+            Size::new(viewport.size.width.saturating_sub(2 * padding), height),
         )
     }
 
-    /// Check if a row at the given visual index is visible in the viewport
     fn is_row_visible(&self, visual_index: usize) -> bool {
-        let viewport = self.list_viewport;
-        let screen_bounds = self.row_screen_bounds(visual_index);
-
-        let row_top = screen_bounds.top_left.y;
-        let row_bottom = row_top + screen_bounds.size.height as i32;
-        let vp_top = viewport.top_left.y;
-        let vp_bottom = vp_top + viewport.size.height as i32;
-
-        row_bottom > vp_top && row_top < vp_bottom
+        let viewport = self.layout.list_viewport;
+        let row = self.row_screen_bounds(visual_index);
+        let row_top = row.top_left.y;
+        let row_bottom = row_top + row.size.height as i32;
+        let viewport_top = viewport.top_left.y;
+        let viewport_bottom = viewport_top + viewport.size.height as i32;
+        row_bottom > viewport_top && row_top < viewport_bottom
     }
 
-    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
-        let header_rect = Rectangle::new(
-            self.bounds.top_left,
-            Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
-        );
+    /// Scroll position: an arc on the bezel, or a bar on a flat edge.
+    fn draw_scroll_indicator<D: Canvas>(&self, display: &mut D) {
+        let Some((start, length)) = self.scroll.vertical_thumb() else {
+            return;
+        };
+        let look = &self.look;
+        let stroke = look.px(SCROLL_STROKE_REF_PX).max(MIN_SCROLL_STROKE_PX);
 
-        RoundedRectangle::with_equal_corners(header_rect, Size::new(CORNER_RADIUS, CORNER_RADIUS))
-            .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
-            .draw(display)?;
-
-        // Grid icon (4 small squares)
-        let grid_x = self.bounds.top_left.x + 12;
-        let grid_y = self.bounds.top_left.y + 10;
-        let sq = 6u32;
-        let gap: i32 = 2;
-        let sq_style = PrimitiveStyle::with_fill(COLOR_HEADER_TEXT);
-
-        for row in 0..2 {
-            for col in 0..2 {
-                Rectangle::new(
-                    Point::new(
-                        grid_x + col * (sq as i32 + gap),
-                        grid_y + row * (sq as i32 + gap),
-                    ),
-                    Size::new(sq, sq),
-                )
-                .into_styled(sq_style)
-                .draw(display)?;
-            }
+        if look.profile.is_round() {
+            let track = Arc {
+                center: look.profile.center(),
+                outer_radius_px: (look.profile.diameter_px() / 2)
+                    .saturating_sub(look.px(SCROLL_ARC_INSET_REF_PX)),
+                thickness_px: stroke,
+                start_decidegrees: SCROLL_ARC_START_DECIDEGREES,
+                sweep_decidegrees: SCROLL_ARC_SWEEP_DECIDEGREES,
+            };
+            let sweep = SCROLL_ARC_SWEEP_DECIDEGREES as f32;
+            let thumb = Arc {
+                start_decidegrees: SCROLL_ARC_START_DECIDEGREES + (sweep * start) as i32,
+                sweep_decidegrees: (sweep * length) as i32,
+                ..track
+            };
+            stroke_arc(display, &track, COLOR_STROKE);
+            stroke_arc(display, &thumb, LIGHT_GRAY);
+            return;
         }
 
-        // Title
-        Text::with_alignment(
-            PAGE_TITLE,
+        let viewport = self.layout.list_viewport;
+        let track_height = viewport.size.height as f32;
+        let thumb = Rectangle::new(
             Point::new(
-                self.bounds.top_left.x + 36,
-                self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32,
+                viewport.top_left.x + viewport.size.width as i32 - stroke as i32 - 1,
+                viewport.top_left.y + (track_height * start) as i32,
             ),
-            MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Settings gear icon (right side)
-        let gear_x = self.bounds.top_left.x + self.bounds.size.width as i32 - 24;
-        let gear_y = self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32;
-        Text::with_alignment(
-            SETTINGS_GLYPH,
-            Point::new(gear_x, gear_y),
-            MonoTextStyle::new(&FONT_10X20, COLOR_HEADER_TEXT),
-            Alignment::Center,
-        )
-        .draw(display)?;
-
-        Ok(())
+            Size::new(stroke, (track_height * length) as u32),
+        );
+        fill_rounded_rect(display, thumb, stroke / 2, COLOR_STROKE);
     }
 
-    /// Draw the vertical scrollbar when content exceeds viewport
-    fn draw_scrollbar<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
-        if !self.scroll.can_scroll_vertical() {
-            return Ok(());
-        }
-        if let Some(frame) = self.round {
-            return frame.draw_scroll_rim(display, &self.scroll);
-        }
-
-        // Delegate to the ScrollableContainer's draw which renders scrollbars
-        Drawable::draw(&self.scroll, display)
+    fn draw_settings_dots<D: Canvas>(&self, display: &mut D, color: Rgb565) {
+        let radius = self.look.px(MORE_DOT_RADIUS_REF_PX).max(MIN_DOT_RADIUS_PX);
+        draw_more_dots(display, self.layout.settings_dots, radius, color);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Page trait
-// ---------------------------------------------------------------------------
 
 impl Page for HomePage {
     fn id(&self) -> PageId {
@@ -988,55 +735,48 @@ impl Page for HomePage {
     }
 
     fn handle_touch(&mut self, event: TouchEvent) -> Option<Action> {
-        // If alert overlay is active, only handle dismiss
+        // While an alert shows, touch can only dismiss it.
         if self.alert.active {
-            if let TouchEvent::Press(point) = event {
-                let dismiss_rect = AlertOverlay::dismiss_bounds(self.bounds);
-                if dismiss_rect.contains(point.to_point()) {
-                    self.alert.dismiss(self.last_timestamp);
-                    self.dirty = true;
-                }
+            if let TouchEvent::Press(point) = event
+                && AlertOverlay::dismiss_bounds(&self.look).contains(point.to_point())
+            {
+                self.alert.dismiss(self.last_timestamp);
+                self.dirty = true;
             }
-            // Block all other touches while alert is shown
             return None;
         }
 
+        let viewport = self.layout.list_viewport;
         match event {
             TouchEvent::Press(point) => {
                 let pt = point.to_point();
 
-                // Settings gear — immediate action (not in scrollable area)
-                if self.settings_touch_bounds.contains(pt) {
+                // Settings navigates immediately; it is not scrollable.
+                if self.layout.settings_zone.contains(pt) {
                     return Some(Action::NavigateToPage(PageId::Settings));
                 }
 
-                // Reset drag tracking
                 self.pending_tap_action = None;
                 self.press_origin = Some(point);
                 self.is_dragging = false;
 
-                // Check if press is in the list viewport area
-                let viewport = self.list_viewport;
                 if viewport.contains(pt) {
-                    // Record which row was pressed (don't navigate yet)
-                    for visual_idx in 0..self.row_count {
-                        let screen_rect = self.row_screen_bounds(visual_idx);
-                        if screen_rect.contains(pt) && self.is_row_visible(visual_idx) {
-                            let data_idx = self.sort_order[visual_idx];
-                            self.pending_tap_action =
-                                Some(Action::NavigateToPage(self.rows[data_idx].trend_page_id()));
-                            break;
-                        }
-                    }
-
-                    // Start tracking drag for scrolling
+                    // A row tap is deferred until release so a drag can
+                    // still turn into a scroll.
+                    self.pending_tap_action = (0..self.row_count)
+                        .find(|index| {
+                            self.is_row_visible(*index)
+                                && self.row_screen_bounds(*index).contains(pt)
+                        })
+                        .map(|index| {
+                            let row = &self.rows[self.sort_order[index]];
+                            Action::NavigateToPage(row.trend_page_id())
+                        });
                     self.scroll.handle_touch(event);
                 }
-
                 None
             }
             TouchEvent::Drag(point) => {
-                // Check if drag exceeds threshold to distinguish from tap
                 if !self.is_dragging
                     && let Some(origin) = self.press_origin
                 {
@@ -1048,7 +788,6 @@ impl Page for HomePage {
                     }
                 }
 
-                let viewport = self.list_viewport;
                 if viewport.contains(point.to_point()) || self.scroll.scroll_offset().y != 0 {
                     self.scroll.handle_touch(event);
                     self.dirty = true;
@@ -1058,17 +797,15 @@ impl Page for HomePage {
             TouchEvent::Release(_) => {
                 self.scroll.handle_touch(event);
 
-                // If no significant drag occurred, fire the pending tap action
-                let action = if !self.is_dragging {
-                    self.pending_tap_action.take()
-                } else {
+                let action = if self.is_dragging {
                     None
+                } else {
+                    self.pending_tap_action.take()
                 };
 
                 self.pending_tap_action = None;
                 self.press_origin = None;
                 self.is_dragging = false;
-
                 action
             }
         }
@@ -1085,13 +822,6 @@ impl Page for HomePage {
                 self.banner.update(&self.rows, self.row_count);
                 self.alert
                     .check_trigger(&self.rows, self.row_count, data.timestamp);
-
-                // Update scroll content size in case row_count changed
-                let viewport = self.list_viewport;
-                let content_height = Self::content_height(viewport, self.row_count);
-                self.scroll
-                    .set_content_size(Size::new(viewport.size.width, content_height));
-
                 self.dirty = true;
                 true
             }
@@ -1108,75 +838,29 @@ impl Page for HomePage {
     }
 
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
-        Drawable::draw(self, display)
-    }
-
-    fn bounds(&self) -> Rectangle {
-        Drawable::bounds(self)
-    }
-
-    fn is_dirty(&self) -> bool {
-        Drawable::is_dirty(self)
-    }
-
-    fn mark_clean(&mut self) {
-        Drawable::mark_clean(self)
-    }
-
-    fn mark_dirty(&mut self) {
-        Drawable::mark_dirty(self)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Drawable
-// ---------------------------------------------------------------------------
-
-impl Drawable for HomePage {
-    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
-        if !self.dirty {
-            return Ok(());
+        if self.alert.active {
+            return self.alert.draw(display, &self.look, self.temperature_unit);
         }
 
-        match self.round {
-            Some(frame) => {
-                frame.draw_background(display)?;
-                frame.draw_title(display, PAGE_TITLE, false, COLOR_HEADER_TEXT)?;
-                frame.draw_footer_label(display, SETTINGS_GLYPH, COLOR_HEADER_TEXT)?;
-            }
-            None => {
-                display.clear(COLOR_BACKGROUND)?;
-                self.draw_header(display)?;
-            }
-        }
+        display.clear(COLOR_BACKGROUND)?;
+        self.banner.draw(display, &self.look);
+        self.draw_settings_dots(display, LIGHT_GRAY);
 
-        // Status banner
-        self.banner.draw(display, self.banner_bounds)?;
-
-        // Sensor rows (sorted, with scroll offset, clipped to viewport)
-        let mut list_area = Clip::new(display, self.list_viewport);
-        for visual_idx in 0..self.row_count {
-            if !self.is_row_visible(visual_idx) {
+        let mut list_area = Clip::new(display, self.layout.list_viewport);
+        for visual_index in 0..self.row_count {
+            if !self.is_row_visible(visual_index) {
                 continue;
             }
-            let data_idx = self.sort_order[visual_idx];
-            let row_rect = self.row_screen_bounds(visual_idx);
-            let show_quality_bar = self.round.is_none();
-            self.rows[data_idx].draw(
+            let row = &self.rows[self.sort_order[visual_index]];
+            row.draw(
                 &mut list_area,
-                row_rect,
+                &self.look,
+                self.row_screen_bounds(visual_index),
                 self.temperature_unit,
-                show_quality_bar,
-            )?;
+            );
         }
 
-        // Scrollbar indicator
-        self.draw_scrollbar(display)?;
-
-        // Alert overlay (drawn last, on top)
-        self.alert
-            .draw(display, self.bounds, self.temperature_unit)?;
-
+        self.draw_scroll_indicator(display);
         Ok(())
     }
 
@@ -1214,18 +898,28 @@ impl Drawable for HomePage {
 mod tests {
     use super::*;
 
-    /// A CO2 level well inside the Bad band.
+    /// CO2 concentration high enough to be assessed as [`QualityLevel::Bad`].
     const BAD_CO2_PPM: f32 = 3_000.0;
 
-    fn reading_with_co2(co2: Option<f32>) -> PageEvent {
+    const PROFILES: [DisplayProfile; 3] = [
+        DisplayProfile::ROUND_466,
+        DisplayProfile::ROUND_240,
+        DisplayProfile::rectangular(320, 240),
+    ];
+
+    fn reading_at(co2: Option<f32>, timestamp: u64) -> PageEvent {
         PageEvent::SensorUpdate(SensorData {
             temperature: Some(21.0),
             humidity: Some(45.0),
             co2,
             lux: Some(300.0),
             pressure: Some(1013.0),
-            timestamp: 0,
+            timestamp,
         })
+    }
+
+    fn reading_with_co2(co2: Option<f32>) -> PageEvent {
+        reading_at(co2, 0)
     }
 
     fn co2_row(page: &HomePage) -> &SensorRow {
@@ -1235,9 +929,17 @@ mod tests {
             .expect("the list shows CO2")
     }
 
+    fn touch(point: Point) -> TouchPoint {
+        TouchPoint {
+            x: point.x as u16,
+            y: point.y as u16,
+        }
+    }
+
     #[test]
     fn a_missing_reading_clears_the_row_and_a_recovered_one_restores_it() {
         let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+
         page.on_event(&reading_with_co2(Some(600.0)));
         assert_eq!(co2_row(&page).latest_value, Some(600.0));
 
@@ -1251,6 +953,8 @@ mod tests {
     #[test]
     fn a_missing_row_sorts_after_rows_with_readings() {
         let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+
+        // The last quality CO2 had was Bad, which would otherwise sort first.
         page.on_event(&reading_with_co2(Some(BAD_CO2_PPM)));
         page.on_event(&reading_with_co2(None));
 
@@ -1261,10 +965,117 @@ mod tests {
     #[test]
     fn the_banner_reports_a_missing_sensor_instead_of_nominal() {
         let mut page = HomePage::new(DisplayProfile::rectangular(320, 240));
+
         page.on_event(&reading_with_co2(None));
         assert_eq!(page.banner.subtitle().as_str(), "1 sensor missing");
 
         page.on_event(&reading_with_co2(Some(600.0)));
         assert_eq!(page.banner.subtitle().as_str(), "All sensors nominal");
+    }
+
+    #[test]
+    fn the_headline_follows_the_worst_reading() {
+        let mut page = HomePage::new(DisplayProfile::ROUND_466);
+        page.on_event(&reading_with_co2(Some(600.0)));
+        assert_eq!(page.banner.headline(), "All good");
+
+        page.on_event(&reading_at(Some(BAD_CO2_PPM), ALERT_COOLDOWN_SECS));
+        assert_eq!(page.banner.headline(), "Critical");
+        assert_eq!(page.banner.subtitle().as_str(), "1 sensor needs attention");
+    }
+
+    #[test]
+    fn rows_stay_on_the_glass_and_clear_the_status_and_settings() {
+        for profile in PROFILES {
+            let page = HomePage::new(profile);
+            let viewport = page.layout.list_viewport;
+            assert!(
+                viewport
+                    .intersection(&page.layout.settings_zone)
+                    .is_zero_sized()
+            );
+
+            for index in 0..page.row_count {
+                let row = page.row_screen_bounds(index);
+                let visible = row.intersection(&viewport);
+                let Some(bottom_right) = visible.bottom_right() else {
+                    continue;
+                };
+                for corner in [
+                    visible.top_left,
+                    Point::new(bottom_right.x, visible.top_left.y),
+                    Point::new(visible.top_left.x, bottom_right.y),
+                    bottom_right,
+                ] {
+                    assert!(profile.is_visible(corner), "{profile:?} row {index}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tap_on_a_row_opens_its_trend_on_release() {
+        for profile in PROFILES {
+            let mut page = HomePage::new(profile);
+            page.on_event(&reading_with_co2(Some(600.0)));
+            let first = page.rows[page.sort_order[0]].trend_page_id();
+            let point = touch(page.row_screen_bounds(0).center());
+
+            assert_eq!(page.handle_touch(TouchEvent::Press(point)), None);
+            assert_eq!(
+                page.handle_touch(TouchEvent::Release(point)),
+                Some(Action::NavigateToPage(first))
+            );
+        }
+    }
+
+    #[test]
+    fn dragging_the_list_scrolls_instead_of_opening_a_trend() {
+        let mut page = HomePage::new(DisplayProfile::ROUND_466);
+        page.on_event(&reading_with_co2(Some(600.0)));
+        let start = page.row_screen_bounds(1).center();
+        let end = start - Point::new(0, 4 * DRAG_THRESHOLD_PX);
+
+        page.handle_touch(TouchEvent::Press(touch(start)));
+        page.handle_touch(TouchEvent::Drag(touch(end)));
+        assert_eq!(page.handle_touch(TouchEvent::Release(touch(end))), None);
+        assert!(page.scroll.scroll_offset().y > 0);
+    }
+
+    #[test]
+    fn the_settings_dots_open_settings() {
+        for profile in PROFILES {
+            let mut page = HomePage::new(profile);
+            let dots = touch(page.layout.settings_dots);
+            assert_eq!(
+                page.handle_touch(TouchEvent::Press(dots)),
+                Some(Action::NavigateToPage(PageId::Settings))
+            );
+        }
+    }
+
+    #[test]
+    fn a_critical_reading_raises_an_alert_that_dismisses_with_a_cooldown() {
+        let mut page = HomePage::new(DisplayProfile::ROUND_466);
+        page.on_event(&reading_at(Some(BAD_CO2_PPM), ALERT_COOLDOWN_SECS));
+        assert!(page.alert.active);
+
+        let button = touch(AlertOverlay::dismiss_bounds(&page.look).center());
+        assert_eq!(page.handle_touch(TouchEvent::Press(button)), None);
+        assert!(!page.alert.active);
+
+        page.on_event(&reading_at(Some(BAD_CO2_PPM), ALERT_COOLDOWN_SECS + 1));
+        assert!(!page.alert.active, "still cooling down");
+
+        page.on_event(&reading_at(Some(BAD_CO2_PPM), 2 * ALERT_COOLDOWN_SECS));
+        assert!(page.alert.active);
+    }
+
+    #[test]
+    fn the_dismiss_target_is_finger_sized_on_the_amoled() {
+        /// 9 mm on the 466 px, 36.35 mm panel.
+        const MIN_TOUCH_PX: u32 = 116;
+        let target = AlertOverlay::dismiss_bounds(&Look::new(DisplayProfile::ROUND_466));
+        assert!(target.size.width >= MIN_TOUCH_PX && target.size.height >= MIN_TOUCH_PX);
     }
 }
