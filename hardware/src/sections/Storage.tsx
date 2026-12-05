@@ -1,7 +1,7 @@
 import { TF_01A } from "../../imports/TF_01A"
 import { P } from "../placement"
 
-/** microSD socket in SPI mode, sharing the display SPI bus with its own chip select. */
+/** microSD socket in SPI mode, on its own SPI bus. */
 export const Storage = () => (
   <>
     <TF_01A
@@ -13,9 +13,9 @@ export const Storage = () => (
         GND2: "net.GND",
         GND3: "net.GND",
         GND4: "net.GND",
-        CLK_SCLK: "net.SPI_SCK",
-        CMD_DI: "net.SPI_MOSI",
-        DAT0_D0: "net.SPI_MISO",
+        CLK_SCLK: "net.SD_SCK",
+        CMD_DI: "net.SD_MOSI",
+        DAT0_D0: "net.SD_MISO",
         CDDAT3_CS: "net.SD_CS",
       }}
     />

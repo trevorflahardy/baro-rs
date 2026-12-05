@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn divider_scales_back_to_cell_voltage() {
-        // Rev A board: 100k / 100k, so the pin sees half the cell voltage.
+        // 100k / 100k: the pin sees half the cell voltage.
         let status = BatteryStatus::from_divider_millivolts(1_915, 100_000, 100_000)
             .expect("3.83 V is a plausible cell voltage");
         assert_eq!(status.millivolts, 3_830);

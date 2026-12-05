@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 
-const BOARD_PATH = "out/baro-rev-a.kicad_pcb"
+const BOARD_PATH = "out/baro-main-board.kicad_pcb"
 const REPORT_PATH = "out/kicad-drc.json"
 const MAC_KICAD_CLI = "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
 /** JLCPCB 2-layer minimum copper spacing. The router targets 0.2 mm but can pack a via pair tighter. */

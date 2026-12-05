@@ -43,8 +43,6 @@ jobs:
         action:
           - name: Build (Waveshare AMOLED 1.43)
             target: fw-release BOARD=amoled-143
-          - name: Build (rev A)
-            target: fw-release BOARD=rev-a
           - name: Clippy
             target: fw-clippy-boards
     steps:

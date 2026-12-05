@@ -15,10 +15,9 @@
 //! | Feature            | Board                                       |
 //! |--------------------|---------------------------------------------|
 //! | `board-amoled-143` | Waveshare ESP32-S3-Touch-AMOLED-1.43        |
-//! | `board-rev-a`      | rev A main board (`hardware/`)              |
 //!
-//! Exactly one is enabled; `make` picks the Waveshare board unless
-//! `BOARD=rev-a` is given.
+//! Exactly one is enabled; `make` picks it through `BOARD`. The main board in
+//! `hardware/` gets its own module here once it carries a display.
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -32,19 +31,13 @@ use crate::drivers::max98357a::Max98357a;
 
 mod battery;
 
-#[cfg(feature = "board-rev-a")]
-mod rev_a;
 #[cfg(feature = "board-amoled-143")]
 mod waveshare_amoled_143;
 
-#[cfg(not(any(feature = "board-amoled-143", feature = "board-rev-a")))]
-compile_error!("select a board: `make fw BOARD=amoled-143` or `make fw BOARD=rev-a`");
-#[cfg(all(feature = "board-amoled-143", feature = "board-rev-a"))]
-compile_error!("enable only one board feature");
+#[cfg(not(feature = "board-amoled-143"))]
+compile_error!("select a board: `make fw BOARD=amoled-143`");
 
 pub use battery::BatteryGauge;
-#[cfg(feature = "board-rev-a")]
-pub use rev_a::*;
 #[cfg(feature = "board-amoled-143")]
 pub use waveshare_amoled_143::*;
 
@@ -86,7 +79,7 @@ pub enum BoardError {
 pub struct Board {
     /// Panel driver; matches [`DISPLAY_PROFILE`].
     pub display: Display,
-    /// SD card on the shared SPI bus.
+    /// SD card on the board's SPI bus.
     pub sd_card: embedded_sdmmc::SdCard<SdCardSpi, Delay>,
     /// Card capacity in bytes, or 0 when no usable card is inserted.
     pub sd_card_size_bytes: u64,

@@ -1,6 +1,8 @@
 /**
- * Single source of truth for the ESP32-S3 GPIO assignment on the rev A board.
- * Firmware pin constants must match this table.
+ * Single source of truth for the ESP32-S3 GPIO assignment on the main board.
+ * It is the same assignment the firmware uses on the Waveshare
+ * ESP32-S3-Touch-AMOLED-1.43 (`crates/baro-firmware/src/board/waveshare_amoled_143.rs`),
+ * so one firmware pin map serves both boards. Change both together.
  *
  * Avoided on purpose:
  *  - GPIO0, 3, 45, 46: boot strapping pins (GPIO0 is the BOOT button only).
@@ -9,25 +11,61 @@
  */
 export const GPIO = {
   BAT_SENSE: 4,
-  TOUCH_INT: 2,
-  TOUCH_RST: 1,
-  I2C_SDA: 8,
-  I2C_SCL: 9,
-  LCD_CS: 10,
-  SPI_MOSI: 11,
-  SPI_SCK: 12,
-  SPI_MISO: 13,
-  SD_CS: 14,
-  LCD_DC: 15,
-  LCD_RST: 16,
-  LCD_BL: 17,
+  /** MAX98357A SD_MODE: low = amplifier shut down. */
+  AMP_SD: 6,
+  /** QMI8658A INT1 (wake-on-motion). */
+  IMU_INT: 8,
+  I2S_BCLK: 16,
+  I2S_LRCLK: 17,
+  /** I2S data from the ESP32 into the amplifier's DIN. */
+  I2S_DIN: 18,
   USB_DM: 19,
   USB_DP: 20,
+  /** microSD on its own SPI bus. */
+  SD_CS: 38,
+  SD_MOSI: 39,
+  SD_MISO: 40,
+  SD_SCK: 41,
+  I2C_SDA: 47,
+  I2C_SCL: 48,
+} as const
+
+/**
+ * RESERVED for the 1.43" 466x466 QSPI AMOLED and its touch controller.
+ *
+ * These module pads are left unconnected: the board carries no display
+ * connector. Nothing else may use them. They are deliberately not part of
+ * `GPIO`, so no net is created for them. The connector is added once a bare
+ * panel has been bought and lit on the bench.
+ *
+ * Confirm on that panel first (details and the candidate panel's datasheet
+ * facts are in `sections/Display.tsx`):
+ *  - the controller IC is a CO5300;
+ *  - FPC pin count and pinout, from the panel's own datasheet;
+ *  - the touch controller IC and its INT and RST pins;
+ *  - the supply rails and any enable pin.
+ */
+export const RESERVED_GPIO = {
+  /** Touch controller interrupt. */
+  TOUCH_INT: 7,
+  /** QSPI chip select. */
+  LCD_CS: 9,
+  /** QSPI clock. */
+  LCD_CLK: 10,
+  /** QSPI data 0..3. */
+  LCD_D0: 11,
+  LCD_D1: 12,
+  LCD_D2: 13,
+  LCD_D3: 14,
+  /** Panel reset. */
+  LCD_RST: 21,
+  /** Panel tearing-effect output. */
+  LCD_TE: 42,
 } as const
 
 export type SignalName = keyof typeof GPIO
 
-/** Maps module pin labels (e.g. "IO8") to nets (e.g. "net.I2C_SDA"). */
+/** Maps module pin labels (e.g. "IO47") to nets (e.g. "net.I2C_SDA"). */
 export const mcuSignalConnections = Object.fromEntries(
   Object.entries(GPIO).map(([signal, gpio]) => [`IO${gpio}`, `net.${signal}`]),
 ) as Record<string, string>

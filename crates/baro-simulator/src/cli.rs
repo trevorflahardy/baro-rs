@@ -14,7 +14,7 @@ Usage: baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
 
 Options:
   --profile <name>     Display to simulate (default: 320x240)
-                         round-240   240 px round GC9A01 (rev A board)
+                         round-240   240 px round panel
                          round-360   360 px round panel
                          round-<N>   any round panel, N px in diameter
                          <W>x<H>     any rectangular panel, e.g. 480x320

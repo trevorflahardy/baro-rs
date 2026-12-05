@@ -60,10 +60,8 @@ smoltcp = { version = "0.13.1", default-features = false, features = [
     "socket-udp",
 ] }
 
-critical-section = "1.2.0"
 static_cell = "2.1.1"
 embedded-hal = "1.0.0"
-mipidsi = { version = "0.10.0", optional = true }
 embedded-graphics = "0.8.2"
 embedded-hal-bus = { version = "0.3.0", features = ["async"] }
 
@@ -103,7 +101,6 @@ rtc-ds3231 = ["baro-core/rtc-ds3231"]
 
 # Target board: exactly one must be enabled (the Makefile's BOARD picks it).
 board-amoled-143 = []
-board-rev-a = ["dep:mipidsi"]
 
 [build-dependencies]
 dotenvy = "0.15"

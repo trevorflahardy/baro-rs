@@ -11,7 +11,7 @@
 //! ```text
 //! baro-simulator [--profile <name>] [--scale <n>] [--screenshots <dir>]
 //!
-//!   --profile round-240    240 px round GC9A01 (rev A board)
+//!   --profile round-240    240 px round panel
 //!   --profile round-360    360 px round panel
 //!   --profile round-<N>    any round panel
 //!   --profile <W>x<H>      any rectangular panel (default 320x240)

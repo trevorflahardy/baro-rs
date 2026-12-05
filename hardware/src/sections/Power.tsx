@@ -74,7 +74,9 @@ export const Power = () => (
     <capacitor name="C3" {...P.C3} capacitance="10uF" footprint="0603" connections={{ pin1: "net.VSYS", pin2: "net.GND" }} />
     <capacitor name="C4" {...P.C4} capacitance="10uF" footprint="0603" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
 
-    <resistor name="R6" {...P.R6} resistance="100k" footprint="0402" connections={{ pin1: "net.VBAT", pin2: "net.BAT_SENSE" }} />
+    {/* Battery sense: 200k / 100k puts a third of the cell voltage on BAT_SENSE,
+        the ratio the firmware's battery divider constant expects. */}
+    <resistor name="R6" {...P.R6} resistance="200k" footprint="0402" connections={{ pin1: "net.VBAT", pin2: "net.BAT_SENSE" }} />
     <resistor name="R7" {...P.R7} resistance="100k" footprint="0402" connections={{ pin1: "net.BAT_SENSE", pin2: "net.GND" }} />
     <capacitor name="C5" {...P.C5} capacitance="100nF" footprint="0402" connections={{ pin1: "net.BAT_SENSE", pin2: "net.GND" }} />
   </>

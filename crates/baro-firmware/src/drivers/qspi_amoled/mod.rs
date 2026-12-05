@@ -15,6 +15,20 @@
 //! The driver implements `DrawTarget` through `fill_contiguous` only. Drawing
 //! single pixels is refused: every caller goes through the PSRAM framebuffer,
 //! and the CO5300 cannot address a one-pixel window anyway.
+//!
+//! # Use on the main board (`hardware/`)
+//!
+//! The main board reserves the same GPIOs for a bare 1.43" 466x466 panel but
+//! carries no display connector (`hardware/src/sections/Display.tsx`). Before
+//! this driver serves that board, confirm on the panel in hand:
+//!
+//! - the controller answers the ID read as a CO5300 (or pin it, as
+//!   `AMOLED_CONTROLLER` does in the board module);
+//! - the column offset and the even-aligned window rule match this panel's
+//!   glass, not only the controller;
+//! - which supply rails need sequencing or an enable GPIO before reset is
+//!   released; this driver only toggles reset;
+//! - orientation and brightness range, by eye on the bench.
 
 mod commands;
 mod controller;

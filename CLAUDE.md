@@ -13,7 +13,7 @@ make fw-release      # Release build (LTO "fat", opt-level "s", single codegen u
 make fw-check        # Type-check
 make fw-clippy       # Lint (-D warnings)
 make run / run-release  # cargo run on device
-make fw BOARD=rev-a  # Any fw/run target for the rev A board (default BOARD=amoled-143)
+make fw BOARD=amoled-143  # BOARD picks the board feature; amoled-143 is the default and the only board
 
 # Simulator (desktop, SDL2)
 make sim             # PROFILE=round-240 (default) | round-466 | round-<N> | <W>x<H>
@@ -23,8 +23,8 @@ make sim-clippy
 make test            # Host unit tests: baro-core + baro-simulator
 
 # Cross-cutting
-make check-all       # Type-check firmware (both boards) + simulator
-make clippy-all      # Lint everything (both boards)
+make check-all       # Type-check firmware + simulator
+make clippy-all      # Lint everything
 make fmt             # cargo fmt --all
 make fmt-check       # cargo fmt --all -- --check
 
@@ -114,8 +114,8 @@ crates/baro-core/src/
 crates/baro-firmware/src/
 ├── bin/main.rs           # Embassy entry point; spawns long-lived tasks
 ├── app_state/            # sensors_state.rs (reads every sensor off the shared bus)
-├── board/                # mod.rs (shared types), battery.rs, waveshare_amoled_143.rs, rev_a.rs
-├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, cst816s.rs, max98357a.rs
+├── board/                # mod.rs (shared types), battery.rs, waveshare_amoled_143.rs
+├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, max98357a.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
 ├── ntp.rs                # NTP over UDP
@@ -178,7 +178,7 @@ Feature flags (all enabled by default):
 
 ### UI framework
 
-Custom component UI in `ui/`, drawn with `embedded-graphics`. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (the rev A 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
+Custom component UI in `ui/`, drawn with `embedded-graphics`. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (such as a 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
 
 - **Core** (`ui/core.rs`) — `Action`, `PageEvent`, `PageId`, `SensorData`, `TouchEvent`.
 - **Components** — `TextComponent`, `Button`, `Graph` (series/axis/grid/viewport/interpolation), `OptionSelector`.
@@ -218,13 +218,13 @@ The device is silent unless something matters; the voice is for rare character s
 ### Boards
 Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
 
-Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it.
+Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it. There is one board today.
 
 - **Waveshare ESP32-S3-Touch-AMOLED-1.43** (default; `board-amoled-143` feature / `BOARD=amoled-143`): ESP32-S3R8 + 16 MB flash, 466×466 round AMOLED over QSPI (GPIO9–14, reset GPIO21), FT3168 touch, QMI8658 IMU, PCF85063 RTC (unused; time comes from the DS3231), I²C on GPIO47/48, microSD on its own SPI bus (GPIO38–41), battery sense on GPIO4 through a 200k/100k divider.
   - **AMOLED controller** is an SH8601 or a CO5300 depending on production lot. `drivers/qspi_amoled` reads ID1 at boot (as Waveshare's examples do) and falls back to the CO5300; `AMOLED_CONTROLLER` in the board module can pin one. The CO5300 needs even-aligned windows (the framebuffer always flushes 2 px aligned regions) and a 6 px column offset.
   - The panel reset line also resets the touch controller, so touch is initialized after the display.
   - **Voice:** external MAX98357A breakout on the GPIO header: BCLK GPIO16, LRCLK GPIO17, DIN GPIO18, SD (shutdown) GPIO6; I2S0 on DMA_CH1.
-- **Rev A** (`board-rev-a` feature / `BOARD=rev-a`; `hardware/`, pin map mirrors `hardware/src/pins.ts` — change both together): ESP32-S3-WROOM-1-N16R8, GC9A01 240×240 round LCD, CST816S touch, I²C on GPIO8/9, SPI on GPIO11/12/13, battery sense on GPIO4 through a 100k/100k divider. No voice amplifier (`speaker: None`). LCD and microSD share one SPI peripheral; access must be serialized. Not yet run on real hardware.
+- **Main board** (`hardware/`, tscircuit): not a firmware target. It uses the Waveshare board's GPIO assignment (`hardware/src/pins.ts`; change both together) and carries the sensors, DS3231, QMI8658A, MAX98357A (supplied from VSYS), microSD and a 200k/100k battery divider. It has no display connector, so `BOARD_ORDERABLE` in `hardware/src/orderable.ts` is `false` and `make hw-release-gate` (first step of the hardware release workflow) fails. A firmware board module is added when the board carries a display.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
 - **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 

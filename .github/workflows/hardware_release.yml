@@ -1,6 +1,8 @@
 name: Hardware Release
 
-# Push a tag like `hw-rev-a.1` to publish a versioned fabrication bundle.
+# Push a tag like `hw-main-1` to publish a versioned fabrication bundle.
+# The first step refuses to release while hardware/src/orderable.ts says the
+# board is not orderable.
 on:
   push:
     tags:
@@ -26,6 +28,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: Refuse to release a board that is not orderable
+        run: make hw-release-gate
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:

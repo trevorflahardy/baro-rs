@@ -7,15 +7,13 @@
 ESP_TARGET  := xtensa-esp32s3-none-elf
 BUILD_STD   := -Z build-std=alloc,core
 
-# Target board: `amoled-143` (default, the Waveshare ESP32-S3-Touch-AMOLED-1.43)
-# or `rev-a` (the PCB in hardware/). Example: `make fw BOARD=rev-a`.
+# Target board. `amoled-143` (the Waveshare ESP32-S3-Touch-AMOLED-1.43) is the
+# only one; each further board adds a branch here and a cargo feature.
 BOARD       ?= amoled-143
 ifeq ($(BOARD),amoled-143)
 FW_FEATURES := --features board-amoled-143
-else ifeq ($(BOARD),rev-a)
-FW_FEATURES := --features board-rev-a
 else
-$(error Unknown BOARD "$(BOARD)"; use amoled-143 or rev-a)
+$(error Unknown BOARD "$(BOARD)"; use amoled-143)
 endif
 FW_ARGS     := --target $(ESP_TARGET) $(BUILD_STD) $(FW_FEATURES)
 
@@ -58,11 +56,9 @@ fw-clippy:    ## Lint firmware
 
 fw-check-boards:  ## Type-check firmware for every board
 	$(MAKE) fw-check BOARD=amoled-143
-	$(MAKE) fw-check BOARD=rev-a
 
 fw-clippy-boards: ## Lint firmware for every board
 	$(MAKE) fw-clippy BOARD=amoled-143
-	$(MAKE) fw-clippy BOARD=rev-a
 
 # ---------------------------------------------------------------------------
 # Simulator (host / desktop)
@@ -104,7 +100,7 @@ fmt-check:    ## Check formatting (CI)
 # ---------------------------------------------------------------------------
 HW_DIR := hardware
 
-.PHONY: hw-install hw-check hw-build hw-export hw-drc
+.PHONY: hw-install hw-check hw-build hw-export hw-drc hw-release-gate
 
 hw-install:   ## Install pinned hardware toolchain
 	cd $(HW_DIR) && bun install --frozen-lockfile
@@ -120,6 +116,9 @@ hw-export:    ## Export Gerbers, KiCad files, netlist and PCB image to hardware/
 
 hw-drc:       ## Independent KiCad DRC on the exported board (needs kicad-cli, run hw-export first)
 	cd $(HW_DIR) && bun run drc
+
+hw-release-gate: ## Fail unless hardware/src/orderable.ts marks the board orderable (release workflow only)
+	cd $(HW_DIR) && node scripts/release-gate.mjs
 
 # ---------------------------------------------------------------------------
 # Help
