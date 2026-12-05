@@ -15,7 +15,7 @@ permissions:
 
 env:
   # Pinned so a new Xtensa toolchain cannot break the LTO release build unnoticed;
-  # bump deliberately.
+  # bump deliberately, together with ESP_RUST_VERSION in firmware_release.yml.
   ESP_RUST_VERSION: "1.100.0.0"
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -36,6 +36,10 @@ jobs:
           ldproxy: false
       - name: Check formatting
         run: make fmt-check
+      # Fails when Cargo.lock disagrees with the manifests, for example a
+      # release pull request that bumped the version in only one of them.
+      - name: Check Cargo.lock is current
+        run: cargo metadata --locked --format-version 1 > /dev/null
 
   firmware:
     name: Firmware

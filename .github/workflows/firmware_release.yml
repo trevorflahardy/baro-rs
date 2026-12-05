@@ -1,0 +1,159 @@
+name: Firmware Release
+
+# Builds the firmware images for a `vX.Y.Z` tag, attaches them to the tag's
+# draft release and publishes it. release_please.yml calls this once it has
+# tagged a release; run it by hand only to finish a draft whose earlier run
+# failed. Releases are immutable once published, so every asset is attached
+# while the release is still a draft.
+#
+# The images are built without Wi-Fi credentials. This workflow must never
+# read the WIFI_* secrets: anything it builds is published.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag, vX.Y.Z"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of an unpublished draft release, vX.Y.Z"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # Keep equal to ESP_RUST_VERSION in rust_ci.yml.
+  ESP_RUST_VERSION: "1.100.0.0"
+  ESPFLASH_VERSION: "v4.7.0"
+  ESPFLASH_ASSET: "espflash-x86_64-unknown-linux-musl.zip"
+  ESPFLASH_SHA256: "a9bf20c76ab42d0d4330bbc33707c4424d5541f5129149d889dbfa8dab476910"
+  BOARD: "amoled-143"
+  # The Waveshare ESP32-S3-Touch-AMOLED-1.43 carries 16 MB of flash.
+  FLASH_SIZE: "16mb"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a vX.Y.Z tag."
+            exit 1
+          fi
+      - name: Checkout the tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: esp-rs/xtensa-toolchain@v1.7
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          default: true
+          version: ${{ env.ESP_RUST_VERSION }}
+          buildtargets: esp32s3
+          ldproxy: false
+      - name: Check the tag matches the workspace version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "baro-firmware") | .version')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match the workspace version $version in Cargo.toml."
+            exit 1
+          fi
+      - name: Install espflash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$ESPFLASH_VERSION" --repo esp-rs/espflash \
+            --pattern "$ESPFLASH_ASSET" --dir "$RUNNER_TEMP"
+          echo "$ESPFLASH_SHA256  $RUNNER_TEMP/$ESPFLASH_ASSET" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/$ESPFLASH_ASSET" -d "$RUNNER_TEMP/espflash"
+          chmod +x "$RUNNER_TEMP/espflash/espflash"
+          echo "$RUNNER_TEMP/espflash" >> "$GITHUB_PATH"
+      # No build cache: a fresh build cannot pick up anything an earlier build
+      # baked in.
+      - name: Build firmware without Wi-Fi credentials
+        run: |
+          if [ -e .env ]; then
+            echo "::error::A .env file is present; refusing to build a public image."
+            exit 1
+          fi
+          WIFI_SSID='' WIFI_PASSWORD='' make fw-release BOARD="$BOARD"
+      - name: Package images
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          elf=target/xtensa-esp32s3-none-elf/release/baro-firmware
+          name="baro-firmware-$TAG-$BOARD"
+          mkdir dist
+          cp "$elf" "dist/$name.elf"
+          espflash save-image --skip-update-check --chip esp32s3 --flash-size "$FLASH_SIZE" \
+            --merge --skip-padding "$elf" "dist/$name-full.bin"
+          espflash save-image --skip-update-check --chip esp32s3 --flash-size "$FLASH_SIZE" \
+            "$elf" "dist/$name-app.bin"
+          cd dist
+          sha256sum -- *.elf *.bin > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload images
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ inputs.tag }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Attach images and publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach assets to the draft release and publish it
+    concurrency:
+      group: firmware-release-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Download images
+        uses: actions/download-artifact@v8
+        with:
+          name: firmware-${{ inputs.tag }}
+          path: dist
+      - name: Attach images and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [ "$is_draft" != "true" ]; then
+            echo "::error::Release $TAG is already published and immutable; release a new version instead."
+            exit 1
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json body --jq .body > notes.md
+          cat >> notes.md <<'EOF'
+
+          ## Firmware images
+
+          For the Waveshare ESP32-S3-Touch-AMOLED-1.43. Check downloads with `sha256sum --check SHA256SUMS`.
+
+          | File | Use |
+          | --- | --- |
+          | `*-full.bin` | Whole flash (bootloader, partition table, application): `espflash write-bin 0x0 <file>` |
+          | `*-app.bin` | Application image alone |
+          | `*.elf` | `espflash flash --monitor <file>`; carries debug symbols for backtraces |
+
+          These images are built without Wi-Fi credentials. The device joins no network and keeps time from the DS3231 RTC, which must already hold the time. To join your network, build from source with your own `.env` (see the README).
+          EOF
+          gh release edit "$TAG" --notes-file notes.md --draft=false

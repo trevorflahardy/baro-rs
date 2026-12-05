@@ -3,6 +3,11 @@ members = ["crates/baro-core", "crates/baro-firmware", "crates/baro-simulator"]
 default-members = ["crates/baro-firmware"]
 resolver = "3"
 
+# The firmware and software version, shared by every crate. release-please
+# bumps it in its release pull request; see RELEASING.md.
+[workspace.package]
+version = "0.1.0"
+
 # The firmware crate is the default build target.
 # Use `cargo build -p baro-simulator` to build the desktop simulator.
 # Use `cargo test -p baro-core` to run shared logic tests on the host.

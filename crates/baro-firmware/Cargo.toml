@@ -2,7 +2,7 @@
 name = "baro-firmware"
 edition = "2024"
 rust-version = "1.95"
-version = "0.1.0"
+version.workspace = true
 description = "ESP32-S3 firmware binary for the baro-rs environmental instrumentation device"
 
 [lib]

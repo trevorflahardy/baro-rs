@@ -2,7 +2,7 @@
 name = "baro-simulator"
 edition = "2024"
 rust-version = "1.95"
-version = "0.1.0"
+version.workspace = true
 description = "Desktop simulator for the baro-rs environmental instrumentation UI"
 
 [[bin]]

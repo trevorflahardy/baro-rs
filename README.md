@@ -469,6 +469,7 @@ the wiring; it is a bring-up aid and will be turned off.
 
 - **[AGENTS.md](AGENTS.md)** — Code philosophy, style guide, and contribution requirements
 - **[STORAGE.md](STORAGE.md)** — Detailed storage architecture and data lifecycle
+- **[RELEASING.md](RELEASING.md)** — Versioning and how firmware and hardware releases are cut
 - **Simulator** — `make sim` to run; see the [Desktop Simulator](#desktop-simulator) section above
 - **Module docs** — Run `cargo doc --open -p baro-core` for inline documentation
 

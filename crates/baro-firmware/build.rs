@@ -1,6 +1,11 @@
 fn main() {
-    // Load .env file if present (for WiFi secrets)
-    let _ = dotenvy::dotenv();
+    // Load .env file if present (for WiFi secrets). Variables already set in
+    // the environment win, so `WIFI_SSID= WIFI_PASSWORD=` builds an image with
+    // no network configured even when a .env exists.
+    if let Ok(dotenv_path) = dotenvy::dotenv() {
+        println!("cargo:rerun-if-changed={}", dotenv_path.display());
+    }
+    println!("cargo:rerun-if-changed=build.rs");
 
     load_wifi_secrets();
 
@@ -10,6 +15,11 @@ fn main() {
 }
 
 fn load_wifi_secrets() {
+    // Rebuild whenever the credentials change, so a build never reuses
+    // credentials baked in by an earlier one.
+    println!("cargo:rerun-if-env-changed=WIFI_SSID");
+    println!("cargo:rerun-if-env-changed=WIFI_PASSWORD");
+
     // Bake WiFi secrets into the binary at compile time
     let ssid = std::env::var("WIFI_SSID")
         .expect("WIFI_SSID environment variable must be set at build time");
