@@ -23,14 +23,14 @@ card, and is built to run unattended for a very long time.
 This README is the project's roadmap.
 
 <p align="center">
-<img width="200" alt="Temperature dial on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-dial-temperature.png" />
-<img width="200" alt="CO2 dial on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-dial-co2.png" />
-<img width="200" alt="Humidity trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-humidity.png" />
-<img width="200" alt="Pressure trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-pressure.png" />
+<img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/56162e1454ba17f4e6de6c6fc1bceefc91bc01a0/pr-ui-466/after/round-466-dial-temperature.png" />
+<img width="200" alt="Home grid on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/56162e1454ba17f4e6de6c6fc1bceefc91bc01a0/pr-ui-466/after/round-466-home-grid.png" />
+<img width="200" alt="Home status list on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/56162e1454ba17f4e6de6c6fc1bceefc91bc01a0/pr-ui-466/after/round-466-home-outdoor.png" />
+<img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/56162e1454ba17f4e6de6c6fc1bceefc91bc01a0/pr-ui-466/after/round-466-trend-pressure.png" />
 </p>
 
-*The instrument UI as it stands today, rendered by the desktop simulator on a
-round panel.*
+*The instrument UI as it stands today, rendered by the desktop simulator for
+the 466 px round AMOLED.*
 
 ---
 
@@ -281,7 +281,7 @@ crates/
 │       ├── pages/             # UI pages (Home, Trend, Settings, …)
 │       ├── sensors/           # Sensor traits and driver wrappers
 │       ├── storage/           # Rollup engine, SD card abstraction
-│       └── ui/                # Layout system, components, styling
+│       └── ui/                # Rendering, shared look, styling
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
 │       ├── app_state/         # Concrete sensor state
@@ -547,6 +547,9 @@ sell.
 - **Firmware and software**: [PolyForm Noncommercial 1.0.0](LICENSE)
 - **Hardware and enclosure designs**:
   [CC BY-NC-SA 4.0](hardware/LICENSE)
+
+The interface is set in [Figtree](https://github.com/erikdkennedy/figtree),
+used under the [SIL Open Font License 1.1](crates/baro-core/assets/fonts/OFL.txt).
 
 Personal, hobby, educational and research use are all welcome. Selling
 devices, kits, boards or enclosures made from these designs is not permitted,

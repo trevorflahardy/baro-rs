@@ -96,7 +96,7 @@ crates/baro-core/src/
 │   ├── home/             # grid.rs (HomeGridPage), outdoor.rs (HomePage), dial.rs (DialPage)
 │   ├── factory.rs        # PageWrapper::create: the one place pages are built
 │   ├── settings/         # list.rs (SettingsPage), display.rs (DisplaySettingsPage)
-│   ├── trend/            # page, layout, data, stats, constants
+│   ├── trend/            # page, plot, data, stats, constants
 │   ├── monitor.rs        # Live sensor log
 │   ├── wifi_status.rs    # WifiState / WifiStatusPage
 │   ├── page.rs           # Page trait + PageWrapper enum
@@ -104,11 +104,11 @@ crates/baro-core/src/
 │   └── constants.rs
 └── ui/
     ├── core.rs           # Action, PageEvent, PageId, SensorData, TouchEvent
-    ├── components/       # button, text, graph/, option_selector
-    ├── layouts/          # container, scrollable
-    ├── styling/          # colors, layout, style, theme
-    ├── scaled.rs         # Integer up-scaling of bitmap text for large readouts
-    └── elements.rs
+    ├── gfx/              # Canvas, font atlases, AA shapes, charts, blending, trig
+    ├── kit.rs            # Look (type scale + scaling), header, chip, pager, chevrons
+    ├── layouts/          # scrollable
+    ├── reading.rs        # How a reading is written, including a missing one
+    └── styling/          # colors, typography (TypeScale), layout, style, theme
 ```
 
 ### `baro-firmware` layout
@@ -194,12 +194,16 @@ Feature flags (all enabled by default):
 
 ### UI framework
 
-Custom component UI in `ui/`, drawn with `embedded-graphics`. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (such as a 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
+Custom UI kit in `ui/`, drawn onto an `embedded-graphics` target with its own anti-aliased text and shapes. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (such as a 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
 
 - **Core** (`ui/core.rs`) — `Action`, `PageEvent`, `PageId`, `SensorData`, `TouchEvent`.
-- **Components** — `TextComponent`, `Button`, `Graph` (series/axis/grid/viewport/interpolation), `OptionSelector`.
-- **Layouts** — `Container<N>` (flex-like alignment + spacing), `ScrollableContainer`.
-- **Styling** — `Theme`, `Style`, palette, font constants, layout constants.
+- **Rendering** (`ui/gfx/`) — pages draw onto a `Canvas`: a `DrawTarget<Color = Rgb565>` that can also blend a colour into a pixel at a coverage. `FrameBuffer` implements it. Shapes (`fill_circle`, `stroke_arc`, `fill_rounded_rect`, `stroke_line`) are integer signed-distance functions in 1/16 px; `stroke_curve` / `fill_under_curve` draw a chart from one sub-pixel height per column. No drawing call allocates. New rendering math gets host tests.
+- **Fonts** — Figtree Medium and Bold (SIL OFL 1.1, `crates/baro-core/assets/fonts/`, licence alongside). `crates/baro-core/build.rs` rasterises them with `fontdue` (a build dependency, never in the firmware) into 4-bit coverage atlases; the sizes are listed there. Add a size or a character in `build.rs`, not at run time. The large numeral atlases hold only digits and the characters readings use.
+- **Look** (`ui/kit.rs`) — `Look::new(profile)` picks a `TypeScale` (`LARGE` from 400 px on the shortest side, else `SMALL`) and scales dimensions written for the 466 px reference panel: `look.px(116)`. Name every such dimension as a `*_REF_PX` constant. `DisplayProfile::safe_band(top, height, margin)` gives the widest rectangle inside the glass for a row. Shared pieces: `draw_header`, `draw_chip`, `draw_pager`, chevrons. `look.header_zone()` is the back target on pages with a header.
+- **Layouts** — `ScrollableContainer` (scrolling viewport).
+- **Styling** — palette (`colors.rs`: true-black background, one accent per quality level), `TypeScale` (`typography.rs`), `Style`.
+- **Redraw** — a page clears its area and redraws it whole. `FrameBuffer` keeps a copy of what the panel shows and `flush` sends only the bounding box of pixels that differ (2 px aligned), so pages do not track dirty sub-regions. This costs a second frame of PSRAM (434 KB at 466×466).
+- **Touch targets** — about 9 mm, which is 116 px on the 466 px panel.
 
 ### Pages
 
