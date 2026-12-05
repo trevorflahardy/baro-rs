@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Keep the actions the workflows run current. Cargo and the hardware
+  # toolchain are pinned on purpose and bumped by hand.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

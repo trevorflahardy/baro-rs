@@ -9,11 +9,10 @@ on:
       - "hardware/**"
       - "Makefile"
       - ".github/workflows/hardware_ci.yml"
+  # No path filter here: branch protection requires "Hardware passed" on every
+  # pull request, so the workflow must always report. The `changes` job skips
+  # the board jobs when nothing they cover was touched.
   pull_request:
-    paths:
-      - "hardware/**"
-      - "Makefile"
-      - ".github/workflows/hardware_ci.yml"
   workflow_dispatch:
 
 env:
@@ -24,8 +23,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect hardware changes
+    runs-on: ubuntu-latest
+    outputs:
+      hardware: ${{ steps.detect.outputs.hardware }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Detect
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "hardware=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE_SHA...$HEAD_SHA" \
+              | grep -qE '^(hardware/|Makefile$|\.github/workflows/hardware_ci\.yml$)'; then
+            echo "hardware=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hardware=false" >> "$GITHUB_OUTPUT"
+          fi
+
   board:
     name: Board checks
+    needs: changes
+    if: needs.changes.outputs.hardware == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -79,3 +106,15 @@ jobs:
         with:
           name: kicad-drc-report-${{ github.sha }}
           path: hardware/out/kicad-drc.json
+
+  # The one check branch protection requires from this workflow. Skipped board
+  # jobs (no hardware change) count as a pass; a failed or cancelled one does not.
+  hardware-passed:
+    name: Hardware passed
+    if: always()
+    needs: [changes, board, kicad-drc]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job failed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.changes.result != 'success'
+        run: exit 1
