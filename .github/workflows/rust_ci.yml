@@ -10,6 +10,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   # Pinned so a new Xtensa toolchain cannot break the LTO release build unnoticed;
   # bump deliberately.
@@ -89,3 +92,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: ${{ matrix.action.name }}
         run: make ${{ matrix.action.target }}
+
+  # The one check branch protection requires from this workflow. It reports on
+  # every pull request, so the rule does not depend on matrix job names.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [fmt, firmware, simulator]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
