@@ -253,6 +253,8 @@ everything it needs.
 
 ### Phase 1: Settle the hardware
 
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/1)
+
 One line per part. Each is chosen, proven on the bench with a minimal driver,
 and then written into the [hardware table](#hardware) by part number.
 
@@ -278,16 +280,20 @@ and then written into the [hardware table](#hardware) by part number.
 
 ### Phase 2: It looks after itself
 
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/2)
+
 - [ ] OTA firmware updates: A/B partitions, signed images, automatic rollback
 - [ ] Wi-Fi setup without recompiling (device hotspot + captive page,
-      [#6](https://github.com/trevorflahardy/baro-rs/issues/6))
+      [#86](https://github.com/trevorflahardy/baro-rs/issues/86))
 - [ ] Device-hosted web page for settings, history and export
-      ([#7](https://github.com/trevorflahardy/baro-rs/issues/7))
+      ([#87](https://github.com/trevorflahardy/baro-rs/issues/87))
 - [ ] Sleep schedule (night and quiet hours) and wake sources
 - [ ] Settings persisted to SD
 - [ ] Honest battery percentage
 
 ### Phase 3: It's alive
+
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/3)
 
 - [ ] Face engine: eyes, blinks, gaze, idle behaviour
 - [ ] Anti-aliased rendering and animation in the UI layer
@@ -298,6 +304,8 @@ and then written into the [hardware table](#hardware) by part number.
 
 ### Phase 4: Senses and a voice
 
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/4)
+
 - [ ] Accelerometer: shake, tilt, drop, tap-to-wake
 - [ ] Haptic feedback on long-press
 - [ ] Voice, and the alert ladder (face, buzz, alarm)
@@ -305,6 +313,8 @@ and then written into the [hardware table](#hardware) by part number.
 - [ ] The rebuilt statistics layer on the high-density display
 
 ### Phase 5: The trail
+
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/5)
 
 - [ ] GNSS and track recording (a new storage format alongside the rollups)
 - [ ] Barometer + GNSS altitude fusion, rate of climb, ascent totals
@@ -317,12 +327,16 @@ and then written into the [hardware table](#hardware) by part number.
 
 ### Phase 6: Buddies
 
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/6)
+
 - [ ] Discovery of other Baros on the same network
 - [ ] Room-versus-room comparison
 - [ ] Direct device-to-device link away from Wi-Fi
 - [ ] Friends: proximity, bump-to-pair with side detection, the eye visit
 
 ### Phase 7: Home and beyond
+
+Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/7)
 
 - [ ] Smart-home integration (Home Assistant / MQTT first)
 - [ ] Phone link over BLE
@@ -341,7 +355,7 @@ two are extra parts, so they are decided before the hardware is frozen:
   air, each marked by its own happy sound
 - **Daily light dose** for people and for houseplants
 - **Presence sensing** from Wi-Fi signal changes
-  ([#11](https://github.com/trevorflahardy/baro-rs/issues/11))
+  ([#88](https://github.com/trevorflahardy/baro-rs/issues/88))
 - **Sound level** (level only, never recording) so Baro can flinch at a bang
 - **Find my Baro** via BLE beacon
 - **Night light** mode
