@@ -5,12 +5,13 @@ import { P } from "../placement"
 /**
  * MAX98357A I2S class-D amplifier and the speaker connector.
  *
- * Supply: VSYS, not the 3.3 V rail. The AP2112K gives 600 mA; the ESP32-S3
- * alone peaks at roughly 350 mA while transmitting Wi-Fi and the SCD41 at
- * roughly 200 mA while measuring, so a speaker peak (3.3 V into 8 ohm is about
- * 400 mA) would brown the rail out. VSYS is 3.0 to 4.2 V on battery and about
- * 4.6 V on USB, inside the amplifier's 2.5 to 5.5 V range. V3V3 is regulated
- * from VSYS, so the 3.3 V logic on SD_MODE never exceeds the amplifier's VDD.
+ * Supply: VSYS, not the 3.3 V rail. The AP2112K is a 600 mA regulator that
+ * already carries the ESP32-S3's Wi-Fi transmit peaks and the sensors; an 8 ohm
+ * speaker driven from 3.3 V can ask for several hundred mA more on peaks, which
+ * would brown the rail out. VSYS is the battery voltage on battery and VBUS less
+ * one Schottky drop (D1) on USB, inside the amplifier's 2.5 to 5.5 V range.
+ * V3V3 is regulated from VSYS, so the 3.3 V logic on SD_MODE never exceeds the
+ * amplifier's VDD.
  *
  * SD_MODE: driven by AMP_SD (high = play, left channel; low = shutdown).
  * R14 with the chip's internal 100k pull-down holds it low while the ESP32 is
