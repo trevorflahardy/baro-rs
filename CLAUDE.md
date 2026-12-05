@@ -85,6 +85,7 @@ crates/baro-core/src/
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
 ├── framebuffer.rs        # PSRAM-backed framebuffer abstraction
+├── i2c_scan.rs           # Known I2C devices + boot-scan classification/formatting
 ├── metrics.rs            # Derived metrics & summary calculations
 ├── power.rs              # BatteryStatus (LiPo voltage -> percent)
 ├── sensor_store.rs       # Cross-task sensor value storage
@@ -120,6 +121,7 @@ crates/baro-firmware/src/
 ├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, max98357a.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
+├── i2c_scan.rs           # Boot-time I2C bus scan (probing + logging)
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
 ├── wifi_secrets.rs       # env!() WIFI_SSID / WIFI_PASSWORD
@@ -167,6 +169,8 @@ type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1>;  // pressure      
 
 Every I2C device has its own address and sits directly on one shared bus, together with each board's own touch controller (and, on the
 Waveshare board, its QMI8658 IMU at 0x6A and PCF85063 RTC at 0x51).
+
+Right after board bring-up, before any task uses the bus, the firmware scans it once (`baro-firmware/src/i2c_scan.rs`): a zero-length write to every address 0x08..=0x77, each probe bounded by a timeout, logging one line per responder (`0x44 SHT40` / `unknown device`), a summary, and a WARN per expected device that did not answer. Device names, addresses and classification live in `baro-core/src/i2c_scan.rs`; the firmware marks external sensors expected from its own cargo features (`KnownDevice::expected_if`), and the board's own parts come from its `I2C_DEVICES`.
 
 The DS3231 is a real-time clock used as a **time source only** — it is not part
 of the `values[]` array and has no index. It keeps Unix time across power cycles
@@ -218,7 +222,7 @@ The device is silent unless something matters; the voice is for rare character s
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
 ### Boards
-Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `Resources`, `board_resources!`, `init`). Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
+Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `I2C_DEVICES`, `Resources`, `board_resources!`, `init`). Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
 
 Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it. There is one board today.
 

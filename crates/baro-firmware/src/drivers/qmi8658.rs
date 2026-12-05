@@ -11,7 +11,7 @@ use embedded_hal_async::i2c::I2c;
 
 /// I2C address with SA0 tied low (as on the Waveshare board), then high.
 /// Probed in this order, as `qmi8658_get_id()` does.
-const I2C_ADDRESSES: [u8; 2] = [0x6A, 0x6B];
+pub(crate) const I2C_ADDRESSES: [u8; 2] = [0x6A, 0x6B];
 
 /// Identity register and the value every QMI8658 returns.
 const REG_WHO_AM_I: u8 = 0x00;

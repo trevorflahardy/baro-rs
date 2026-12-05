@@ -18,6 +18,7 @@ pub mod config;
 pub mod display_manager;
 pub mod display_profile;
 pub mod framebuffer;
+pub mod i2c_scan;
 pub mod metrics;
 pub mod pages;
 pub mod power;

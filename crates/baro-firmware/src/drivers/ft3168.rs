@@ -24,7 +24,7 @@ use embedded_hal_async::i2c::I2c;
 use crate::touch::TouchInput;
 
 /// Fixed 7-bit I2C address of the FT3168.
-const I2C_ADDRESS: u8 = 0x38;
+pub(crate) const I2C_ADDRESS: u8 = 0x38;
 
 /// Device mode register; writing [`DEVICE_MODE_NORMAL`] selects normal operation.
 const REG_DEVICE_MODE: u8 = 0x00;

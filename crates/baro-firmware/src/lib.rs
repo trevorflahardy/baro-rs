@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod app_state;
 pub mod board;
 pub mod drivers;
+pub mod i2c_scan;
 pub mod ntp;
 pub mod time_source;
 pub mod touch;

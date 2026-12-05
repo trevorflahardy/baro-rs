@@ -25,6 +25,7 @@ use baro_firmware::app_state::{
 use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSpi, Touch};
 use baro_firmware::board_resources;
 use baro_firmware::drivers::max98357a::Max98357a;
+use baro_firmware::i2c_scan;
 use baro_firmware::ntp::udp_time_sync;
 use baro_firmware::time_source::SimpleTimeSource;
 use baro_firmware::touch::TouchInput;
@@ -350,6 +351,9 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
     info!("=== Concurrent initialization complete ===\n");
+
+    // Before any task shares the bus, so the log shows the wiring as it is.
+    i2c_scan::log_bus_scan(board.i2c_bus).await;
 
     let wifi_connected = interface.is_some();
     let sd_card_present = board.sd_card_size_bytes > 0;
