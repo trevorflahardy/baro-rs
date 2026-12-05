@@ -1,5 +1,10 @@
 # baro-rs
 
+[![CI](https://img.shields.io/github/actions/workflow/status/trevorflahardy/baro-rs/rust_ci.yml?branch=master&label=firmware%20CI)](https://github.com/trevorflahardy/baro-rs/actions/workflows/rust_ci.yml)
+[![Hardware CI](https://img.shields.io/github/actions/workflow/status/trevorflahardy/baro-rs/hardware_ci.yml?branch=master&label=hardware%20CI)](https://github.com/trevorflahardy/baro-rs/actions/workflows/hardware_ci.yml)
+[![Milestones](https://img.shields.io/github/milestones/all/trevorflahardy/baro-rs)](https://github.com/trevorflahardy/baro-rs/milestones)
+[![Open issues](https://img.shields.io/github/issues/trevorflahardy/baro-rs)](https://github.com/trevorflahardy/baro-rs/issues)
+[![Last commit](https://img.shields.io/github/last-commit/trevorflahardy/baro-rs/master)](https://github.com/trevorflahardy/baro-rs/commits/master)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-ESP32--S3-blue.svg)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![License](https://img.shields.io/badge/license-noncommercial-green.svg)](#license)
@@ -238,127 +243,25 @@ prove each one on the bench, and commit to a single board. Then **it is all
 firmware**: the features below ship as updates to hardware that already has
 everything it needs.
 
-### Phase 0: Foundation (done)
+Each phase is a GitHub milestone; its issues are the work, and the progress
+shown here is live.
 
-- [x] SHT40: temperature and humidity
-- [x] SCD41: CO₂
-- [x] BMP388: barometric pressure
-- [x] BH1750: ambient light
-- [x] DS3231: real-time clock; time is set over Wi-Fi (NTP) and kept by the
-      backup cell from then on
-- [x] microSD storage with raw, 5-minute, hourly and daily rollups
-- [x] Touch UI: home, trends, monitor, settings
-- [x] Board abstraction, resolution-independent UI, desktop simulator
-- [x] First main board designed as code, with CI
-
-### Phase 1: Settle the hardware
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/1)
-
-One line per part. Each is chosen, proven on the bench with a minimal driver,
-and then written into the [hardware table](#hardware) by part number.
-
-- [x] Brain: ESP32-S3-WROOM-1-N16R8
-- [x] Temperature and humidity: SHT40
-- [x] CO₂: SCD41
-- [x] Pressure: BMP388
-- [x] Light: BH1750
-- [x] Clock: DS3231 with backup cell
-- [x] Storage: microSD
-- [ ] Display and touch: 1.43" 466×466 round AMOLED (CO5300, QSPI) with
-      CST820 capacitive touch
-- [ ] Motion: QMI8658 accelerometer + gyroscope
-- [ ] Magnetometer
-- [ ] GNSS receiver and antenna
-- [ ] Voice: MAX98357A amplifier and a small 8 Ω speaker
-- [ ] Alarm sounder
-- [ ] Haptic motor and driver
-- [ ] VOC/NOx sensor
-- [ ] Fuel gauge and power path
-- [ ] Final PCB
-- [ ] Enclosure: printable, water resistant, rugged, clip-on
-
-### Phase 2: It looks after itself
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/2)
-
-- [ ] OTA firmware updates: A/B partitions, signed images, automatic rollback
-- [ ] Wi-Fi setup without recompiling (device hotspot + captive page,
-      [#86](https://github.com/trevorflahardy/baro-rs/issues/86))
-- [ ] Device-hosted web page for settings, history and export
-      ([#87](https://github.com/trevorflahardy/baro-rs/issues/87))
-- [ ] Sleep schedule (night and quiet hours) and wake sources
-- [ ] Settings persisted to SD
-- [ ] Honest battery percentage
-
-### Phase 3: It's alive
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/3)
-
-- [ ] Face engine: eyes, blinks, gaze, idle behaviour
-- [ ] Anti-aliased rendering and animation in the UI layer
-- [ ] Mood engine: hot, cold, stuffy, dark, low battery
-- [ ] Face as the home screen; long-press opens the statistics layer
-- [ ] Rain/front detection from the pressure trend
-- [ ] Derived metrics: dew point, heat index, mould risk
-
-### Phase 4: Senses and a voice
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/4)
-
-- [ ] Accelerometer: shake, tilt, drop, tap-to-wake
-- [ ] Haptic feedback on long-press
-- [ ] Voice, and the alert ladder (face, buzz, alarm)
-- [ ] VOC sensing and the "upset until the air clears" behaviour
-- [ ] The rebuilt statistics layer on the high-density display
-
-### Phase 5: The trail
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/5)
-
-- [ ] GNSS and track recording (a new storage format alongside the rollups)
-- [ ] Barometer + GNSS altitude fusion, rate of climb, ascent totals
-- [ ] Trip mode with summaries; GPX export
-- [ ] Lifetime odometer and records
-- [ ] Milestones: a small, distinct celebration when a lifetime total rolls
-      over (rare by design)
-- [ ] Compass and "look toward home"
-- [ ] SOS mode
-
-### Phase 6: Buddies
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/6)
-
-- [ ] Discovery of other Baros on the same network
-- [ ] Room-versus-room comparison
-- [ ] Direct device-to-device link away from Wi-Fi
-- [ ] Friends: proximity, bump-to-pair with side detection, the eye visit
-
-### Phase 7: Home and beyond
-
-Progress: [milestone](https://github.com/trevorflahardy/baro-rs/milestone/7)
-
-- [ ] Smart-home integration (Home Assistant / MQTT first)
-- [ ] Phone link over BLE
-- [ ] User plugins: custom faces, behaviours and metrics
+| Phase | What it delivers | Progress |
+|-------|------------------|----------|
+| **Phase 0: Foundation** | Sensors, storage, touch UI, simulator, board abstraction | ![Phase 0 done](https://img.shields.io/badge/-done-brightgreen) |
+| **[Phase 1: Settle the hardware](https://github.com/trevorflahardy/baro-rs/milestone/1)** | Every part chosen, proven on the bench and placed on a single board | [![Phase 1 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/1?label=)](https://github.com/trevorflahardy/baro-rs/milestone/1) [![Phase 1 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/1?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/1) |
+| **[Phase 2: It looks after itself](https://github.com/trevorflahardy/baro-rs/milestone/2)** | Over-the-air updates, Wi-Fi setup, sleep, saved settings | [![Phase 2 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/2?label=)](https://github.com/trevorflahardy/baro-rs/milestone/2) [![Phase 2 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/2?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/2) |
+| **[Phase 3: It's alive](https://github.com/trevorflahardy/baro-rs/milestone/3)** | The face, moods, rain detection and derived readings | [![Phase 3 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/3?label=)](https://github.com/trevorflahardy/baro-rs/milestone/3) [![Phase 3 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/3?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/3) |
+| **[Phase 4: Senses and a voice](https://github.com/trevorflahardy/baro-rs/milestone/4)** | Motion, haptics, the alert ladder and air-quality behaviour | [![Phase 4 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/4?label=)](https://github.com/trevorflahardy/baro-rs/milestone/4) [![Phase 4 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/4?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/4) |
+| **[Phase 5: The trail](https://github.com/trevorflahardy/baro-rs/milestone/5)** | GNSS tracks, altitude, trips, records, compass and SOS | [![Phase 5 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/5?label=)](https://github.com/trevorflahardy/baro-rs/milestone/5) [![Phase 5 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/5?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/5) |
+| **[Phase 6: Buddies](https://github.com/trevorflahardy/baro-rs/milestone/6)** | Baros that find, compare with and visit each other | [![Phase 6 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/6?label=)](https://github.com/trevorflahardy/baro-rs/milestone/6) [![Phase 6 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/6?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/6) |
+| **[Phase 7: Home and beyond](https://github.com/trevorflahardy/baro-rs/milestone/7)** | Smart home, phone link and user plugins | [![Phase 7 progress](https://img.shields.io/github/milestones/progress-percent/trevorflahardy/baro-rs/7?label=)](https://github.com/trevorflahardy/baro-rs/milestone/7) [![Phase 7 issues](https://img.shields.io/github/milestones/issues-open/trevorflahardy/baro-rs/7?label=open)](https://github.com/trevorflahardy/baro-rs/milestone/7) |
 
 ### Ideas parked for later
 
-Things the sensor set makes possible that are not yet scheduled. The first
-two are extra parts, so they are decided before the hardware is frozen:
-
-- **Lightning detector** for early storm warning on exposed trails
-- **UV sensor** for sun-exposure warnings
-- **Sunrise, sunset and golden hour** from position and time
-- **Altitude awareness**: flag a fast ascent to high elevation
-- **Achievements**: first summit, coldest night, 100 miles, a week of clean
-  air, each marked by its own happy sound
-- **Daily light dose** for people and for houseplants
-- **Presence sensing** from Wi-Fi signal changes
-  ([#88](https://github.com/trevorflahardy/baro-rs/issues/88))
-- **Sound level** (level only, never recording) so Baro can flinch at a bang
-- **Find my Baro** via BLE beacon
-- **Night light** mode
+Things the sensor set makes possible that are not yet scheduled live under the
+[`parked`](https://github.com/trevorflahardy/baro-rs/issues?q=is%3Aissue+is%3Aopen+label%3Aparked) label.
+[![Parked ideas](https://img.shields.io/github/issues/trevorflahardy/baro-rs/parked?label=parked)](https://github.com/trevorflahardy/baro-rs/issues?q=is%3Aissue+is%3Aopen+label%3Aparked)
 
 ---
 
