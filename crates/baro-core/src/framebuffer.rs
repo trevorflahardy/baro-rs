@@ -71,10 +71,11 @@ impl DirtyRect {
 
 /// PSRAM-backed framebuffer implementing `DrawTarget<Color = Rgb565>`.
 ///
-/// Heap-allocates two bytes per pixel of the given [`DisplayProfile`]
-/// (153,600 bytes for 320x240, 115,200 bytes for 240x240). Tracks a dirty
-/// bounding box so that only changed pixels are flushed to the hardware
-/// display.
+/// Heap-allocates two buffers of two bytes per pixel of the given
+/// [`DisplayProfile`]: the frame being drawn and the frame the panel shows
+/// (434,312 bytes each at 466x466). Pages clear their area and redraw it;
+/// comparing the two at flush time sends only the pixels that ended up
+/// different.
 pub struct FrameBuffer {
     pixels: Vec<Rgb565>,
     /// What the panel currently shows: the frame as of the last flush.
@@ -327,6 +328,83 @@ mod tests {
             max_x,
             max_y,
         }
+    }
+
+    /// Records the area of every write it receives.
+    #[derive(Default)]
+    struct RecordingPanel {
+        writes: Vec<Rectangle>,
+    }
+
+    impl OriginDimensions for RecordingPanel {
+        fn size(&self) -> Size {
+            DisplayProfile::ROUND_466.size()
+        }
+    }
+
+    impl DrawTarget for RecordingPanel {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            Ok(())
+        }
+
+        fn fill_contiguous<I>(&mut self, area: &Rectangle, _colors: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Self::Color>,
+        {
+            self.writes.push(*area);
+            Ok(())
+        }
+    }
+
+    fn square(top_left: Point) -> Rectangle {
+        Rectangle::new(top_left, Size::new(10, 10))
+    }
+
+    #[test]
+    fn redrawing_the_same_frame_sends_nothing() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let draw = |frame: &mut FrameBuffer| {
+            let _ = frame.clear(Rgb565::BLACK);
+            let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+        };
+
+        draw(&mut frame);
+        let _ = frame.flush(&mut panel);
+        assert_eq!(panel.writes, [square(Point::new(100, 100))]);
+
+        draw(&mut frame);
+        let _ = frame.flush(&mut panel);
+        assert_eq!(panel.writes.len(), 1);
+    }
+
+    #[test]
+    fn a_full_redraw_sends_only_the_part_that_changed() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let draw = |frame: &mut FrameBuffer, marker: Point| {
+            let _ = frame.clear(Rgb565::BLACK);
+            let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+            let _ = frame.fill_solid(&square(marker), Rgb565::RED);
+        };
+
+        draw(&mut frame, Point::new(300, 300));
+        let _ = frame.flush(&mut panel);
+        draw(&mut frame, Point::new(304, 300));
+        let _ = frame.flush(&mut panel);
+
+        // The marker moved four pixels right: its old left edge and its new
+        // right edge changed, the white square and everything else did not.
+        assert_eq!(
+            panel.writes.last(),
+            Some(&Rectangle::new(Point::new(300, 300), Size::new(14, 10)))
+        );
     }
 
     #[test]
