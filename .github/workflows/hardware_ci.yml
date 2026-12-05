@@ -30,7 +30,7 @@ jobs:
       hardware: ${{ steps.detect.outputs.hardware }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Detect
@@ -56,9 +56,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Setup Bun
@@ -72,7 +72,7 @@ jobs:
       - name: Export fabrication outputs
         run: make hw-export
       - name: Upload fabrication outputs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: baro-main-board-fab-${{ github.sha }}
           path: hardware/out/
@@ -88,12 +88,12 @@ jobs:
       image: kicad/kicad:10.0
       options: --user root
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Download fabrication outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: baro-main-board-fab-${{ github.sha }}
           path: hardware/out
@@ -102,7 +102,7 @@ jobs:
         run: node scripts/kicad-drc.mjs
       - name: Upload DRC report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: kicad-drc-report-${{ github.sha }}
           path: hardware/out/kicad-drc.json
