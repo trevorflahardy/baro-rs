@@ -299,6 +299,11 @@ impl TrendPage {
         )
         .draw(display)?;
 
+        // A window without a reading has no quality to show.
+        if self.stats.count == 0 {
+            return Ok(());
+        }
+
         // Draw quality indicator on the right - round pill-shaped with two-tone color
         let quality_text = header_text.quality;
         let quality_bounds = self.quality_pill_bounds(quality_text);

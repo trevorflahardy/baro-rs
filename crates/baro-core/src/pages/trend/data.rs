@@ -166,4 +166,14 @@ mod tests {
         buffer.push_from_raw_sample(&sample(120, Some(500_000)));
         assert_eq!(buffer.latest_value(), Some(500_000));
     }
+
+    #[test]
+    fn the_latest_value_is_missing_when_the_newest_sample_is() {
+        let mut buffer = TrendDataBuffer::new(SensorType::Co2);
+        buffer.load_raw_samples(&[sample(100, Some(400_000)), sample(110, Some(450_000))]);
+        buffer.push_from_raw_sample(&sample(120, None));
+
+        assert_eq!(buffer.latest_value(), None);
+        assert_eq!(buffer.calculate_stats(60, 120).count, 2);
+    }
 }
