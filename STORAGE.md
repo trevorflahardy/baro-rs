@@ -309,3 +309,23 @@ struct LifetimeStats {
     _padding: [u8; 24],  // pad to 256 bytes
 }
 ```
+
+### Missing Readings
+
+A sensor slot that holds no reading stores `MISSING_READING` (`i32::MIN`,
+bytes `00 00 00 80`) instead of a value. It applies to every `[i32; 20]`
+field above, so record sizes and layouts are the same with or without
+missing readings.
+
+- **Raw samples:** a slot is `MISSING_READING` when its sensor was not read
+  in that cycle (absent, failed, or not fitted).
+- **Rollups:** `avg`, `min` and `max` cover only the valid readings in the
+  window. A slot with no valid reading in the window stores
+  `MISSING_READING` in all three.
+- **Lifetime stats:** missing readings are skipped; they add nothing to the
+  integrals or extrema. `total_samples` counts every sample.
+
+No real reading reaches `i32::MIN` in fixed-point units, so the marker never
+collides with a value. `baro_core::storage::{decode_reading, encode_reading}`
+convert between the stored `i32` and `Option<i32>`; `RawSample::value` and
+`Rollup::{avg,min,max}_value` return `Option<i32>`.

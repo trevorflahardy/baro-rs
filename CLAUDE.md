@@ -146,6 +146,16 @@ Sensors → shared [i32; MAX_SENSORS] values array
 - **Time windows:** 1m, 5m, 30m, 1h, 6h, 1d, 1w.
 - **ROLLUP_CHANNEL** (`PubSubChannel`) fans events out to storage and UI subscribers.
 - **Storage** persists a raw ring buffer plus append-only rollup files. See [STORAGE.md](STORAGE.md).
+- **Live readings** on pages come from raw samples only (`SensorData::from_raw_sample`); rollup events refresh trend data but never overwrite the live values.
+
+### Missing readings
+A sensor that is absent or fails a read is **missing**, never 0.
+
+- `storage::MISSING_READING` (`i32::MIN`) marks a missing slot in `values[]`, raw samples and rollups. The firmware starts every read cycle from all-missing, so a sensor that comes back shows values again without a reboot.
+- Read slots through `RawSample::value` / `Rollup::{avg,min,max}_value` (`Option<i32>`); never compare raw `i32`s against the marker.
+- The accumulator leaves missing readings out of avg/min/max; a window with no valid reading is itself missing, and a higher tier skips it.
+- `SensorData` fields are `Option<f32>`. Pages format every reading through `ui::reading::write_reading`, which writes `MISSING_READING_TEXT` (`"--"`) for `None`. Keep value formatting there.
+- Trend graphs draw a gap (`DataPoint::gap`) where a reading is missing; stats with no valid reading show `"--"`.
 
 ### Type-safe sensor indexing
 
@@ -236,4 +246,4 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
