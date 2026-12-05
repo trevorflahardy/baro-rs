@@ -33,7 +33,7 @@ impl BatteryGauge {
     pub(crate) fn new(adc1: ADC1<'static>, sense: GPIO4<'static>, divider: SenseDivider) -> Self {
         let mut config = AdcConfig::new();
         // 11 dB (the ESP-IDF "12 dB" setting) covers the divided range of a
-        // full 4.2 V cell on both boards.
+        // full 4.2 V cell for the dividers in use.
         let pin =
             config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'static>>>(sense, Attenuation::_11dB);
         Self {

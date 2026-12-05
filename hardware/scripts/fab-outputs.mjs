@@ -6,8 +6,8 @@ import { join } from "node:path"
 
 const CIRCUIT_JSON_PATH = process.argv[2] ?? "dist/index/circuit.json"
 const OUTPUT_DIR = process.argv[3] ?? "out"
-const BOM_FILE_NAME = "baro-rev-a-bom.csv"
-const CPL_FILE_NAME = "baro-rev-a-cpl.csv"
+const BOM_FILE_NAME = "baro-main-board-bom.csv"
+const CPL_FILE_NAME = "baro-main-board-cpl.csv"
 const COORDINATE_DECIMALS = 3
 
 const elements = JSON.parse(readFileSync(CIRCUIT_JSON_PATH, "utf8"))

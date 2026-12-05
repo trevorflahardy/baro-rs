@@ -29,13 +29,12 @@ All contributors are expected to treat this as production-grade embedded Rust.
   - LiPo battery with a sense divider on GPIO4
   - Voice: external MAX98357A I²S amplifier and 8 Ω speaker on the GPIO
     header (`BCLK = GPIO16`, `LRCLK = GPIO17`, `DIN = GPIO18`, `SD = GPIO6`)
-- **Rev A main board** (`hardware/`, `BOARD=rev-a`)
+- **Main board** (`hardware/`, in progress; not a firmware target and not orderable until it has a display connector)
   - ESP32-S3-WROOM-1-N16R8 (dual-core Xtensa LX7)
-  - Round 240×240 GC9A01 SPI LCD with CST816S touch
-  - SPI microSD card
-  - One I²C bus (`SDA = GPIO8`, `SCL = GPIO9`) for every sensor, the RTC and touch
-  - LiPo battery with a sense divider on GPIO4
-  - No voice amplifier
+  - Same GPIO assignment as the Waveshare board (`hardware/src/pins.ts`)
+  - Display and touch pins reserved for a 1.43" 466×466 QSPI AMOLED; no connector fitted
+  - QMI8658A IMU, MAX98357A voice amplifier, microSD on its own SPI bus
+  - LiPo battery with a 200k/100k sense divider on GPIO4
 
 Board differences are confined to `crates/baro-firmware/src/board/`. UI code
 must never assume a display size or shape: lay out from the bounds and
@@ -53,7 +52,6 @@ must never assume a display size or shape: lay out from the bounds and
 - Additional I²C or SPI peripherals as needed
 
 ### Key Hardware Constraints
-- On rev A the SPI bus is shared between LCD and SD card
 - The voice is silent unless something matters: sounds are rare, requested
   through `baro_core::audio::request_sound`, and the amplifier is held in
   shutdown whenever nothing plays

@@ -159,10 +159,11 @@ Baro is in active development. **Working today:**
   offline
 - A resolution- and shape-independent UI layer (rectangular or round panels)
 - A desktop simulator that renders the real UI for any panel
-- A first main board designed as code in [`hardware/`](hardware/)
-- Firmware for two boards: the Waveshare ESP32-S3-Touch-AMOLED-1.43 bench
-  board (466 px round AMOLED, the default build) and the rev A main board
-  (`make fw BOARD=rev-a`)
+- A main board in progress as code in [`hardware/`](hardware/): power,
+  sensors, IMU, voice amplifier and microSD are drawn; it is not orderable
+  until its display connector is added
+- Firmware for the Waveshare ESP32-S3-Touch-AMOLED-1.43 bench board (466 px
+  round AMOLED)
 
 **Ahead:** everything in the [roadmap](#roadmap), starting with the hardware.
 
@@ -367,8 +368,8 @@ crates/
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
 │       ├── app_state/         # Concrete sensor state
-│       ├── board/             # Per-board bring-up (Waveshare AMOLED 1.43, rev A)
-│       ├── drivers/           # Small device drivers (QSPI AMOLED, FT3168, QMI8658, CST816S)
+│       ├── board/             # Per-board bring-up (Waveshare AMOLED 1.43)
+│       ├── drivers/           # Small device drivers (QSPI AMOLED, FT3168, QMI8658, MAX98357A)
 │       ├── ntp.rs             # NTP time sync
 │       └── bin/main.rs        # Firmware entry point
 └── baro-simulator/   # Desktop simulator (SDL2 window)
@@ -420,7 +421,7 @@ same `baro-core` pages inside an SDL2 window using
 # Install SDL2 (macOS)
 brew install sdl2
 
-# Run the simulator (rev A round panel by default)
+# Run the simulator (240 px round panel by default)
 make sim
 make sim PROFILE=round-466   # 466 px Waveshare AMOLED panel
 make sim PROFILE=round-360   # any round panel: round-<N>
@@ -473,7 +474,7 @@ profiles the area hidden by the bezel is hatched and ignores clicks.
 1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.100.0.0 via `espup`)
 2. **espflash** for flashing firmware
 3. **SDL2** for the desktop simulator (`brew install sdl2`)
-4. A **Waveshare ESP32-S3-Touch-AMOLED-1.43** or a **rev A board** (for firmware deployment)
+4. A **Waveshare ESP32-S3-Touch-AMOLED-1.43** (for firmware deployment)
 5. MicroSD card (16GB recommended, FAT32 formatted)
 
 ### Building
@@ -488,7 +489,6 @@ make fw-check          # Type-check firmware
 make fw                # Build firmware (debug)
 make fw-release        # Build firmware (release, LTO)
 make fw-clippy         # Lint firmware
-make fw BOARD=rev-a    # Any fw target for the rev A board (default: amoled-143)
 
 # --- Simulator (desktop) ---
 make sim-check         # Type-check simulator
@@ -521,7 +521,8 @@ cargo clippy -p baro-simulator -- -D warnings
 ### Voice wiring (Waveshare board)
 
 The voice is a MAX98357A I²S amplifier breakout with a small 8 Ω speaker on
-the board's GPIO header. Rev A has no amplifier and builds without one.
+the board's GPIO header. The main board in `hardware/` carries the same
+amplifier on the same GPIOs.
 
 | Breakout pin | Connect to        | Notes                                              |
 |--------------|-------------------|----------------------------------------------------|
@@ -641,7 +642,6 @@ Built with:
 - [embassy](https://embassy.dev/) — Async runtime for embedded
 - [embedded-graphics](https://github.com/embedded-graphics/embedded-graphics) — Display graphics
 - [embedded-sdmmc](https://github.com/rust-embedded-community/embedded-sdmmc-rs) — SD card support
-- [mipidsi](https://github.com/almindor/mipidsi) — Display driver
 
 ---
 

@@ -47,7 +47,7 @@ jobs:
       - name: Upload fabrication outputs
         uses: actions/upload-artifact@v6
         with:
-          name: baro-rev-a-fab-${{ github.sha }}
+          name: baro-main-board-fab-${{ github.sha }}
           path: hardware/out/
           if-no-files-found: error
 
@@ -68,7 +68,7 @@ jobs:
       - name: Download fabrication outputs
         uses: actions/download-artifact@v6
         with:
-          name: baro-rev-a-fab-${{ github.sha }}
+          name: baro-main-board-fab-${{ github.sha }}
           path: hardware/out
       - name: Run KiCad DRC
         working-directory: hardware

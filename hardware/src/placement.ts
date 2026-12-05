@@ -1,7 +1,7 @@
 /**
- * PCB placement for rev A, in millimetres from the board centre (+x right, +y up).
+ * PCB placement, in millimetres from the board centre (+x right, +y up).
  * Zones: antenna top-centre, sensors left (away from regulator and charger heat),
- * power and connectors along the bottom, microSD on the right edge.
+ * power and connectors along the bottom, IMU below the module's left edge, microSD on the right edge.
  */
 type Placement = { pcbX: number; pcbY: number; pcbRotation?: number }
 
@@ -39,9 +39,17 @@ export const P = {
   U9: { pcbX: -24, pcbY: -6.2 },
   C15: { pcbX: -17, pcbY: -6.2, pcbRotation: 180 },
   BT1: { pcbX: -24.6, pcbY: -18.3 },
-  // Display + storage
-  J4: { pcbX: -2.9, pcbY: -25.5 },
-  J6: { pcbX: 26.5, pcbY: 14 },
+  // Motion
+  U10: { pcbX: -10, pcbY: -4 },
+  C17: { pcbX: -10, pcbY: -1, pcbRotation: 180 },
+  C18: { pcbX: -10, pcbY: -7 },
+  // Voice
+  U11: { pcbX: -7, pcbY: -18, pcbRotation: 180 },
+  C19: { pcbX: -11.5, pcbY: -17 },
+  C20: { pcbX: -11.5, pcbY: -19 },
+  R14: { pcbX: -3, pcbY: -19.5 },
+  J4: { pcbX: -6, pcbY: -23.9 },
+  // Storage
   J5: { pcbX: 25.2, pcbY: 0, pcbRotation: 90 },
   C16: { pcbX: 16.8, pcbY: -3 },
   R13: { pcbX: 16.8, pcbY: 0.5 },

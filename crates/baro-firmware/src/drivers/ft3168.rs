@@ -8,7 +8,15 @@
 //! The controller is polled over I2C. Waveshare's examples do not use its
 //! interrupt or reset lines; on that board reset is shared with the display's.
 //! A failed read is reported as "no touch" so a missing or unresponsive
-//! controller cannot flood the log at the poll rate (as with the CST816S).
+//! controller cannot flood the log at the poll rate.
+//!
+//! # Touch on the main board (`hardware/`)
+//!
+//! A bare panel brings its own touch controller, which need not be an FT3168
+//! (the candidate panel lists a CST820). That controller gets its own driver
+//! implementing [`crate::touch::TouchInput`]; nothing above the board module
+//! changes. Confirm its I2C address, its coordinate origin and whether it has
+//! a reset line separate from the panel's before wiring it.
 
 use baro_core::ui::TouchPoint;
 use embedded_hal_async::i2c::I2c;

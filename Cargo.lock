@@ -140,7 +140,6 @@ dependencies = [
  "baro-core",
  "bh1750-embedded",
  "bmp388-embedded",
- "critical-section",
  "dotenvy",
  "embassy-executor",
  "embassy-futures",
@@ -161,7 +160,6 @@ dependencies = [
  "esp-rtos",
  "heapless 0.9.4",
  "log",
- "mipidsi",
  "postcard",
  "rtt-target",
  "scd41-embedded",
@@ -1795,17 +1793,6 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
-]
-
-[[package]]
-name = "mipidsi"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "790ebd28bd67addbccf41b1c0c188c26bb9f5bdcd91d4d6da9bd558e20d97a1d"
-dependencies = [
- "embedded-graphics-core",
- "embedded-hal 1.0.0",
- "heapless 0.8.0",
 ]
 
 [[package]]

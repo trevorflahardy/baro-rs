@@ -1,43 +1,41 @@
-import { P } from "../placement"
 /**
- * Headers for a 1.28" round 240x240 GC9A01 SPI display module.
+ * Display and touch: no parts are fitted.
  *
- * J4 carries the display itself; pin order follows the common 8-pin breakout,
- * verify against the module in hand.
- * J6 carries the optional CST816S capacitive touch controller found on the
- * touch variants of the same module. It sits on the shared I2C bus (0x15).
+ * The product display is a 1.43" 466x466 round AMOLED on QSPI with an
+ * integrated touch panel. Its connector is added only when a bare panel has
+ * been bought and lit on the bench, because the connector, its pinout and its
+ * supply rails all come from that exact panel. Until then the board is not
+ * orderable (`src/orderable.ts`).
+ *
+ * Reserved module pads (`RESERVED_GPIO` in `src/pins.ts`), all unconnected:
+ *
+ *   TOUCH_INT 7 | LCD_CS 9 | LCD_CLK 10 | LCD_D0..D3 11..14 | LCD_RST 21 | LCD_TE 42
+ *
+ * The touch controller shares the I2C bus (SDA 47, SCL 48).
+ *
+ * Confirm on the purchased panel before drawing the connector:
+ *  - the controller IC is a CO5300 (the firmware's QSPI AMOLED driver supports
+ *    CO5300 and SH8601);
+ *  - FPC pin count, pitch, contact side and pinout, from that panel's own
+ *    datasheet;
+ *  - the touch controller IC, its I2C address, and whether its INT and RST are
+ *    separate pins (a separate touch reset needs one more GPIO; none is
+ *    reserved for it);
+ *  - the supply rails, their currents, and any enable pin that needs a GPIO or
+ *    a strap.
+ *
+ * Candidate panel: Tailor Pixels TOH143XRT-01C. From its datasheet (rev V0):
+ *  - 1.43", 466RGB x 466, AMOLED, active area 36.35 mm diameter, module outline
+ *    39.15 x 39.23 x 0.82 mm; interface MIPI/QSPI; driver IC CO5300; touch IC
+ *    CST820.
+ *  - 31-pin FPC: 1 GND, 2 TP_INT, 3 TP_RST, 4 TP_SDA, 5 TP_SCL, 6 TP_3.3V
+ *    (2.8 to 3.3 V), 7 GND, 8 IOVCC (1.8 to 3.3 V), 9 VCI (3.3 V in the pin
+ *    table; 2.4 to 3.3 V, 2.8 V typical, in the DC table), 10 VBAT
+ *    (3.7 to 4.5 V), 11 VCI_EN ("enable for VBAT"), 12 GND, 13 MTP PWR (leave
+ *    open), 14 RESET (active low), 15 CSX, 16 SDI/RDX (serial data 0), 17 DCX
+ *    (serial data 1), 18 SCL, 19 D(1) (serial data 3), 20 D(0) (serial data 2),
+ *    21 TE, 22 GND, 23..31 MIPI-DSI pairs and grounds.
+ *  - The datasheet text does not give the FPC pitch or the mating connector;
+ *    take them from the mechanical drawing or the panel in hand.
  */
-export const Display = () => (
-  <>
-    <pinheader
-      name="J4" {...P.J4}
-      pinCount={8}
-      pitch="2.54mm"
-      pinLabels={["GND", "VCC", "SCL", "SDA", "RES", "DC", "CS", "BLK"]}
-      connections={{
-        GND: "net.GND",
-        VCC: "net.V3V3",
-        SCL: "net.SPI_SCK",
-        SDA: "net.SPI_MOSI",
-        RES: "net.LCD_RST",
-        DC: "net.LCD_DC",
-        CS: "net.LCD_CS",
-        BLK: "net.LCD_BL",
-      }}
-    />
-    <pinheader
-      name="J6" {...P.J6}
-      pinCount={6}
-      pitch="2.54mm"
-      pinLabels={["GND", "VCC", "SDA", "SCL", "INT", "RST"]}
-      connections={{
-        GND: "net.GND",
-        VCC: "net.V3V3",
-        SDA: "net.I2C_SDA",
-        SCL: "net.I2C_SCL",
-        INT: "net.TOUCH_INT",
-        RST: "net.TOUCH_RST",
-      }}
-    />
-  </>
-)
+export const Display = () => null

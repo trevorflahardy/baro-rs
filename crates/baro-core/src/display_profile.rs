@@ -46,7 +46,7 @@ pub struct DisplayProfile {
 }
 
 impl DisplayProfile {
-    /// Rev A board default: 1.28" 240x240 round GC9A01.
+    /// A 240 px round panel, in the compact size class.
     pub const ROUND_240: Self = Self::round(240);
 
     /// Waveshare ESP32-S3-Touch-AMOLED-1.43: 1.43" 466x466 round AMOLED.
