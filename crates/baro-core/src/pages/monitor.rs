@@ -8,6 +8,7 @@
 //! are centred lines and the log runs unboxed below them, each line as wide as
 //! the chord at its height.
 
+use crate::ui::gfx::Canvas;
 use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
@@ -247,7 +248,7 @@ impl MonitorPage {
         Rectangle::new(Point::new(x, y), Size::new(width, height))
     }
 
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let header_rect = Rectangle::new(
             self.bounds.top_left,
             Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
@@ -280,10 +281,7 @@ impl MonitorPage {
         Ok(())
     }
 
-    fn draw_sensor_values<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_sensor_values<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let x = self.bounds.top_left.x + PADDING_X as i32;
         let y_base = self.bounds.top_left.y + SENSOR_SECTION_Y as i32;
         let text_style = MonoTextStyle::new(&FONT_6X10, WHITE);
@@ -309,10 +307,7 @@ impl MonitorPage {
         Ok(())
     }
 
-    fn draw_log_feed<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_log_feed<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let log_area = self.log_area_bounds();
 
         // Log area background with border
@@ -335,7 +330,7 @@ impl MonitorPage {
     }
 
     /// Draw log entries, newest first, until the area is full.
-    fn draw_log_lines<D: DrawTarget<Color = Rgb565>>(
+    fn draw_log_lines<D: Canvas>(
         &self,
         display: &mut D,
         lines: &LogLines,
@@ -368,7 +363,7 @@ impl MonitorPage {
     /// Render a sensor log entry, colour-coding each sensor's short name by
     /// its current quality rating and wrapping segments to additional lines
     /// when they would overflow the log area. Returns the next free y.
-    fn draw_sensor_log_entry<D: DrawTarget<Color = Rgb565>>(
+    fn draw_sensor_log_entry<D: Canvas>(
         display: &mut D,
         data: &SensorData,
         lines: &LogLines,
@@ -447,11 +442,7 @@ fn glyph_advance_px(font: &MonoFont<'_>) -> i32 {
 // ---------------------------------------------------------------------------
 
 impl MonitorPage {
-    fn draw_round<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-        frame: &RoundFrame,
-    ) -> Result<(), D::Error> {
+    fn draw_round<D: Canvas>(&self, display: &mut D, frame: &RoundFrame) -> Result<(), D::Error> {
         frame.draw_background(display)?;
         frame.draw_title(display, PAGE_TITLE, true, COLOR_HEADER_TEXT)?;
         let log_top = self.draw_round_live_values(display, frame)?;
@@ -460,7 +451,7 @@ impl MonitorPage {
 
     /// Centred live values, one sensor per line, name coloured by quality.
     /// Returns the y below the separator, where the log starts.
-    fn draw_round_live_values<D: DrawTarget<Color = Rgb565>>(
+    fn draw_round_live_values<D: Canvas>(
         &self,
         display: &mut D,
         frame: &RoundFrame,
@@ -497,7 +488,7 @@ impl MonitorPage {
 
     /// Draw `text` centred on `center` (vertically by its middle), the first
     /// `split` bytes in `head_color` and the rest in white.
-    fn draw_centered_two_tone<D: DrawTarget<Color = Rgb565>>(
+    fn draw_centered_two_tone<D: Canvas>(
         display: &mut D,
         font: &MonoFont<'_>,
         text: &str,
@@ -520,7 +511,7 @@ impl MonitorPage {
     }
 
     /// The log, unboxed, each line spanning the chord at its height.
-    fn draw_round_log<D: DrawTarget<Color = Rgb565>>(
+    fn draw_round_log<D: Canvas>(
         &self,
         display: &mut D,
         frame: &RoundFrame,
@@ -601,10 +592,7 @@ impl Page for MonitorPage {
         }
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -630,7 +618,7 @@ impl Page for MonitorPage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for MonitorPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }

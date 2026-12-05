@@ -7,6 +7,7 @@
 //! gauge arc on the bottom of the bezel, as on the dial.
 
 extern crate alloc;
+use crate::ui::gfx::Canvas;
 use alloc::format;
 use alloc::string::String;
 
@@ -55,7 +56,7 @@ impl TrendPage {
         frame: &RoundFrame,
     ) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         display.clear(COLOR_BACKGROUND)?;
         let title = self.round_title(frame);
@@ -85,7 +86,7 @@ impl TrendPage {
     /// unit beside it.
     fn draw_round_value<D>(&self, display: &mut D, frame: &RoundFrame) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         // The latest sample, or the placeholder before the first reading and
         // while the sensor is missing.
@@ -127,7 +128,7 @@ impl TrendPage {
     /// so the graph reads as a band across the circle.
     fn draw_graph_band<D>(&self, display: &mut D, frame: &RoundFrame) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         let strip = frame.strip(
             frame.y_at(GRAPH_TOP_PERCENT),
@@ -145,7 +146,7 @@ impl TrendPage {
     /// chord below the graph.
     fn draw_round_stats<D>(&self, display: &mut D, frame: &RoundFrame) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         let band = self.stats_bounds;
         let column_width = band.size.width / STAT_COUNT as u32;
@@ -177,7 +178,7 @@ impl TrendPage {
     /// Quality label in the footer over a gauge arc in the quality colour.
     fn draw_round_quality<D>(&self, display: &mut D, frame: &RoundFrame) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         if self.stats.count == 0 {
             return Ok(());

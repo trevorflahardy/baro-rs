@@ -2,6 +2,7 @@
 //! Text component for displaying text with styling
 
 use crate::ui::core::{DirtyRegion, Drawable};
+use crate::ui::gfx::Canvas;
 use crate::ui::styling::Style;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle, iso_8859_1::FONT_6X10};
@@ -193,7 +194,7 @@ impl TextComponent {
 }
 
 impl Drawable for TextComponent {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         // Draw background if specified
         if self.style.background_color.is_some() {
             self.bounds
@@ -321,7 +322,7 @@ impl MultiLineText {
 }
 
 impl Drawable for MultiLineText {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         // Draw background if specified
         if self.style.background_color.is_some() {
             self.bounds

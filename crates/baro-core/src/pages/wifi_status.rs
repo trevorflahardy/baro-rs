@@ -27,6 +27,7 @@
 //! the bezel, and the body is centred in the widest band that clears the
 //! bezel over the content area.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::geometry::{Point, Size};
 use embedded_graphics::pixelcolor::Rgb565;
@@ -317,10 +318,7 @@ impl WifiStatusPage {
     // -- icon overlays -----------------------------------------------------
 
     /// Draw the 2×2 grid icon in the top-left of the header.
-    fn draw_grid_icon<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_grid_icon<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let sq_style = PrimitiveStyle::with_fill(COLOR_HEADER_TEXT);
 
         // Vertically centre the icon block within the header.
@@ -376,10 +374,7 @@ impl Page for WifiStatusPage {
         // No periodic updates needed
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -405,7 +400,7 @@ impl Page for WifiStatusPage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for WifiStatusPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }

@@ -51,6 +51,8 @@
 pub mod components;
 pub mod core;
 pub mod elements;
+pub mod gfx;
+pub mod kit;
 pub mod layouts;
 pub mod reading;
 pub mod round;

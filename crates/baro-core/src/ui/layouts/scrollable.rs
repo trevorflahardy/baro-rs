@@ -2,6 +2,7 @@
 //! Scrollable container for content that exceeds visible bounds
 
 use crate::ui::core::{DirtyRegion, Drawable, TouchEvent, TouchPoint, TouchResult, Touchable};
+use crate::ui::gfx::Canvas;
 use crate::ui::styling::Style;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::prelude::*;
@@ -233,10 +234,7 @@ impl ScrollableContainer {
     }
 
     /// Draw scrollbar indicators
-    fn draw_scrollbars<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_scrollbars<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         use embedded_graphics::pixelcolor::Rgb565;
 
         let scrollbar_width = 4;
@@ -301,10 +299,7 @@ impl ScrollableContainer {
 }
 
 impl Drawable for ScrollableContainer {
-    fn draw<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         // Draw container background
         if self.style.background_color.is_some() || self.style.border_color.is_some() {
             self.viewport

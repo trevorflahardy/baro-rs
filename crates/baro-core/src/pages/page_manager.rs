@@ -3,6 +3,7 @@
 
 use crate::pages::page::{Page, PageWrapper};
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
+use crate::ui::gfx::Canvas;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
@@ -110,10 +111,7 @@ impl PageManager {
     }
 
     /// Draw the current page (full redraw)
-    pub fn draw<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    pub fn draw<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         if let Some(page) = self.get_current_page_mut() {
             page.draw_page(display)?;
             page.mark_clean();
@@ -122,10 +120,7 @@ impl PageManager {
     }
 
     /// Draw only dirty regions for partial updates
-    pub fn draw_dirty<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<bool, D::Error> {
+    pub fn draw_dirty<D: Canvas>(&mut self, display: &mut D) -> Result<bool, D::Error> {
         if let Some(page) = self.get_current_page_mut() {
             if page.is_dirty() {
                 // For now, do a full redraw

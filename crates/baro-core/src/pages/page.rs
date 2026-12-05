@@ -19,6 +19,7 @@
 //! `heapless::Vec<PageWrapper, N>` and routes calls through this wrapper.
 
 use crate::ui::core::{Action, DirtyRegion, PageId, TouchEvent};
+use crate::ui::gfx::Canvas;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
@@ -69,10 +70,7 @@ pub trait Page {
     }
 
     /// Render the entire page to the given display target.
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error>;
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error>;
 
     /// Bounding rectangle of this page (typically the full screen).
     fn bounds(&self) -> Rectangle;
@@ -135,10 +133,7 @@ impl<T: Page> Page for Box<T> {
         (**self).on_event(event)
     }
 
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         (**self).draw_page(display)
     }
 
@@ -231,10 +226,7 @@ impl Page for PageWrapper {
         delegate_page!(self, on_event, event)
     }
 
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         delegate_page!(self, draw_page, display)
     }
 

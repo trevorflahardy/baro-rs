@@ -2,6 +2,7 @@
 //! Core UI traits and types for the Baro UI system
 
 extern crate alloc;
+use crate::ui::gfx::Canvas;
 use alloc::boxed::Box;
 
 use crate::config::{DeviceConfig, HomePageMode, TemperatureUnit};
@@ -166,10 +167,7 @@ impl<const N: usize> IntrinsicSize for crate::ui::layouts::Container<N> {
 /// Trait for any UI element that can be drawn
 pub trait Drawable {
     /// Draw the element to the display within the given bounds
-    fn draw<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error>;
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error>;
 
     /// Get the bounds of this drawable element
     fn bounds(&self) -> Rectangle;

@@ -17,41 +17,41 @@ use embedded_graphics::pixelcolor::Rgb565;
 // ============================================================================
 
 /// Primary background color - very dark gray-blue
-pub const COLOR_BACKGROUND: Rgb565 = Rgb565::new(18 >> 3, 23 >> 2, 24 >> 3);
+pub const COLOR_BACKGROUND: Rgb565 = Rgb565::new(0 >> 3, 0 >> 2, 0 >> 3);
 
 /// Secondary background/surface color - slightly lighter than background
-pub const COLOR_FOREGROUND: Rgb565 = Rgb565::new(26 >> 3, 32 >> 2, 33 >> 3);
+pub const COLOR_FOREGROUND: Rgb565 = Rgb565::new(22 >> 3, 24 >> 2, 27 >> 3);
 
 /// Border/stroke color - medium gray
-pub const COLOR_STROKE: Rgb565 = Rgb565::new(43 >> 3, 55 >> 2, 57 >> 3);
+pub const COLOR_STROKE: Rgb565 = Rgb565::new(42 >> 3, 46 >> 2, 51 >> 3);
 
 // ============================================================================
 // Status Level Colors
 // ============================================================================
 
 /// Excellent status foreground - bright teal-green
-pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(95 >> 3, 185 >> 2, 141 >> 3);
+pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(82 >> 3, 224 >> 2, 160 >> 3);
 
 /// Excellent status background - dark teal
-pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(29 >> 3, 47 >> 2, 43 >> 3);
+pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(12 >> 3, 40 >> 2, 30 >> 3);
 
 /// Good status foreground - moderate green
-pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(76 >> 3, 154 >> 2, 113 >> 3);
+pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(150 >> 3, 214 >> 2, 96 >> 3);
 
 /// Good status background - dark green
-pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(24 >> 3, 40 >> 2, 36 >> 3);
+pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(26 >> 3, 40 >> 2, 16 >> 3);
 
 /// Poor status foreground - warm orange
-pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(200 >> 3, 145 >> 2, 85 >> 3);
+pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 176 >> 2, 72 >> 3);
 
 /// Poor status background - dark orange-brown
-pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(45 >> 3, 37 >> 2, 28 >> 3);
+pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(48 >> 3, 32 >> 2, 10 >> 3);
 
 /// Bad status foreground - muted red
-pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(190 >> 3, 95 >> 2, 95 >> 3);
+pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 98 >> 2, 98 >> 3);
 
 /// Bad status background - dark red
-pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(43 >> 3, 29 >> 2, 29 >> 3);
+pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(50 >> 3, 18 >> 2, 18 >> 3);
 
 // ============================================================================
 // Text Colors

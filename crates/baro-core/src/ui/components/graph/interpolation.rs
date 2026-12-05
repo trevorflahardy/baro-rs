@@ -3,6 +3,7 @@
 //! Provides linear and Catmull-Rom spline interpolation for data series.
 //! All functions use embedded-graphics Line primitives for drawing.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Line, PrimitiveStyle};
@@ -17,7 +18,7 @@ use super::viewport::Viewport;
 /// Draw a data series with linear interpolation (straight lines)
 ///
 /// Connects consecutive data points with straight Line primitives.
-pub(super) fn draw_linear_series<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_linear_series<D: Canvas>(
     points: &[DataPoint],
     viewport: &Viewport,
     style: &SeriesStyle,
@@ -50,7 +51,7 @@ pub(super) fn draw_linear_series<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Draw a gradient fill under a linearly interpolated series
-pub(super) fn draw_linear_fill<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_linear_fill<D: Canvas>(
     points: &[DataPoint],
     viewport: &Viewport,
     fill: &GradientFill,
@@ -65,7 +66,7 @@ pub(super) fn draw_linear_fill<D: DrawTarget<Color = Rgb565>>(
 ///
 /// Creates smooth curves through data points using Catmull-Rom basis.
 /// Requires at least 4 points for proper interpolation.
-pub(super) fn draw_smooth_series<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_smooth_series<D: Canvas>(
     points: &[DataPoint],
     viewport: &Viewport,
     style: &SeriesStyle,
@@ -115,7 +116,7 @@ pub(super) fn draw_smooth_series<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Draw a gradient fill under a smoothly interpolated series
-pub(super) fn draw_smooth_fill<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_smooth_fill<D: Canvas>(
     points: &[DataPoint],
     viewport: &Viewport,
     fill: &GradientFill,
@@ -178,7 +179,7 @@ fn collect_smooth_screen_points(
     screen_points
 }
 
-fn draw_gradient_fill_from_screen_points<D: DrawTarget<Color = Rgb565>>(
+fn draw_gradient_fill_from_screen_points<D: Canvas>(
     screen_points: &[Point],
     viewport: &Viewport,
     fill: &GradientFill,
@@ -215,7 +216,7 @@ fn draw_gradient_fill_from_screen_points<D: DrawTarget<Color = Rgb565>>(
     Ok(())
 }
 
-fn draw_gradient_column<D: DrawTarget<Color = Rgb565>>(
+fn draw_gradient_column<D: Canvas>(
     x: i32,
     y_line: i32,
     bottom: i32,

@@ -4,6 +4,7 @@
 //! Drawn from primitives because the bitmap fonts have no such glyphs (the
 //! Unicode symbols used to render as "?").
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -23,7 +24,7 @@ pub(super) fn needs_attention(quality: QualityLevel) -> bool {
 }
 
 /// Draw the icon for `quality`, centred on `center`, in its quality colour.
-pub(super) fn draw_status_icon<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_status_icon<D: Canvas>(
     display: &mut D,
     quality: QualityLevel,
     center: Point,

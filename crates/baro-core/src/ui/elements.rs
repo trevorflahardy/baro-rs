@@ -11,6 +11,7 @@
 
 use crate::ui::components::{Button, MultiLineText, TextComponent, TextSize};
 use crate::ui::core::{DirtyRegion, Drawable, TouchEvent, TouchPoint, TouchResult, Touchable};
+use crate::ui::gfx::Canvas;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
@@ -127,10 +128,7 @@ impl Element {
 }
 
 impl Drawable for Element {
-    fn draw<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         match self {
             Element::Text(t) => t.draw(display),
             Element::MultiLineText(t) => t.draw(display),

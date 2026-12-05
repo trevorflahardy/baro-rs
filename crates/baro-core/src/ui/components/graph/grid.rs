@@ -3,6 +3,7 @@
 //! Provides configurable vertical and horizontal grid lines with
 //! support for solid and dashed line styles.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Line, PrimitiveStyle};
@@ -95,7 +96,7 @@ impl Default for GridConfig {
 /// Draw grid lines on the graph
 ///
 /// Renders vertical and horizontal grid lines according to configuration.
-pub(super) fn draw_grid<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_grid<D: Canvas>(
     config: &GridConfig,
     viewport: &Viewport,
     display: &mut D,
@@ -150,7 +151,7 @@ pub(super) fn draw_grid<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Draw a single line with specified style
-fn draw_line<D: DrawTarget<Color = Rgb565>>(
+fn draw_line<D: Canvas>(
     start: Point,
     end: Point,
     color: Rgb565,
@@ -193,7 +194,7 @@ fn sqrt_approx(x: f32) -> f32 {
 }
 
 /// Draw a dashed line by rendering individual dash segments
-fn draw_dashed_line<D: DrawTarget<Color = Rgb565>>(
+fn draw_dashed_line<D: Canvas>(
     start: Point,
     end: Point,
     color: Rgb565,

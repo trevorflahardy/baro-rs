@@ -6,6 +6,7 @@
 //! without dragging) emits `Action::UpdateHomePageMode` or
 //! `Action::UpdateTemperatureUnit`; dragging anywhere scrolls the page.
 
+use crate::ui::gfx::{Canvas, Clip};
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
@@ -201,7 +202,7 @@ impl DisplaySettingsPage {
         })
     }
 
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let header_rect = Rectangle::new(
             self.bounds.top_left,
             Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
@@ -297,10 +298,7 @@ impl Page for DisplaySettingsPage {
         false
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -326,7 +324,7 @@ impl Page for DisplaySettingsPage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for DisplaySettingsPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }
@@ -344,7 +342,7 @@ impl Drawable for DisplaySettingsPage {
 
         // Cards scrolled partly out of the viewport must not spill over the
         // header or past the page.
-        let mut list_area = display.clipped(&self.scroll.viewport());
+        let mut list_area = Clip::new(display, self.scroll.viewport());
         self.mode_selector.draw(&mut list_area)?;
         self.temp_selector.draw(&mut list_area)?;
 

@@ -35,6 +35,7 @@ pub mod colors;
 pub mod layout;
 pub mod style;
 pub mod theme;
+pub mod typography;
 
 // Re-export commonly used items for convenience
 pub use colors::{
@@ -50,3 +51,4 @@ pub use layout::{
 };
 pub use style::{ButtonVariant, Style};
 pub use theme::Theme;
+pub use typography::TypeScale;

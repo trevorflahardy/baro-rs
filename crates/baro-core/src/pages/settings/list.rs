@@ -5,6 +5,7 @@
 //! - **Display** → `DisplaySettingsPage` (home page mode selector)
 //! - **Monitor** → `MonitorPage` (live sensor feed + storage log)
 
+use crate::ui::gfx::{Canvas, Clip};
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
@@ -231,7 +232,7 @@ impl SettingsPage {
         row_bottom > vp_top && row_top < vp_bottom
     }
 
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let header_rect = Rectangle::new(
             self.bounds.top_left,
             Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
@@ -264,7 +265,7 @@ impl SettingsPage {
         Ok(())
     }
 
-    fn draw_row<D: DrawTarget<Color = Rgb565>>(
+    fn draw_row<D: Canvas>(
         &self,
         display: &mut D,
         index: usize,
@@ -325,7 +326,7 @@ impl SettingsPage {
 
     /// Round panels centre the label over its subtitle; the whole pill is
     /// the tap target, so no chevron is needed.
-    fn draw_round_row_text<D: DrawTarget<Color = Rgb565>>(
+    fn draw_round_row_text<D: Canvas>(
         display: &mut D,
         frame: &RoundFrame,
         bounds: Rectangle,
@@ -411,10 +412,7 @@ impl Page for SettingsPage {
         false
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -440,7 +438,7 @@ impl Page for SettingsPage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for SettingsPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }
@@ -458,7 +456,7 @@ impl Drawable for SettingsPage {
 
         // Rows scrolled partly out of the viewport must not spill over the
         // header or past the page.
-        let mut list_area = display.clipped(&self.scroll.viewport());
+        let mut list_area = Clip::new(display, self.scroll.viewport());
         for (i, category) in CATEGORIES.iter().enumerate() {
             self.draw_row(&mut list_area, i, category)?;
         }

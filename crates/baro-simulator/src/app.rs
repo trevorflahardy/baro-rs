@@ -13,6 +13,7 @@ use log::{info, warn};
 
 use baro_core::config::{DeviceConfig, HomePageMode, TemperatureUnit};
 use baro_core::display_profile::DisplayProfile;
+use baro_core::framebuffer::FrameBuffer;
 use baro_core::pages::{Page, PageContext, PageWrapper, trend_page_spec};
 use baro_core::power::BatteryStatus;
 use baro_core::sensor_store::SensorDataStore;
@@ -59,6 +60,8 @@ pub struct Simulator {
     sensor_gen: MockSensorGenerator,
     battery: Option<BatteryStatus>,
     page: PageWrapper,
+    /// Pages draw here, as on the device, and the result is copied out.
+    framebuffer: FrameBuffer,
 }
 
 impl Simulator {
@@ -94,6 +97,7 @@ impl Simulator {
             sensor_gen,
             battery: mock_battery(),
             page,
+            framebuffer: FrameBuffer::new(&profile),
         };
         simulator.deliver_state_to_page();
         Ok(simulator)
@@ -177,12 +181,14 @@ impl Simulator {
         self.page.on_event(&PageEvent::SensorUpdate(data));
     }
 
-    /// Draw the active page the way the firmware does, then mask the bezel.
+    /// Draw the active page the way the firmware does, into the framebuffer
+    /// and from there to the panel, then mask the bezel.
     pub fn render(&mut self, display: &mut SimulatorDisplay<Rgb565>) {
-        // Drawing into a SimulatorDisplay cannot fail.
-        let _ = display.clear(Rgb565::BLACK);
-        let _ = self.page.draw_page(display);
+        // Drawing into memory and into a SimulatorDisplay cannot fail.
+        let _ = self.framebuffer.clear(Rgb565::BLACK);
+        let _ = self.page.draw_page(&mut self.framebuffer);
         self.page.mark_clean();
+        let _ = self.framebuffer.flush_all(display);
         apply_bezel_mask(display, &self.profile);
     }
 

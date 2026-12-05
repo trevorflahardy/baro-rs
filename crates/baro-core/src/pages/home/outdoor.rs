@@ -13,6 +13,7 @@
 //! position is an arc on the right of the bezel and the settings gear moves
 //! to the bottom cap.
 
+use crate::ui::gfx::{Canvas, Clip};
 use core::fmt::Write;
 
 use embedded_graphics::Drawable as EgDrawable;
@@ -211,12 +212,7 @@ impl SensorRow {
     }
 
     /// Draw a quality bar (filled segments based on quality level)
-    fn draw_quality_bar<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-        x: i32,
-        y: i32,
-    ) -> Result<(), D::Error> {
+    fn draw_quality_bar<D: Canvas>(&self, display: &mut D, x: i32, y: i32) -> Result<(), D::Error> {
         let filled_count = match self.quality {
             QualityLevel::Bad => 1,
             QualityLevel::Poor => 2,
@@ -247,7 +243,7 @@ impl SensorRow {
     ///
     /// Narrow rows (round panels) leave out the quality bar and centre the
     /// value.
-    fn draw<D: DrawTarget<Color = Rgb565>>(
+    fn draw<D: Canvas>(
         &self,
         display: &mut D,
         bounds: Rectangle,
@@ -437,11 +433,7 @@ impl StatusBanner {
         }
     }
 
-    fn draw<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-        bounds: Rectangle,
-    ) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D, bounds: Rectangle) -> Result<(), D::Error> {
         // Banner background with quality color
         RoundedRectangle::with_equal_corners(bounds, Size::new(CORNER_RADIUS, CORNER_RADIUS))
             .into_styled(PrimitiveStyle::with_fill(
@@ -476,7 +468,7 @@ impl StatusBanner {
 
     /// Draw the status icon followed by `text`, the pair centred on
     /// `center_x`, the text sitting on `baseline_y`.
-    fn draw_status_line<D: DrawTarget<Color = Rgb565>>(
+    fn draw_status_line<D: Canvas>(
         &self,
         display: &mut D,
         text: &str,
@@ -579,7 +571,7 @@ impl AlertOverlay {
         }
     }
 
-    fn draw<D: DrawTarget<Color = Rgb565>>(
+    fn draw<D: Canvas>(
         &self,
         display: &mut D,
         page_bounds: Rectangle,
@@ -907,7 +899,7 @@ impl HomePage {
         row_bottom > vp_top && row_top < vp_bottom
     }
 
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let header_rect = Rectangle::new(
             self.bounds.top_left,
             Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
@@ -965,10 +957,7 @@ impl HomePage {
     }
 
     /// Draw the vertical scrollbar when content exceeds viewport
-    fn draw_scrollbar<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_scrollbar<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.scroll.can_scroll_vertical() {
             return Ok(());
         }
@@ -1118,10 +1107,7 @@ impl Page for HomePage {
         }
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -1147,7 +1133,7 @@ impl Page for HomePage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for HomePage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }
@@ -1168,7 +1154,7 @@ impl Drawable for HomePage {
         self.banner.draw(display, self.banner_bounds)?;
 
         // Sensor rows (sorted, with scroll offset, clipped to viewport)
-        let mut list_area = display.clipped(&self.list_viewport);
+        let mut list_area = Clip::new(display, self.list_viewport);
         for visual_idx in 0..self.row_count {
             if !self.is_row_visible(visual_idx) {
                 continue;

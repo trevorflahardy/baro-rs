@@ -4,6 +4,7 @@
 use crate::ui::core::{
     Action, DirtyRegion, Drawable, TouchEvent, TouchPoint, TouchResult, Touchable,
 };
+use crate::ui::gfx::Canvas;
 use crate::ui::styling::{ButtonVariant, ColorPalette, Style};
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::{MonoTextStyle, iso_8859_1::FONT_6X10};
@@ -211,7 +212,7 @@ impl Button {
 }
 
 impl Drawable for Button {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let style = self.get_style();
 
         // Draw button background with rounded corners

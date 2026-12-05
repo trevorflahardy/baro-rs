@@ -9,6 +9,7 @@
 //! cards is as wide as the chord over it, and the settings gear moves to the
 //! bottom cap.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
@@ -194,7 +195,7 @@ impl SensorCard {
     }
 
     /// Draw the card at the given bounds
-    fn draw<D: DrawTarget<Color = Rgb565>>(
+    fn draw<D: Canvas>(
         &self,
         display: &mut D,
         bounds: Rectangle,
@@ -273,7 +274,7 @@ impl SensorCard {
     }
 
     /// Draw a sparkline with gradient fill at the bottom of the card.
-    fn draw_sparkline<D: DrawTarget<Color = Rgb565>>(
+    fn draw_sparkline<D: Canvas>(
         &self,
         display: &mut D,
         card_bounds: Rectangle,
@@ -412,7 +413,7 @@ impl SensorCard {
 }
 
 /// Draw a 1px line between two points using incremental steps.
-fn draw_line<D: DrawTarget<Color = Rgb565>>(
+fn draw_line<D: Canvas>(
     display: &mut D,
     x0: i32,
     y0: i32,
@@ -589,7 +590,7 @@ impl HomeGridPage {
         (index / 2, index % 2)
     }
 
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_header<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         let header_rect = Rectangle::new(
             self.bounds.top_left,
             Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
@@ -706,10 +707,7 @@ impl Page for HomeGridPage {
         }
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         Drawable::draw(self, display)
     }
 
@@ -735,7 +733,7 @@ impl Page for HomeGridPage {
 // ---------------------------------------------------------------------------
 
 impl Drawable for HomeGridPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if !self.dirty {
             return Ok(());
         }

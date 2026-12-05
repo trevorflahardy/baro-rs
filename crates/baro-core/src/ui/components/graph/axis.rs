@@ -2,6 +2,7 @@
 //!
 //! Provides axis configuration, label formatting, and rendering for graph axes.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::mono_font::{MonoTextStyle, iso_8859_1::FONT_6X10};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -107,7 +108,7 @@ impl Default for AxisConfig {
 /// Draw X-axis labels
 ///
 /// Renders labels along the bottom of the plot area according to configuration.
-pub(super) fn draw_x_axis_labels<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_x_axis_labels<D: Canvas>(
     config: &XAxisConfig,
     viewport: &Viewport,
     display: &mut D,
@@ -176,7 +177,7 @@ pub(super) fn draw_x_axis_labels<D: DrawTarget<Color = Rgb565>>(
 /// Draw Y-axis labels
 ///
 /// Renders labels along the left side of the plot area according to configuration.
-pub(super) fn draw_y_axis_labels<D: DrawTarget<Color = Rgb565>>(
+pub(super) fn draw_y_axis_labels<D: Canvas>(
     config: &YAxisConfig,
     viewport: &Viewport,
     display: &mut D,

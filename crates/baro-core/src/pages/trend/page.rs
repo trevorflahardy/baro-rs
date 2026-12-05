@@ -1,5 +1,6 @@
 //! TrendPage implementation and Page trait
 
+use crate::ui::gfx::Canvas;
 use alloc::vec::Vec;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::iso_8859_1::FONT_10X20;
@@ -259,7 +260,7 @@ impl TrendPage {
     /// Draw the header with back button, title and quality indicator
     fn draw_header<D>(&self, display: &mut D) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         // Clear header area with foreground color
         self.header_bounds
@@ -354,7 +355,7 @@ impl TrendPage {
     /// Draw the graph using custom graph library
     pub(super) fn draw_graph<D>(&mut self, display: &mut D) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         // Check if we have enough data to draw a graph (need at least 2 values)
         let value_count = self.data_buffer.value_count();
@@ -486,7 +487,7 @@ impl TrendPage {
     /// Draw the statistics bar at the bottom
     fn draw_stats<D>(&mut self, display: &mut D) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         // Clear stats area with foreground color
         self.stats_bounds
@@ -512,7 +513,7 @@ impl TrendPage {
     /// Draw one statistic centered on `center_x` in the stats bar.
     fn draw_stat<D>(&self, display: &mut D, text: &StatText, center_x: i32) -> Result<(), D::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        D: Canvas,
     {
         match text {
             StatText::Inline(line) => {
@@ -645,10 +646,7 @@ impl Page for TrendPage {
         // Called in UI loop - could be used for animations
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         if let Some(frame) = self.round {
             return self.draw_round(display, &frame);
         }

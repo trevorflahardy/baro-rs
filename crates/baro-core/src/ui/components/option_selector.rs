@@ -23,6 +23,7 @@
 //! }
 //! ```
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
@@ -316,7 +317,7 @@ impl<const N: usize> OptionSelector<N> {
     // Drawing helpers
     // -----------------------------------------------------------------------
 
-    fn draw_option_card<D: DrawTarget<Color = Rgb565>>(
+    fn draw_option_card<D: Canvas>(
         &self,
         display: &mut D,
         card_bounds: Rectangle,
@@ -427,7 +428,7 @@ impl<const N: usize> OptionSelector<N> {
 }
 
 impl<const N: usize> OptionSelector<N> {
-    fn draw_title<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_title<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if let Some(frame) = self.round {
             let font = frame.caption_font();
             let center = Point::new(
@@ -455,7 +456,7 @@ impl<const N: usize> OptionSelector<N> {
 // ---------------------------------------------------------------------------
 
 impl<const N: usize> Drawable for OptionSelector<N> {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         self.draw_title(display)?;
 
         // Option cards

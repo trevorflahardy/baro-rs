@@ -13,12 +13,9 @@
 
 use core::fmt::Write;
 
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{Arc, Circle, PrimitiveStyle, Rectangle};
-use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
+use embedded_graphics::primitives::Rectangle;
 
 use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
@@ -28,57 +25,51 @@ use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::ui::core::{Action, PageEvent, PageId, SensorData, TouchEvent};
+use crate::ui::gfx::{Arc, CENTERED, Canvas, fit_font, stroke_arc};
+use crate::ui::kit::{Look, draw_chip, draw_pager};
 use crate::ui::reading::write_reading;
-use crate::ui::scaled::{draw_scaled_text_centered, fit_text_scale};
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_BAD_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
+use crate::ui::styling::{
+    COLOR_BACKGROUND, COLOR_BAD_FOREGROUND, COLOR_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE,
+};
 
-/// Gauge sweep in degrees; the gap sits at the bottom of the dial.
-const GAUGE_SWEEP_DEG: f32 = 270.0;
+/// The gauge is three quarters of a ring, open at the bottom.
+const GAUGE_SWEEP_DECIDEGREES: i32 = 2700;
+/// Where the gauge starts: lower left, clockwise from 3 o'clock.
+const GAUGE_START_DECIDEGREES: i32 = 1350;
+/// Smallest filled sweep, so a reading at the bottom of the range still
+/// shows as a dot of colour rather than an empty track.
+const GAUGE_MIN_SWEEP_DECIDEGREES: i32 = 10;
 
-/// Angle of the gauge's low end, measured clockwise from 3 o'clock.
-const GAUGE_START_DEG: f32 = 135.0;
+/// Gap between the gauge and the edge of the glass, at the reference panel.
+const GAUGE_INSET_REF_PX: u32 = 8;
+/// Gauge stroke at the reference panel.
+const GAUGE_STROKE_REF_PX: u32 = 22;
+const GAUGE_MIN_STROKE_PX: u32 = 6;
 
-/// Gauge stroke width as a fraction of the dial diameter.
-const GAUGE_STROKE_DIVISOR: u32 = 24;
+/// Widest the big reading may be, as a share of the panel diameter.
+const VALUE_MAX_WIDTH_PERCENT: u32 = 62;
 
-/// Thinnest gauge stroke that still reads as a ring.
-const GAUGE_MIN_STROKE_PX: u32 = 4;
-
-/// Shortest sweep drawn for a non-empty gauge, so the low end stays visible.
-const GAUGE_MIN_SWEEP_DEG: f32 = 4.0;
-
-/// Widest the value text may be, as a percentage of the dial diameter.
-const VALUE_MAX_WIDTH_PERCENT: u32 = 60;
-
-/// Upper bound for the value's integer font scale.
-const VALUE_MAX_SCALE: u32 = 6;
-
-/// Vertical offsets from the dial center, in percent of the dial diameter.
+// Vertical positions, as a percentage of the diameter from the centre.
 const BATTERY_OFFSET_PERCENT: i32 = -36;
 const NAME_OFFSET_PERCENT: i32 = -24;
 const VALUE_OFFSET_PERCENT: i32 = -3;
-const UNIT_OFFSET_PERCENT: i32 = 16;
+const UNIT_OFFSET_PERCENT: i32 = 15;
 const QUALITY_OFFSET_PERCENT: i32 = 26;
-const PAGER_OFFSET_PERCENT: i32 = 37;
+const PAGER_OFFSET_PERCENT: i32 = 38;
 
-/// Pager dot diameter and spacing as fractions of the dial diameter.
-const PAGER_DOT_DIVISOR: u32 = 40;
-const PAGER_MIN_DOT_PX: u32 = 4;
-const PAGER_SPACING_MULTIPLIER: i32 = 3;
+/// Shown in place of a quality level while a sensor has no reading.
+const NO_READING_LABEL: &str = "No reading";
 
-/// Dials at least this wide use the larger caption font.
-const LARGE_CAPTION_MIN_DIAMETER_PX: u32 = 300;
-
-/// Width of the previous / next touch zones as a fraction of the diameter.
+/// Fraction of the dial, either side of centre, that opens the trend page;
+/// taps further out step to the previous / next sensor.
 const SIDE_ZONE_DIVISOR: i32 = 4;
 
-/// Number of sensors the dial pages through.
 const SENSOR_COUNT: usize = SensorType::ALL.len();
 
-/// Dial home page.
+/// Home page for small and round panels: one reading, a gauge ring around it.
 pub struct DialPage {
     profile: DisplayProfile,
-    /// Index into [`SensorType::ALL`] of the sensor on screen.
+    look: Look,
     selected: usize,
     latest: Option<SensorData>,
     temperature_unit: TemperatureUnit,
@@ -87,10 +78,10 @@ pub struct DialPage {
 }
 
 impl DialPage {
-    /// Create a dial sized for `profile`.
     pub fn new(profile: DisplayProfile) -> Self {
         Self {
             profile,
+            look: Look::new(profile),
             selected: 0,
             latest: None,
             temperature_unit: TemperatureUnit::default(),
@@ -99,18 +90,17 @@ impl DialPage {
         }
     }
 
-    /// Restore the most recent readings after navigating back to this page.
+    /// Show the most recent reading the store holds.
     pub fn load_from_store(&mut self, store: &SensorDataStore) {
         self.latest = store.latest().copied();
         self.dirty = true;
     }
 
-    /// The sensor currently on screen.
     pub fn selected_sensor(&self) -> SensorType {
         SensorType::ALL[self.selected % SENSOR_COUNT]
     }
 
-    /// Show a specific sensor (used by the simulator and by tests).
+    /// Jump straight to `sensor`.
     pub fn select(&mut self, sensor: SensorType) {
         if let Some(index) = SensorType::ALL.iter().position(|s| *s == sensor) {
             self.selected = index;
@@ -132,7 +122,6 @@ impl DialPage {
         self.profile.diameter_px()
     }
 
-    /// Point `percent` of the diameter below (positive) or above the center.
     fn offset_from_center(&self, percent: i32) -> Point {
         let center = self.profile.center();
         Point::new(center.x, center.y + self.diameter() as i32 * percent / 100)
@@ -144,7 +133,7 @@ impl DialPage {
             .and_then(|data| self.selected_sensor().value_from(data))
     }
 
-    /// Range the gauge spans for each sensor, in the sensor's native unit.
+    /// Range the gauge ring spans for each sensor.
     const fn gauge_range(sensor: SensorType) -> (f32, f32) {
         match sensor {
             SensorType::Temperature => (10.0, 35.0),
@@ -155,7 +144,6 @@ impl DialPage {
         }
     }
 
-    /// Position of `value` along the gauge, clamped to `0.0..=1.0`.
     fn gauge_fraction(sensor: SensorType, value: f32) -> f32 {
         let (low, high) = Self::gauge_range(sensor);
         ((value - low) / (high - low)).clamp(0.0, 1.0)
@@ -171,68 +159,33 @@ impl DialPage {
         }
     }
 
-    fn caption_style(&self, color: Rgb565) -> MonoTextStyle<'static, Rgb565> {
-        if self.diameter() >= LARGE_CAPTION_MIN_DIAMETER_PX {
-            MonoTextStyle::new(&FONT_10X20, color)
-        } else {
-            MonoTextStyle::new(&FONT_6X10, color)
+    fn gauge_arc(&self, sweep_decidegrees: i32) -> Arc {
+        let inset = self.look.px(GAUGE_INSET_REF_PX);
+        Arc {
+            center: self.profile.center(),
+            outer_radius_px: (self.diameter() / 2).saturating_sub(inset),
+            thickness_px: self.look.px(GAUGE_STROKE_REF_PX).max(GAUGE_MIN_STROKE_PX),
+            start_decidegrees: GAUGE_START_DECIDEGREES,
+            sweep_decidegrees,
         }
     }
 
-    fn draw_caption<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-        text: &str,
-        offset_percent: i32,
-        color: Rgb565,
-    ) -> Result<(), D::Error> {
-        let text_style = TextStyleBuilder::new()
-            .alignment(Alignment::Center)
-            .baseline(Baseline::Middle)
-            .build();
-        Text::with_text_style(
-            text,
-            self.offset_from_center(offset_percent),
-            self.caption_style(color),
-            text_style,
-        )
-        .draw(display)?;
-        Ok(())
-    }
-
-    fn draw_gauge<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-        quality: Option<QualityLevel>,
-    ) -> Result<(), D::Error> {
-        let stroke = (self.diameter() / GAUGE_STROKE_DIVISOR).max(GAUGE_MIN_STROKE_PX);
-        // Keep the stroke fully inside the visible circle.
-        let ring_diameter = self.diameter().saturating_sub(stroke);
-        let center = self.profile.center();
-
-        Arc::with_center(
-            center,
-            ring_diameter,
-            GAUGE_START_DEG.deg(),
-            GAUGE_SWEEP_DEG.deg(),
-        )
-        .into_styled(PrimitiveStyle::with_stroke(COLOR_STROKE, stroke))
-        .draw(display)?;
+    fn draw_gauge<D: Canvas>(&self, display: &mut D, quality: Option<QualityLevel>) {
+        stroke_arc(
+            display,
+            &self.gauge_arc(GAUGE_SWEEP_DECIDEGREES),
+            COLOR_STROKE,
+        );
 
         if let (Some(value), Some(quality)) = (self.current_value(), quality) {
             let fraction = Self::gauge_fraction(self.selected_sensor(), value);
-            let sweep = (GAUGE_SWEEP_DEG * fraction).max(GAUGE_MIN_SWEEP_DEG);
-            Arc::with_center(center, ring_diameter, GAUGE_START_DEG.deg(), sweep.deg())
-                .into_styled(PrimitiveStyle::with_stroke(
-                    quality.foreground_color(),
-                    stroke,
-                ))
-                .draw(display)?;
+            let sweep = ((GAUGE_SWEEP_DECIDEGREES as f32 * fraction) as i32)
+                .max(GAUGE_MIN_SWEEP_DECIDEGREES);
+            stroke_arc(display, &self.gauge_arc(sweep), quality.foreground_color());
         }
-        Ok(())
     }
 
-    fn draw_value<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_value<D: Canvas>(&self, display: &mut D) {
         let sensor = self.selected_sensor();
         let shown = self.current_value().map(|value| {
             if sensor == SensorType::Temperature {
@@ -241,46 +194,34 @@ impl DialPage {
                 value
             }
         });
-        // A 16-byte buffer holds any formatted reading; on overflow the
-        // value is simply truncated rather than dropped. A missing reading
-        // (or none yet) is the placeholder dash.
         let mut text = heapless::String::<16>::new();
         let _ = write_reading(&mut text, shown, sensor.log_precision());
 
         let max_width = self.diameter() * VALUE_MAX_WIDTH_PERCENT / 100;
-        let scale = fit_text_scale(&text, &FONT_10X20, max_width, VALUE_MAX_SCALE);
-        draw_scaled_text_centered(
-            display,
-            &text,
-            self.offset_from_center(VALUE_OFFSET_PERCENT),
-            &FONT_10X20,
-            scale,
-            WHITE,
-        )
-    }
-
-    fn draw_pager<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
-        let dot = (self.diameter() / PAGER_DOT_DIVISOR).max(PAGER_MIN_DOT_PX);
-        let spacing = dot as i32 * PAGER_SPACING_MULTIPLIER;
-        let middle = self.offset_from_center(PAGER_OFFSET_PERCENT);
-        let first_x = middle.x - spacing * (SENSOR_COUNT as i32 - 1) / 2;
-
-        for index in 0..SENSOR_COUNT {
-            let color = if index == self.selected {
-                WHITE
-            } else {
-                COLOR_STROKE
-            };
-            Circle::with_center(Point::new(first_x + spacing * index as i32, middle.y), dot)
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(display)?;
+        let color = if shown.is_some() { WHITE } else { LIGHT_GRAY };
+        if let Some(font) = fit_font(self.look.type_scale.hero, &text, max_width) {
+            let anchor = self.offset_from_center(VALUE_OFFSET_PERCENT);
+            font.draw(display, &text, anchor, CENTERED, color);
         }
-        Ok(())
     }
 
-    fn draw_battery<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_caption<D: Canvas>(
+        &self,
+        display: &mut D,
+        text: &str,
+        offset_percent: i32,
+        color: Rgb565,
+    ) {
+        let anchor = self.offset_from_center(offset_percent);
+        self.look
+            .type_scale
+            .body
+            .draw(display, text, anchor, CENTERED, color);
+    }
+
+    fn draw_battery<D: Canvas>(&self, display: &mut D) {
         let Some(battery) = self.battery else {
-            return Ok(());
+            return;
         };
         let mut text = heapless::String::<8>::new();
         let _ = write!(text, "{}%", battery.percent);
@@ -289,7 +230,34 @@ impl DialPage {
         } else {
             LIGHT_GRAY
         };
-        self.draw_caption(display, &text, BATTERY_OFFSET_PERCENT, color)
+        let anchor = self.offset_from_center(BATTERY_OFFSET_PERCENT);
+        self.look
+            .type_scale
+            .caption
+            .draw(display, &text, anchor, CENTERED, color);
+    }
+
+    fn draw_quality<D: Canvas>(&self, display: &mut D, quality: Option<QualityLevel>) {
+        let center = self.offset_from_center(QUALITY_OFFSET_PERCENT);
+        let font = self.look.type_scale.strong;
+        match quality {
+            Some(quality) => draw_chip(
+                display,
+                center,
+                quality.label(),
+                font,
+                quality.foreground_color(),
+                quality.background_color(),
+            ),
+            None => draw_chip(
+                display,
+                center,
+                NO_READING_LABEL,
+                font,
+                LIGHT_GRAY,
+                COLOR_FOREGROUND,
+            ),
+        };
     }
 }
 
@@ -360,37 +328,29 @@ impl Page for DialPage {
         }
     }
 
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         let sensor = self.selected_sensor();
         let quality = self
             .current_value()
             .map(|value| QualityLevel::assess(sensor, value));
 
         display.clear(COLOR_BACKGROUND)?;
-        self.draw_gauge(display, quality)?;
-        self.draw_battery(display)?;
-        self.draw_caption(display, sensor.name(), NAME_OFFSET_PERCENT, LIGHT_GRAY)?;
-        self.draw_value(display)?;
+        self.draw_gauge(display, quality);
+        self.draw_battery(display);
+        self.draw_caption(display, sensor.name(), NAME_OFFSET_PERCENT, LIGHT_GRAY);
+        self.draw_value(display);
 
         let unit = if sensor == SensorType::Temperature {
             self.temperature_unit.unit_label()
         } else {
             sensor.unit()
         };
-        self.draw_caption(display, unit, UNIT_OFFSET_PERCENT, LIGHT_GRAY)?;
+        self.draw_caption(display, unit, UNIT_OFFSET_PERCENT, LIGHT_GRAY);
+        self.draw_quality(display, quality);
 
-        if let Some(quality) = quality {
-            self.draw_caption(
-                display,
-                quality.label(),
-                QUALITY_OFFSET_PERCENT,
-                quality.foreground_color(),
-            )?;
-        }
-        self.draw_pager(display)
+        let pager = self.offset_from_center(PAGER_OFFSET_PERCENT);
+        draw_pager(display, &self.look, pager, SENSOR_COUNT, self.selected);
+        Ok(())
     }
 
     fn bounds(&self) -> Rectangle {

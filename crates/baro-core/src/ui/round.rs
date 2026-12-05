@@ -11,6 +11,7 @@
 //! [`RoundFrame::band`] for the widest bezel-safe rectangle at a height instead
 //! of doing any trigonometry themselves.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::mono_font::iso_8859_1::{FONT_6X10, FONT_8X13, FONT_10X20};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle};
 use embedded_graphics::pixelcolor::Rgb565;
@@ -208,7 +209,7 @@ impl RoundFrame {
     }
 
     /// Draw `text` in `font` centred (both ways) on `center`.
-    pub fn draw_centered<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_centered<D: Canvas>(
         display: &mut D,
         text: &str,
         center: Point,
@@ -225,16 +226,13 @@ impl RoundFrame {
     }
 
     /// Clear the whole panel to the page background.
-    pub fn draw_background<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    pub fn draw_background<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         display.clear(COLOR_BACKGROUND)
     }
 
     /// Draw the centred page title under a thin rim accent, with a back
     /// arrow before it when `has_back` is set.
-    pub fn draw_title<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_title<D: Canvas>(
         &self,
         display: &mut D,
         title: &str,
@@ -275,7 +273,7 @@ impl RoundFrame {
     }
 
     /// Draw `text` centred in the footer cap.
-    pub fn draw_footer_label<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_footer_label<D: Canvas>(
         &self,
         display: &mut D,
         text: &str,
@@ -286,7 +284,7 @@ impl RoundFrame {
     }
 
     /// Draw the scroll position of `scroll` as a thumb on a right-hand arc.
-    pub fn draw_scroll_rim<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_scroll_rim<D: Canvas>(
         &self,
         display: &mut D,
         scroll: &ScrollableContainer,
@@ -308,7 +306,7 @@ impl RoundFrame {
     }
 
     /// Draw a thick bezel arc in the style of the dial's gauge ring.
-    pub fn draw_gauge_rim<D: DrawTarget<Color = Rgb565>>(
+    pub fn draw_gauge_rim<D: Canvas>(
         &self,
         display: &mut D,
         start_deg: f32,
@@ -329,7 +327,7 @@ impl RoundFrame {
     }
 
     /// Arc of `stroke` px whose outer edge runs along the bezel.
-    fn draw_rim<D: DrawTarget<Color = Rgb565>>(
+    fn draw_rim<D: Canvas>(
         &self,
         display: &mut D,
         start_deg: f32,
@@ -348,7 +346,7 @@ impl RoundFrame {
         Ok(())
     }
 
-    fn draw_text_left<D: DrawTarget<Color = Rgb565>>(
+    fn draw_text_left<D: Canvas>(
         &self,
         display: &mut D,
         text: &str,

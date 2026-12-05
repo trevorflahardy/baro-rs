@@ -2,6 +2,7 @@
 //!
 //! The Graph component orchestrates all rendering and manages data series.
 
+use crate::ui::gfx::Canvas;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -270,10 +271,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
     }
 
     /// Draw background
-    fn draw_background<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_background<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         self.bounds
             .into_styled(PrimitiveStyle::with_fill(self.background_color))
             .draw(display)
@@ -283,7 +281,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
     ///
     /// Each unbroken run between gap points is drawn on its own, so neither
     /// the line nor its fill spans a gap.
-    fn draw_series<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw_series<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         for series in self.series_collection.iter() {
             if !series.is_visible() {
                 continue;
@@ -297,7 +295,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
     }
 
     /// Draw one unbroken run of `series`: its fill, then its line.
-    fn draw_segment<D: DrawTarget<Color = Rgb565>>(
+    fn draw_segment<D: Canvas>(
         &self,
         series: &DataSeries<MAX_POINTS>,
         points: &[DataPoint],
@@ -332,10 +330,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
     }
 
     /// Draw current value display if configured
-    fn draw_current_value<D: DrawTarget<Color = Rgb565>>(
-        &self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_current_value<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         if let Some(ref config) = self.current_value_display {
             let (x, y, alignment) = match config.position {
                 CurrentValuePosition::TopRight { offset_x, offset_y } => (
@@ -377,7 +372,7 @@ impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Graph<MAX_SERIES, MAX_POI
 }
 
 impl<const MAX_SERIES: usize, const MAX_POINTS: usize> Drawable for Graph<MAX_SERIES, MAX_POINTS> {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         // Layered rendering: background → grid → series → labels → annotations
         self.draw_background(display)?;
         draw_grid(&self.grid_config, &self.viewport, display)?;

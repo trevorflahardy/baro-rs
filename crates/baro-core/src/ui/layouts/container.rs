@@ -53,6 +53,7 @@ use crate::ui::core::{
     Action, DirtyRegion, Drawable, TouchEvent, TouchPoint, TouchResult, Touchable,
 };
 use crate::ui::elements::Element;
+use crate::ui::gfx::Canvas;
 use crate::ui::styling::Style;
 use embedded_graphics::Drawable as EgDrawable;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -495,7 +496,7 @@ impl<const N: usize> Container<N> {
 }
 
 impl<const N: usize> Drawable for Container<N> {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    fn draw<D: Canvas>(&self, display: &mut D) -> Result<(), D::Error> {
         // Background/border.
         if self.style.background_color.is_some() || self.style.border_color.is_some() {
             let corner_size = Size::new(self.corner_radius, self.corner_radius);
