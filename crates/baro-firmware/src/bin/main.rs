@@ -314,19 +314,23 @@ async fn sync_time(stack: &embassy_net::Stack<'static>) -> Option<u32> {
 ///
 /// Runs before any time source is known, so the display has a state to
 /// reference straight away. Storage is initialized later, once time resolves.
+/// Build the shared application state.
+///
+/// Without a card there is no storage manager, so nothing ever waits on the
+/// SD bus; sensors are still read and shown.
 fn setup_app_state(
-    sd_card: embedded_sdmmc::SdCard<SdCardSpi, DelayImpl>,
+    sd_card: Option<embedded_sdmmc::SdCard<SdCardSpi, DelayImpl>>,
 ) -> &'static ConcreteGlobalStateType {
-    let sd_card_manager = SdCardManager::new(sd_card, SimpleTimeSource::new(0));
-    let storage_manager = StorageManager::new(sd_card_manager);
-
     static APP_STATE: StaticCell<ConcreteGlobalStateType> = StaticCell::new();
     let mut app_state = AppState::new();
     app_state.wifi_connected = false;
     app_state.time_known = false;
     app_state.run_state = AppRunState::Error;
     app_state.init_accumulator();
-    app_state.set_storage_manager(storage_manager);
+    if let Some(sd_card) = sd_card {
+        let sd_card_manager = SdCardManager::new(sd_card, SimpleTimeSource::new(0));
+        app_state.set_storage_manager(StorageManager::new(sd_card_manager));
+    }
 
     APP_STATE.init(AsyncMutex::new(app_state))
 }
@@ -505,7 +509,7 @@ async fn main(spawner: Spawner) -> ! {
 
     // === Application State Setup (does NOT require WiFi) ===
     // WiFi status and time are filled in once connectivity is resolved.
-    let app_state_ref = setup_app_state(board.sd_card);
+    let app_state_ref = setup_app_state(sd_card_present.then_some(board.sd_card));
 
     // === Spawn Display + Touch IMMEDIATELY ===
     // The display starts on WifiStatus(Connecting) so the user sees
@@ -582,23 +586,22 @@ async fn main(spawner: Spawner) -> ! {
             ))
             .await;
 
-        if sd_card_present {
-            info!("Starting sensor and storage tasks...");
-            let sensors = SensorsState::new(board.i2c_bus);
-            spawn_task!(
-                spawner,
-                "sensor reading",
-                background_sensor_reading_task(sensors, app_state_ref, initial_time)
-            );
-            spawn_task!(
-                spawner,
-                "storage event processing",
-                storage_event_processing_task(app_state_ref)
-            );
-            info!("Sensor and storage tasks started");
-        } else {
-            warn!("Skipping sensor tasks -- SD card unavailable");
+        if !sd_card_present {
+            warn!("SD card unavailable -- readings are shown but not stored");
         }
+        info!("Starting sensor and storage tasks...");
+        let sensors = SensorsState::new(board.i2c_bus);
+        spawn_task!(
+            spawner,
+            "sensor reading",
+            background_sensor_reading_task(sensors, app_state_ref, initial_time)
+        );
+        spawn_task!(
+            spawner,
+            "storage event processing",
+            storage_event_processing_task(app_state_ref)
+        );
+        info!("Sensor and storage tasks started");
     } else {
         info!("No WiFi and no valid RTC time -- showing WiFi error page");
         {

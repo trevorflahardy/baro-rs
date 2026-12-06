@@ -148,6 +148,7 @@ Sensors → shared [i32; MAX_SENSORS] values array
 - **Time windows:** 1m, 5m, 30m, 1h, 12h, 1d, 1w (`TimeWindow::ALL`).
 - **ROLLUP_CHANNEL** (`PubSubChannel`) fans events out to storage and UI subscribers.
 - **Storage** persists a raw ring buffer plus append-only rollup files. See [STORAGE.md](STORAGE.md).
+- **No SD card:** the firmware builds no storage manager; sensors are still read and shown, and nothing is persisted.
 - **Live readings** on pages come from raw samples only (`SensorData::from_raw_sample`); rollup events refresh trend data but never overwrite the live values.
 
 ### Missing readings
