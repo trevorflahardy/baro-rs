@@ -274,6 +274,7 @@ async fn setup_network_stack(
 
     static STACK: StaticCell<embassy_net::Stack<'static>> = StaticCell::new();
     let stack_ref = STACK.init(stack);
+    spawn_task!(spawner, "wifi link status", wifi_link_task(stack_ref));
 
     spawn_task!(spawner, "WiFi runner", task_wifi_runner(runner));
 
@@ -341,9 +342,8 @@ async fn resolve_time(
     i2c_bus: &'static I2cBus,
     interface: Option<Interface>,
     spawner: &Spawner,
-) -> ResolvedTime {
+) -> Option<(u32, TimeSource)> {
     let mut time: Option<(u32, TimeSource)> = None;
-    let mut stack: Option<NetStack> = None;
 
     #[cfg(feature = "rtc-ds3231")]
     let mut rtc = {
@@ -376,8 +376,6 @@ async fn resolve_time(
     // When WiFi is up, NTP is authoritative: sync and write it back to the RTC.
     if let Some(interface) = interface {
         let stack_ref = setup_network_stack(interface, spawner).await;
-        stack = Some(stack_ref);
-        DEVICE_STATUS.update(|status| status.wifi = Some(wifi_link(stack)));
         if let Some(ntp_time) = sync_time(stack_ref).await {
             time = Some((ntp_time, TimeSource::Ntp));
             #[cfg(feature = "rtc-ds3231")]
@@ -390,19 +388,11 @@ async fn resolve_time(
         }
     }
 
-    ResolvedTime { time, stack }
+    time
 }
 
-/// The network stack, once the device has joined a network.
+/// The network stack, once there is a Wi-Fi interface.
 type NetStack = &'static embassy_net::Stack<'static>;
-
-/// Outcome of [`resolve_time`].
-struct ResolvedTime {
-    /// Unix time and where it came from; `None` without a trustworthy clock.
-    time: Option<(u32, TimeSource)>,
-    /// The network stack, when Wi-Fi came up.
-    stack: Option<NetStack>,
-}
 
 /// Microseconds since boot; the clock frames are timed with.
 fn uptime_micros() -> u64 {
@@ -441,15 +431,13 @@ fn heap_usage() -> HeapUsage {
     }
 }
 
-/// Publish the facts that change on their own: uptime, heap and link state.
-fn refresh_device_status(stack: Option<NetStack>) {
+/// Publish the facts that change on their own: uptime and heap.
+fn refresh_device_status() {
     let heap = heap_usage();
-    let wifi = wifi_link(stack);
     let uptime = uptime_secs();
     DEVICE_STATUS.update(|status| {
         status.uptime_secs = Some(uptime);
         status.heap = Some(heap);
-        status.wifi = Some(wifi);
     });
 }
 
@@ -512,7 +500,8 @@ async fn main(spawner: Spawner) -> ! {
         status.i2c_devices = i2c_devices;
         status.sd_card = Some(sd_card);
     });
-    refresh_device_status(None);
+    DEVICE_STATUS.update(|status| status.wifi = Some(wifi_link(None)));
+    spawn_task!(spawner, "status", status_task());
 
     // === Application State Setup (does NOT require WiFi) ===
     // WiFi status and time are filled in once connectivity is resolved.
@@ -548,14 +537,13 @@ async fn main(spawner: Spawner) -> ! {
     // === Resolve a usable time source ===
     let display_sender = get_display_sender();
     let resolved = resolve_time(board.i2c_bus, interface, &spawner).await;
-    let time = resolved.time.map(|(unix_secs, _)| unix_secs);
-    let time_fix = resolved.time.map(|(unix_secs, source)| TimeFix {
+    let time = resolved.map(|(unix_secs, _)| unix_secs);
+    let time_fix = resolved.map(|(unix_secs, source)| TimeFix {
         source,
         unix_secs,
         uptime_secs: uptime_secs(),
     });
     DEVICE_STATUS.update(|status| status.time = time_fix);
-    spawn_task!(spawner, "status", status_task(resolved.stack));
 
     // We can operate when WiFi is up (live) or the RTC gave us a valid time
     // (offline). With neither, we have no trustworthy clock -- show the error.
@@ -694,16 +682,27 @@ fn answering_sensors(sample: &RawSample) -> SensorCount {
 
 /// Keep the device status current and tell the display when it changed.
 #[embassy_executor::task]
-async fn status_task(stack: Option<NetStack>) {
+async fn status_task() {
     let display_sender = get_display_sender();
     let mut next_heartbeat_secs = 0;
     loop {
-        refresh_device_status(stack);
+        refresh_device_status();
         let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
         if uptime_secs() >= next_heartbeat_secs {
             info!("Heartbeat: {}", Heartbeat(&DEVICE_STATUS.snapshot()));
             next_heartbeat_secs = uptime_secs() + HEARTBEAT_INTERVAL_SECS;
         }
+        Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;
+    }
+}
+
+/// Keep the Wi-Fi link state current from the moment the network stack
+/// exists, so a join or DHCP that never finishes is visible.
+#[embassy_executor::task]
+async fn wifi_link_task(stack: NetStack) {
+    loop {
+        let wifi = wifi_link(Some(stack));
+        DEVICE_STATUS.update(|status| status.wifi = Some(wifi));
         Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;
     }
 }
