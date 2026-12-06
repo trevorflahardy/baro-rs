@@ -114,6 +114,12 @@ const MAIN_LOOP_IDLE_SECS: u64 = 10;
 /// the product is silent unless something matters.
 const PLAY_BOOT_CHIME: bool = true;
 
+/// Bring-up aid: a page to open once boot has finished, in place of the home
+/// page or the Wi-Fi error. `Some(PageId::TestPattern)` or
+/// `Some(PageId::Diagnostics)` reaches those pages on a board whose touch
+/// does not work yet or that has neither Wi-Fi nor a clock.
+const BOOT_PAGE: Option<PageId> = None;
+
 static NET_RESOURCES: StaticCell<StackResources<NET_SOCKET_COUNT>> = StaticCell::new();
 static WIFI_CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
 
@@ -583,7 +589,9 @@ async fn main(spawner: Spawner) -> ! {
 
         info!("Time source available -- navigating to Home page");
         display_sender
-            .send(DisplayRequest::NavigateToPage(PageId::Home))
+            .send(DisplayRequest::NavigateToPage(
+                BOOT_PAGE.unwrap_or(PageId::Home),
+            ))
             .await;
 
         if sd_card_present {
@@ -612,7 +620,9 @@ async fn main(spawner: Spawner) -> ! {
             state.run_state = AppRunState::Error;
         }
         display_sender
-            .send(DisplayRequest::NavigateToPage(PageId::WifiStatus))
+            .send(DisplayRequest::NavigateToPage(
+                BOOT_PAGE.unwrap_or(PageId::WifiStatus),
+            ))
             .await;
     }
 

@@ -423,10 +423,10 @@ impl SensorType {
     pub const fn short_name(self) -> &'static str {
         match self {
             Self::Temperature => "Temp",
-            Self::Humidity => "Humid",
+            Self::Humidity => "Humidity",
             Self::Co2 => "CO2",
             Self::Lux => "Light",
-            Self::Pressure => "Press",
+            Self::Pressure => "Pressure",
         }
     }
 }

@@ -82,6 +82,7 @@ crates/baro-core/src/
 ├── async_i2c_bus.rs      # Shared async I2C bus handle
 ├── audio/                # Voice: Sound vocabulary, Synth (16-bit PCM), request_sound channel
 ├── config.rs             # Runtime configuration / settings persistence
+├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, heartbeat line
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
 ├── framebuffer.rs        # PSRAM-backed framebuffer abstraction
@@ -97,7 +98,8 @@ crates/baro-core/src/
 │   ├── factory.rs        # PageWrapper::create (the one place pages are built), back_target
 │   ├── settings/         # list.rs (SettingsPage), display.rs (DisplaySettingsPage)
 │   ├── trend/            # page, plot, data, stats, constants
-│   ├── monitor.rs        # Live reading of every sensor
+│   ├── diagnostics/      # page.rs (DiagnosticsPage), section, rows
+│   ├── test_pattern.rs   # Display and touch test pattern
 │   ├── wifi_status.rs    # WifiState / WifiStatusPage
 │   ├── page.rs           # Page trait + PageWrapper enum
 │   ├── page_manager.rs   # Transitions
@@ -120,6 +122,7 @@ crates/baro-firmware/src/
 ├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, max98357a.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
+├── crash.rs              # Panic record kept in RTC memory across a reboot; reset cause
 ├── i2c_scan.rs           # Boot-time I2C bus scan (probing + logging)
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
@@ -186,7 +189,7 @@ of the `values[]` array and has no index. It keeps Unix time across power cycles
 so the device can run offline (no WiFi/NTP); see `bin/main.rs` for the time
 resolution flow.
 
-`SensorType` (in `sensors/mod.rs`) is the canonical enum used by UI surfaces. Its `ALL` slice drives anything that enumerates sensors (e.g. `MonitorPage`) — extend `ALL` when adding a new sensor so those surfaces pick it up automatically.
+`SensorType` (in `sensors/mod.rs`) is the canonical enum used by UI surfaces. Its `ALL` slice drives anything that enumerates sensors (e.g. `DiagnosticsPage`) — extend `ALL` when adding a new sensor so those surfaces pick it up automatically.
 
 Feature flags (all enabled by default):
 `sensor-sht40`, `sensor-scd41`, `sensor-bh1750`, `sensor-bmp388`, `rtc-ds3231`.
@@ -212,19 +215,34 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 | `FacePage`             | `pages/home/face.rs`         | Home: every reading as a round complication around a verdict |
 | `DialPage`             | `pages/home/dial.rs`         | One sensor: big reading, gauge ring, quality chip |
 | `TrendPage`            | `pages/trend/page.rs`        | One sensor over a time window, with avg/min/max   |
-| `MonitorPage`          | `pages/monitor.rs`           | Every sensor's live reading, once each            |
+| `DiagnosticsPage`      | `pages/diagnostics/page.rs`  | Live readings and the device's own state, in sections |
+| `TestPatternPage`      | `pages/test_pattern.rs`      | Display geometry, colour and touch check          |
 | `SettingsPage`         | `pages/settings/list.rs`     | Settings index                                    |
 | `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit                                  |
 | `WifiStatusPage`       | `pages/wifi_status.rs`       | Connecting / Connected / Error                    |
 
 **Home and navigation.** There is one home page on every panel, `FacePage`. On a round panel it is a honeycomb of seven equal circles that fills the glass (`face_layout.rs`): the five sensors as complications (reading, unit, short name, a 270° ring filled to the reading's place in its range and coloured by its quality), a device complication at the bottom (menu, battery) and a hub disc in the centre with the verdict for the room. On a rectangular panel the same six complications sit in two rows of three with the verdict as a chip between them. A missing sensor's complication is grey and reads `--`, and the hub then says how many sensors are missing instead of giving a verdict.
 
-- Home: tap a complication → that sensor's `DialPage`; tap the hub → the dial of the sensor behind the verdict (the monitor while sensors are missing); tap the device complication → settings.
+- Home: tap a complication → that sensor's `DialPage`; tap the hub → the dial of the sensor behind the verdict (diagnostics while sensors are missing); tap the device complication → settings.
 - Dial: swipe or tap the left/right edge → previous/next sensor (pager dots sit in the gauge's opening); tap the middle → `TrendPage`; tap the top → home.
 - Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
-- Settings → Display, Monitor; the header goes back. `pages::back_target` is the one definition of where back leads.
+- Settings → Display, Diagnostics, Pattern; the header goes back.
+- Diagnostics: tap below the header → next section (Sensors, Device, I2C bus, Storage and network, Performance, Last panic); the header goes back.
+- Test pattern: touching it moves the marker; the Exit button goes back. `pages::back_target` is the one definition of where back leads.
 
 `PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
+
+### Diagnostics
+
+`baro-core/src/diagnostics/` holds what the device knows about itself, as plain data that is tested on the host.
+
+- **`DEVICE_STATUS`** (`DeviceStatusStore`) is the one shared `DeviceStatus`: firmware version, uptime, reset cause, last panic, expected I2C devices, SD card, Wi-Fi link and address, time source, heap, battery, answering sensors and frame timing. Every field is an `Option` (or an empty list) until something reports it, and the page writes `--` for `None`. Firmware tasks call `DEVICE_STATUS.update(|status| ...)`; `status_task` refreshes uptime, heap and link state every `STATUS_REFRESH_INTERVAL_SECS` and sends `DisplayRequest::RefreshStatus`, on which the display manager hands the active page a snapshot as `PageEvent::DeviceStatus`. The simulator builds the same struct in `mock.rs`.
+- **Panics** (`bin/main.rs`, `crash.rs`): the handler logs `PANIC at <file>:<line>: <message>`, stores that text in RTC fast memory (`#[ram(unstable(rtc_fast, persistent))]`, which a software reset keeps and a power cycle clears), waits `PANIC_REBOOT_DELAY_MS` and calls `esp_hal::system::software_reset()`. CPU exceptions reach the same handler. A second panic while reporting resets at once.
+- **Reset reason**: at boot the firmware logs `Reset reason: <cause> (<SocResetReason>)` from `esp_hal::system::reset_reason()` and, after a panic, `Last panic: <text>`. A software reset with a stored panic record is reported as `panic`.
+- **Frame timing**: `DisplayManager` takes a microsecond clock (`MicrosClock`) from the platform, times page drawing and the flush of every frame, logs `Frame timing: frames N, draw avg A ms max B ms, flush avg C ms max D ms, largest box WxH` every `FRAME_LOG_INTERVAL_SECS` in which a frame was drawn, and publishes the last frame and interval in `DeviceStatus::frames`. `FrameBuffer::flush` returns the size of the box it sent.
+- **Heartbeat**: `status_task` logs `Heartbeat: up N s, heap U KiB used F KiB free, internal I KiB free, sensors A/T, Wi-Fi <state>, SD <state>` every `HEARTBEAT_INTERVAL_SECS` (`diagnostics/heartbeat.rs` formats it). A heartbeat that stops means the device hung.
+- `BOOT_PAGE` in `bin/main.rs` opens a chosen page after boot (for example `Some(PageId::TestPattern)`) in place of home or the Wi-Fi error, for a board whose touch does not work yet.
+- No watchdog is armed: SD card access is blocking SPI under the app-state lock and its worst-case stall is not known.
 
 ### Voice
 
@@ -256,4 +274,4 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` monitor, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data and device status, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` diagnostics, `P` the test pattern, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
