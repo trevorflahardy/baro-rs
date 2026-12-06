@@ -35,9 +35,11 @@ const ICON_MIN_STROKE_PX: u32 = 2;
 
 /// Centre of the page header below the top edge, at the reference panel.
 const HEADER_CENTER_REF_PX: u32 = 60;
-/// Height of the band at the top of a page that acts as the back target:
-/// 9 mm on the reference panel (466 px across 36.35 mm).
-const HEADER_TOUCH_REF_PX: u32 = 116;
+/// Smallest side of anything meant to be touched: 9 mm on the reference
+/// panel (466 px across 36.35 mm).
+pub const TOUCH_TARGET_REF_PX: u32 = 116;
+/// Height of the band at the top of a page that acts as the back target.
+const HEADER_TOUCH_REF_PX: u32 = TOUCH_TARGET_REF_PX;
 /// Space between the back chevron and the title, relative to cap height.
 const HEADER_CHEVRON_GAP_CAPS: i32 = 1;
 

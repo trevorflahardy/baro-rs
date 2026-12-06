@@ -8,10 +8,8 @@ pub mod settings;
 pub mod trend;
 pub mod wifi_status;
 
-pub use factory::{PageContext, trend_page_spec};
-pub use home::dial::DialPage;
-pub use home::grid::HomeGridPage;
-pub use home::outdoor::HomePage;
+pub use factory::{PageContext, back_target, default_trend_window};
+pub use home::{DialPage, FacePage};
 pub use monitor::MonitorPage;
 pub use page::{Page, PageWrapper};
 pub use page_manager::PageManager;

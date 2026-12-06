@@ -28,30 +28,31 @@ pub const COLOR_STROKE: Rgb565 = Rgb565::new(42 >> 3, 46 >> 2, 51 >> 3);
 // ============================================================================
 // Status Level Colors
 // ============================================================================
+//
+// Four hues a quarter turn apart, so the order reads at a glance: cyan,
+// green, amber, red. Each background is its foreground at
+// `STATUS_TINT_ALPHA` over black, already quantised to RGB565; the hues are
+// chosen to stay clean when dimmed like this, since tracks, chips and graph
+// fills are all dim tints.
 
-/// Excellent status foreground - bright teal-green
-pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(82 >> 3, 224 >> 2, 160 >> 3);
+/// Opacity of a status colour used as a quiet surface (chips, gauge tracks).
+pub const STATUS_TINT_ALPHA: u8 = 48;
 
-/// Excellent status background - dark teal
-pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(12 >> 3, 40 >> 2, 30 >> 3);
+/// Excellent: cyan.
+pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(56 >> 3, 208 >> 2, 255 >> 3);
+pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(1, 10, 6);
 
-/// Good status foreground - moderate green
-pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(150 >> 3, 214 >> 2, 96 >> 3);
+/// Good: green.
+pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(48 >> 3, 216 >> 2, 128 >> 3);
+pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(1, 10, 3);
 
-/// Good status background - dark green
-pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(26 >> 3, 40 >> 2, 16 >> 3);
+/// Poor: amber.
+pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 196 >> 2, 48 >> 3);
+pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(6, 9, 1);
 
-/// Poor status foreground - warm orange
-pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 176 >> 2, 72 >> 3);
-
-/// Poor status background - dark orange-brown
-pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(48 >> 3, 32 >> 2, 10 >> 3);
-
-/// Bad status foreground - muted red
-pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 98 >> 2, 98 >> 3);
-
-/// Bad status background - dark red
-pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(50 >> 3, 18 >> 2, 18 >> 3);
+/// Bad: red.
+pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 92 >> 2, 80 >> 3);
+pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(6, 4, 2);
 
 // ============================================================================
 // Text Colors
@@ -68,6 +69,24 @@ pub const GRAY: Rgb565 = Rgb565::new(16, 32, 16);
 
 /// Dark gray - for subtle text
 pub const DARK_GRAY: Rgb565 = Rgb565::new(10, 20, 10);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::gfx::dim;
+
+    #[test]
+    fn status_backgrounds_are_tints_of_their_foregrounds() {
+        for (foreground, background) in [
+            (COLOR_EXCELLENT_FOREGROUND, COLOR_EXCELLENT_BACKGROUND),
+            (COLOR_GOOD_FOREGROUND, COLOR_GOOD_BACKGROUND),
+            (COLOR_POOR_FOREGROUND, COLOR_POOR_BACKGROUND),
+            (COLOR_BAD_FOREGROUND, COLOR_BAD_BACKGROUND),
+        ] {
+            assert_eq!(dim(foreground, STATUS_TINT_ALPHA), background);
+        }
+    }
+}
 
 // ============================================================================
 // Color Palette

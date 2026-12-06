@@ -85,7 +85,9 @@ const FONTS: &[FontSpec] = &[
     text(Face::Bold, 16),
     text(Face::Bold, 22),
     text(Face::Bold, 34),
+    numerals(18),
     numerals(26),
+    numerals(34),
     numerals(48),
     numerals(64),
     numerals(88),
@@ -115,6 +117,22 @@ fn main() {
         render_font(spec, &font_dir, &out_dir, &mut source);
     }
     fs::write(out_dir.join("font_atlases.rs"), source).expect("OUT_DIR is writable");
+}
+
+/// Give every digit the advance of the widest one, centred in it, so a
+/// reading keeps its width and position as its digits change.
+fn make_digits_tabular(glyphs: &mut [RenderedGlyph]) {
+    let widest = glyphs
+        .iter()
+        .filter(|glyph| glyph.ch.is_ascii_digit())
+        .map(|glyph| glyph.advance)
+        .max()
+        .unwrap_or(0);
+    for glyph in glyphs.iter_mut().filter(|glyph| glyph.ch.is_ascii_digit()) {
+        let spare = widest - glyph.advance;
+        glyph.left += (spare / 2) as i32;
+        glyph.advance = widest;
+    }
 }
 
 fn render_font(spec: &FontSpec, font_dir: &Path, out_dir: &Path, source: &mut String) {
@@ -147,6 +165,10 @@ fn render_font(spec: &FontSpec, font_dir: &Path, out_dir: &Path, source: &mut St
             top: -(metrics.ymin + metrics.height as i32),
             offset,
         });
+    }
+
+    if spec.numerals_only {
+        make_digits_tabular(&mut glyphs);
     }
 
     let line = font

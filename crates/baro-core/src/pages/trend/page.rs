@@ -18,9 +18,9 @@ use crate::ui::gfx::{
     CENTERED, Canvas, Font, HAlign, LEFT_MIDDLE, RIGHT_MIDDLE, SUBPIXELS_PER_PX, VAlign,
     fill_circle, fill_under_curve, stroke_curve,
 };
-use crate::ui::kit::{Look, draw_header};
+use crate::ui::kit::{Look, draw_back_chevron, draw_forward_chevron, draw_header};
 use crate::ui::reading::write_reading;
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, LIGHT_GRAY, WHITE};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
 
 use super::constants::{
     FILL_TOP_ALPHA, GUIDE_LINE_COUNT, LAYOUT, MIN_STROKE_PX, NOW_DOT_HALO_PX, NOW_LABEL,
@@ -66,6 +66,15 @@ impl TrendPage {
             current_quality: QualityLevel::Good,
             current_timestamp: 0,
         }
+    }
+
+    pub fn sensor(&self) -> SensorType {
+        self.sensor
+    }
+
+    /// The time window the page plots.
+    pub fn window(&self) -> TimeWindow {
+        self.window
     }
 
     pub fn load_historical_data(&mut self, rollups: &[Rollup], current_time: u32) {
@@ -141,40 +150,64 @@ impl TrendPage {
         self.profile.center().x
     }
 
-    /// "30m · Excellent": the window in grey, the verdict in its colour.
+    /// "< 30m >  Excellent": the window between the chevrons that switch
+    /// it, then the verdict in its colour. A chevron is dim when there is no
+    /// window further that way.
     fn draw_subtitle<D: Canvas>(&self, display: &mut D) {
         let font = self.look.type_scale.caption;
         let y = self.row(LAYOUT.subtitle_ref_px);
+        let cap = font.cap_height_px;
         let window = self.window.label();
-        if self.stats.count == 0 {
-            font.draw(
-                display,
-                window,
-                Point::new(self.center_x(), y),
-                CENTERED,
-                LIGHT_GRAY,
-            );
-            return;
-        }
-        let quality = self.current_quality.label();
-        let gap = font.cap_height_px;
-        let total = font.text_width(window) as i32 + gap + font.text_width(quality) as i32;
-        let left = self.center_x() - total / 2;
-        let drawn = font.draw(
+        let window_width = font.text_width(window) as i32;
+        // Each chevron sits in a square one cap height wide.
+        let switch_width = window_width + 2 * (cap + cap / 2);
+        let quality = (self.stats.count > 0).then_some(self.current_quality);
+        let quality_width =
+            quality.map_or(0, |quality| cap + font.text_width(quality.label()) as i32);
+        let left = self.center_x() - (switch_width + quality_width) / 2;
+
+        let chevron_color = |available: bool| if available { LIGHT_GRAY } else { COLOR_STROKE };
+        draw_back_chevron(
             display,
-            window,
-            Point::new(left, y),
-            LEFT_MIDDLE,
-            LIGHT_GRAY,
+            &self.look,
+            Point::new(left + cap / 2, y),
+            cap as u32,
+            chevron_color(self.window.shorter().is_some()),
         );
-        let quality_x = left + drawn as i32 + gap;
         font.draw(
             display,
-            quality,
-            Point::new(quality_x, y),
-            LEFT_MIDDLE,
-            self.current_quality.foreground_color(),
+            window,
+            Point::new(left + switch_width / 2, y),
+            CENTERED,
+            WHITE,
         );
+        draw_forward_chevron(
+            display,
+            &self.look,
+            Point::new(left + switch_width - cap / 2, y),
+            cap as u32,
+            chevron_color(self.window.longer().is_some()),
+        );
+
+        if let Some(quality) = quality {
+            font.draw(
+                display,
+                quality.label(),
+                Point::new(left + switch_width + cap, y),
+                LEFT_MIDDLE,
+                quality.foreground_color(),
+            );
+        }
+    }
+
+    /// The window a press at `point` switches to: shorter on the left half
+    /// of the page, longer on the right.
+    fn window_at(&self, point: Point) -> Option<TimeWindow> {
+        if point.x < self.center_x() {
+            self.window.shorter()
+        } else {
+            self.window.longer()
+        }
     }
 
     /// The largest numeral font no taller than the value row allows.
@@ -318,7 +351,7 @@ impl TrendPage {
 
 impl Page for TrendPage {
     fn id(&self) -> PageId {
-        PageId::TrendPage
+        PageId::Trend(self.sensor)
     }
 
     fn title(&self) -> &str {
@@ -378,12 +411,14 @@ impl Page for TrendPage {
     }
 
     fn handle_touch(&mut self, event: TouchEvent) -> Option<Action> {
-        if let TouchEvent::Press(point) = event
-            && self.look.header_zone().contains(point.to_point())
-        {
+        let TouchEvent::Press(point) = event else {
+            return None;
+        };
+        let point = point.to_point();
+        if self.look.header_zone().contains(point) {
             return Some(Action::GoBack);
         }
-        None
+        self.window_at(point).map(Action::SetTrendWindow)
     }
 
     fn update(&mut self) {}
@@ -468,13 +503,37 @@ mod tests {
         }
     }
 
+    fn press(x: u16, y: u16) -> TouchEvent {
+        TouchEvent::Press(TouchPoint { x, y })
+    }
+
     #[test]
-    fn header_press_goes_back_and_the_plot_does_not() {
+    fn the_header_goes_back() {
         let mut page = page(DisplayProfile::ROUND_466);
-        let header = TouchEvent::Press(TouchPoint { x: 233, y: 40 });
-        assert_eq!(page.handle_touch(header), Some(Action::GoBack));
-        let plot = TouchEvent::Press(TouchPoint { x: 233, y: 250 });
-        assert_eq!(page.handle_touch(plot), None);
+        assert_eq!(page.handle_touch(press(233, 40)), Some(Action::GoBack));
+    }
+
+    #[test]
+    fn the_sides_of_the_page_step_through_the_windows() {
+        let profile = DisplayProfile::ROUND_466;
+        let mut page = TrendPage::new(profile, SensorType::Co2, TimeWindow::ThirtyMinutes);
+        assert_eq!(
+            page.handle_touch(press(100, 250)),
+            Some(Action::SetTrendWindow(TimeWindow::FiveMinutes))
+        );
+        assert_eq!(
+            page.handle_touch(press(360, 250)),
+            Some(Action::SetTrendWindow(TimeWindow::OneHour))
+        );
+    }
+
+    #[test]
+    fn the_windows_stop_at_both_ends() {
+        let profile = DisplayProfile::ROUND_466;
+        let mut shortest = TrendPage::new(profile, SensorType::Co2, TimeWindow::OneMinute);
+        assert_eq!(shortest.handle_touch(press(100, 250)), None);
+        let mut longest = TrendPage::new(profile, SensorType::Co2, TimeWindow::OneWeek);
+        assert_eq!(longest.handle_touch(press(360, 250)), None);
     }
 
     #[test]

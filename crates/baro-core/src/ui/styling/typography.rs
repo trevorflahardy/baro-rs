@@ -8,8 +8,9 @@ use crate::display_profile::DisplayProfile;
 use crate::ui::gfx::Font;
 use crate::ui::gfx::font::{
     FIGTREE_BOLD_16, FIGTREE_BOLD_22, FIGTREE_BOLD_34, FIGTREE_MEDIUM_12, FIGTREE_MEDIUM_14,
-    FIGTREE_MEDIUM_22, FIGTREE_MEDIUM_28, FIGTREE_NUMERALS_26, FIGTREE_NUMERALS_48,
-    FIGTREE_NUMERALS_64, FIGTREE_NUMERALS_88, FIGTREE_NUMERALS_124,
+    FIGTREE_MEDIUM_22, FIGTREE_MEDIUM_28, FIGTREE_NUMERALS_18, FIGTREE_NUMERALS_26,
+    FIGTREE_NUMERALS_34, FIGTREE_NUMERALS_48, FIGTREE_NUMERALS_64, FIGTREE_NUMERALS_88,
+    FIGTREE_NUMERALS_124,
 };
 
 /// Shortest panel side, in pixels, that gets the large type scale. The
@@ -29,6 +30,8 @@ pub struct TypeScale {
     pub title: &'static Font,
     /// Secondary readings: statistics, tiles, list values.
     pub value: &'static Font,
+    /// Readings inside small round gauges.
+    pub gauge: &'static Font,
     /// The one reading a page is about, largest first; use the first that
     /// fits (see [`crate::ui::gfx::fit_font`]).
     pub hero: &'static [&'static Font],
@@ -55,6 +58,7 @@ impl TypeScale {
         strong: &FIGTREE_BOLD_22,
         title: &FIGTREE_BOLD_34,
         value: &FIGTREE_NUMERALS_48,
+        gauge: &FIGTREE_NUMERALS_34,
         hero: &LARGE_HERO,
     };
 
@@ -65,6 +69,7 @@ impl TypeScale {
         strong: &FIGTREE_BOLD_16,
         title: &FIGTREE_BOLD_16,
         value: &FIGTREE_NUMERALS_26,
+        gauge: &FIGTREE_NUMERALS_18,
         hero: &SMALL_HERO,
     };
 

@@ -19,7 +19,7 @@ pub mod reading;
 pub mod styling;
 
 // Re-export commonly used items.
-pub use crate::config::{HomePageMode, TemperatureUnit};
+pub use crate::config::TemperatureUnit;
 pub use crate::display_profile::{DisplayProfile, DisplayShape, SizeClass};
 pub use core::{
     Action, DirtyRegion, Drawable, Interactive, PageEvent, PageId, SensorData, StorageEvent,

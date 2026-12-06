@@ -5,9 +5,9 @@ extern crate alloc;
 use crate::ui::gfx::Canvas;
 use alloc::boxed::Box;
 
-use crate::config::{DeviceConfig, HomePageMode, TemperatureUnit};
+use crate::config::{DeviceConfig, TemperatureUnit};
 use crate::sensors::SensorType;
-use crate::storage::RawSample;
+use crate::storage::{RawSample, TimeWindow};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
@@ -63,8 +63,8 @@ pub enum Action {
     RefreshData,
     /// Custom action with ID
     Custom(u16),
-    /// Update the home page mode (Outdoor vs Home)
-    UpdateHomePageMode(HomePageMode),
+    /// Show the trend page on screen over a different time window
+    SetTrendWindow(TimeWindow),
     /// Update the temperature display unit (Celsius vs Fahrenheit)
     UpdateTemperatureUnit(TemperatureUnit),
 }
@@ -72,24 +72,18 @@ pub enum Action {
 /// Page identifier for navigation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageId {
+    /// The face: every reading at once
     Home,
-    /// Single-sensor dial home page for compact and round displays
-    HomeDial,
-    /// 2x2 mini-graph grid home page (stationary indoor mode)
-    HomeGrid,
+    /// One sensor, full screen
+    Dial(SensorType),
+    /// History of one sensor
+    Trend(SensorType),
     Settings,
-    /// Display settings sub-page (home page mode selector)
+    /// Display settings sub-page
     DisplaySettings,
-    /// Monitor page (live sensor feed + storage log, formerly Settings)
+    /// Live readings of every sensor
     Monitor,
-    Graphs,
-    TrendPage,
-    TrendTemperature,
-    TrendHumidity,
-    TrendCo2,
-    TrendLux,
-    TrendPressure,
-    /// Combined WiFi status page (connecting + error states)
+    /// Wi-Fi status (connecting and error states)
     WifiStatus,
 }
 
@@ -197,7 +191,7 @@ pub enum PageEvent {
     RollupEvent(Box<crate::storage::accumulator::RollupEvent>),
     /// System event
     SystemEvent(SystemEvent),
-    /// Device configuration changed (temperature unit, home page mode, etc.)
+    /// Device configuration changed (temperature unit)
     ConfigChanged(DeviceConfig),
     /// Battery state changed; `None` means no battery is connected.
     BatteryUpdate(Option<crate::power::BatteryStatus>),

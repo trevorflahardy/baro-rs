@@ -1,21 +1,16 @@
-//! Home page variants
+//! Home screens.
 //!
-//! Three home page implementations for different use cases:
-//!
-//! - **Outdoor** (`outdoor.rs`): status-first dashboard with a headline and
-//!   sensor rows sorted worst first.
-//!
-//! - **Grid** (`grid.rs`): 2x2 cards, each with a reading and a sparkline;
-//!   touching a card opens that sensor's trend page.
-//!
-//! - **Dial** (`dial.rs`): One sensor at a time with a bezel-following gauge.
-//!   Used on compact and round displays, where a dashboard does not fit.
+//! - **Face** (`face.rs`): every reading at once, as round complications
+//!   around a verdict. This is the home page.
+//! - **Dial** (`dial.rs`): one sensor, with a gauge ring that follows the
+//!   bezel. Opened from the face; swipe to move between sensors.
 
+mod complication;
 pub mod dial;
-pub mod grid;
-pub mod outdoor;
-mod status_icon;
+pub mod face;
+mod face_layout;
+mod gauge;
+mod verdict;
 
 pub use dial::DialPage;
-pub use grid::HomeGridPage;
-pub use outdoor::HomePage;
+pub use face::FacePage;

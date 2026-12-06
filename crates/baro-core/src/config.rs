@@ -13,16 +13,6 @@ pub struct InternetConfig<'a> {
     pub password: &'a str,
 }
 
-/// Which home page style to use
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HomePageMode {
-    /// Status-first dashboard (banner + sorted sensor rows) for outdoor/backpack use
-    #[default]
-    Outdoor,
-    /// 2x2 mini-graph grid with auto-cycling for stationary indoor use
-    Home,
-}
-
 /// Temperature display unit
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TemperatureUnit {
@@ -57,9 +47,49 @@ impl TemperatureUnit {
     }
 }
 
-/// Device-level configuration that persists to SD card
+/// Device-level configuration that persists to SD card.
+///
+/// The encoding is positional (postcard), so a field can never simply be
+/// removed: its bytes would be read as the next field.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DeviceConfig {
-    pub home_page_mode: HomePageMode,
+    /// One byte kept so configurations saved with an earlier layout still
+    /// load. Its value is ignored.
+    reserved: u8,
     pub temperature_unit: TemperatureUnit,
+}
+
+impl DeviceConfig {
+    pub const fn new(temperature_unit: TemperatureUnit) -> Self {
+        Self {
+            reserved: 0,
+            temperature_unit,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device configuration as stored when the first byte selected a home
+    /// page style (here its second option), followed by Fahrenheit.
+    const SAVED_WITH_HOME_STYLE: [u8; 2] = [1, 1];
+
+    #[test]
+    fn configurations_saved_with_the_earlier_layout_still_load() {
+        let config: DeviceConfig =
+            postcard::from_bytes(&SAVED_WITH_HOME_STYLE).expect("old layout decodes");
+        assert_eq!(config.temperature_unit, TemperatureUnit::Fahrenheit);
+    }
+
+    #[test]
+    fn a_saved_configuration_keeps_its_length() {
+        let mut buffer = [0u8; 8];
+        let written =
+            postcard::to_slice(&DeviceConfig::new(TemperatureUnit::Fahrenheit), &mut buffer)
+                .expect("fits");
+        assert_eq!(written.len(), SAVED_WITH_HOME_STYLE.len());
+        assert_eq!(written[1], SAVED_WITH_HOME_STYLE[1]);
+    }
 }
