@@ -81,8 +81,10 @@ pub enum PageId {
     Settings,
     /// Display settings sub-page
     DisplaySettings,
-    /// Live readings of every sensor
-    Monitor,
+    /// Live sensor readings and the device's own state
+    Diagnostics,
+    /// Display and touch test pattern
+    TestPattern,
     /// Wi-Fi status (connecting and error states)
     WifiStatus,
 }
@@ -195,6 +197,8 @@ pub enum PageEvent {
     ConfigChanged(DeviceConfig),
     /// Battery state changed; `None` means no battery is connected.
     BatteryUpdate(Option<crate::power::BatteryStatus>),
+    /// A fresh snapshot of the device's own state
+    DeviceStatus(Box<crate::diagnostics::DeviceStatus>),
 }
 
 /// Sensor data for event system

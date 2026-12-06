@@ -31,7 +31,7 @@ const TOUCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// One-line key summary logged at start-up.
 const KEY_HELP: &str = "Keys: 1=Home 2..6=Dial (temperature, humidity, CO2, lux, pressure) \
-     T=Trend of the dial on screen 7=Settings 8=Display 9=Monitor 0=WiFi Q=Quit";
+     T=Trend of the dial on screen 7=Settings 8=Display 9=Diagnostics P=Test pattern 0=WiFi Q=Quit";
 
 /// Map a key to the page it opens. `current` is the page on screen.
 fn keycode_to_page(keycode: Keycode, current: PageId) -> Option<PageId> {
@@ -44,8 +44,9 @@ fn keycode_to_page(keycode: Keycode, current: PageId) -> Option<PageId> {
         Keycode::Num6 | Keycode::Kp6 => Some(PageId::Dial(SensorType::Pressure)),
         Keycode::Num7 | Keycode::Kp7 => Some(PageId::Settings),
         Keycode::Num8 | Keycode::Kp8 => Some(PageId::DisplaySettings),
-        Keycode::Num9 | Keycode::Kp9 => Some(PageId::Monitor),
+        Keycode::Num9 | Keycode::Kp9 => Some(PageId::Diagnostics),
         Keycode::Num0 | Keycode::Kp0 => Some(PageId::WifiStatus),
+        Keycode::P => Some(PageId::TestPattern),
         Keycode::T => match current {
             PageId::Dial(sensor) => Some(PageId::Trend(sensor)),
             _ => None,

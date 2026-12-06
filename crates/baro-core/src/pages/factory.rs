@@ -6,11 +6,11 @@
 //! written once and tested on the host.
 //!
 //! The page set is fixed: the face, a dial and a trend per sensor, settings
-//! with its two sub-pages, and the Wi-Fi notice.
+//! with its sub-pages, and the Wi-Fi notice.
 //!
 //! ```text
 //! Home (face) -> Dial(sensor) -> Trend(sensor)
-//!             -> Settings     -> DisplaySettings | Monitor
+//!             -> Settings     -> DisplaySettings | Diagnostics | TestPattern
 //! ```
 
 extern crate alloc;
@@ -18,10 +18,11 @@ use alloc::boxed::Box;
 
 use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
+use crate::pages::diagnostics::DiagnosticsPage;
 use crate::pages::home::{DialPage, FacePage};
-use crate::pages::monitor::MonitorPage;
 use crate::pages::page::PageWrapper;
 use crate::pages::settings::{DisplaySettingsPage, SettingsPage};
+use crate::pages::test_pattern::TestPatternPage;
 use crate::pages::trend::TrendPage;
 use crate::pages::wifi_status::{WifiState, WifiStatusPage};
 use crate::sensor_store::SensorDataStore;
@@ -53,7 +54,7 @@ pub const fn default_trend_window(sensor: SensorType) -> TimeWindow {
 pub const fn back_target(current: PageId) -> PageId {
     match current {
         PageId::Trend(sensor) => PageId::Dial(sensor),
-        PageId::DisplaySettings | PageId::Monitor => PageId::Settings,
+        PageId::DisplaySettings | PageId::Diagnostics | PageId::TestPattern => PageId::Settings,
         PageId::Home | PageId::Dial(_) | PageId::Settings | PageId::WifiStatus => PageId::Home,
     }
 }
@@ -81,10 +82,13 @@ impl PageWrapper {
                 context.profile,
                 context.temperature_unit,
             ))),
-            PageId::Monitor => {
-                let mut page = MonitorPage::new(context.profile);
+            PageId::Diagnostics => {
+                let mut page = DiagnosticsPage::new(context.profile);
                 page.load_from_store(context.sensor_store);
-                Self::Monitor(Box::new(page))
+                Self::Diagnostics(Box::new(page))
+            }
+            PageId::TestPattern => {
+                Self::TestPattern(Box::new(TestPatternPage::new(context.profile)))
             }
             PageId::WifiStatus => Self::WifiStatus(Box::new(WifiStatusPage::new(
                 context.profile,
@@ -127,7 +131,8 @@ mod tests {
             PageId::Home,
             PageId::Settings,
             PageId::DisplaySettings,
-            PageId::Monitor,
+            PageId::Diagnostics,
+            PageId::TestPattern,
             PageId::WifiStatus,
         ]
         .into_iter()

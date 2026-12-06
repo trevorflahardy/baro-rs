@@ -174,7 +174,8 @@ pub enum PageWrapper {
     Dial(Box<crate::pages::home::dial::DialPage>),
     Settings(Box<crate::pages::settings::SettingsPage>),
     DisplaySettings(Box<crate::pages::settings::DisplaySettingsPage>),
-    Monitor(Box<crate::pages::monitor::MonitorPage>),
+    Diagnostics(Box<crate::pages::diagnostics::DiagnosticsPage>),
+    TestPattern(Box<crate::pages::test_pattern::TestPatternPage>),
     TrendPage(Box<crate::pages::trend::TrendPage>),
     WifiStatus(Box<crate::pages::wifi_status::WifiStatusPage>),
 }
@@ -187,7 +188,8 @@ macro_rules! delegate_page {
             PageWrapper::Dial(page) => page.$method($($arg),*),
             PageWrapper::Settings(page) => page.$method($($arg),*),
             PageWrapper::DisplaySettings(page) => page.$method($($arg),*),
-            PageWrapper::Monitor(page) => page.$method($($arg),*),
+            PageWrapper::Diagnostics(page) => page.$method($($arg),*),
+            PageWrapper::TestPattern(page) => page.$method($($arg),*),
             PageWrapper::TrendPage(page) => page.$method($($arg),*),
             PageWrapper::WifiStatus(page) => page.$method($($arg),*),
         }

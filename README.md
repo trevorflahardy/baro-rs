@@ -26,7 +26,7 @@ This README is the project's roadmap.
 <img width="200" alt="Home face with every reading on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-home.png" />
 <img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-dial-temperature.png" />
 <img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-trend-pressure.png" />
-<img width="200" alt="Live monitor on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-monitor.png" />
+<img width="200" alt="Diagnostics on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/6dd11a7612d8f9dc6acb66cc2240f7be17617e47/pr-bringup/round-466-diagnostics-sensors.png" />
 </p>
 
 *The instrument UI as it stands today, rendered by the desktop simulator for
@@ -159,7 +159,7 @@ Baro is in active development. **Working today:**
 - 10-second sampling into multi-tier rollups (raw, 5-minute, hourly, daily) on
   microSD, designed for years of retention
 - Touch UI: a watch-face home with every reading, a dial per sensor, trend
-  graphs over seven time windows, live monitor, settings
+  graphs over seven time windows, diagnostics, display test pattern, settings
 - Wi-Fi with validated NTP time sync, and an RTC fallback so it runs fully
   offline
 - A resolution- and shape-independent UI layer (rectangular or round panels)
@@ -356,12 +356,13 @@ make sim-shots PROFILE=round-240
 | 2   | Temperature dial                       |
 | 3   | Humidity dial                          |
 | 4   | CO₂ dial                               |
-| 5   | Lux dial                               |
+| 5   | Light dial                             |
 | 6   | Pressure dial                          |
 | T   | Trend of the dial on screen            |
 | 7   | Settings                               |
 | 8   | Display settings                       |
-| 9   | Monitor                                |
+| 9   | Diagnostics                            |
+| P   | Display and touch test pattern         |
 | 0   | WiFi status                            |
 | Q   | Quit                                   |
 

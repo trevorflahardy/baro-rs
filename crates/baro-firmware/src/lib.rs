@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod app_state;
 pub mod board;
+pub mod crash;
 pub mod drivers;
 pub mod i2c_scan;
 pub mod ntp;

@@ -342,7 +342,7 @@ impl SensorType {
     /// All supported sensor types, in canonical display order.
     ///
     /// Extend this array when adding a new sensor so UI surfaces that
-    /// enumerate sensors (e.g. the live monitor) pick it up automatically.
+    /// enumerate sensors (e.g. the diagnostics page) pick it up automatically.
     pub const ALL: &'static [SensorType] = &[
         SensorType::Temperature,
         SensorType::Humidity,
@@ -423,10 +423,10 @@ impl SensorType {
     pub const fn short_name(self) -> &'static str {
         match self {
             Self::Temperature => "Temp",
-            Self::Humidity => "Humid",
+            Self::Humidity => "Humidity",
             Self::Co2 => "CO2",
             Self::Lux => "Light",
-            Self::Pressure => "Press",
+            Self::Pressure => "Pressure",
         }
     }
 }

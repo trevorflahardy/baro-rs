@@ -6,12 +6,14 @@
 //! as no answer.
 
 use baro_core::async_i2c_bus::AsyncI2cDevice;
+use baro_core::diagnostics::{I2cDevicePresence, MAX_I2C_DEVICES};
 use baro_core::i2c_scan::{
     self, FIRST_PROBE_ADDRESS, KnownDevice, LAST_PROBE_ADDRESS, ScanReport, ScanResult,
     probe_addresses,
 };
 use embassy_time::{Duration, Instant, with_timeout};
 use embedded_hal_async::i2c::I2c as _;
+use heapless::Vec;
 use log::{info, warn};
 
 use crate::board::{self, I2cBus};
@@ -95,15 +97,20 @@ async fn scan(bus: &I2cBus) -> ScanResult {
     result
 }
 
+/// Every expected device, with whether it answered.
+pub type ExpectedDevices = Vec<I2cDevicePresence, MAX_I2C_DEVICES>;
+
 /// Scan the shared bus and log one line per responding address, a summary,
-/// and a warning for each expected device that did not answer.
-pub async fn log_bus_scan(bus: &I2cBus) {
+/// and a warning for each expected device that did not answer. Returns the
+/// expected devices for the diagnostics page.
+pub async fn log_bus_scan(bus: &I2cBus) -> ExpectedDevices {
     info!(
         "I2C scan: probing 0x{:02X}..=0x{:02X}",
         FIRST_PROBE_ADDRESS, LAST_PROBE_ADDRESS
     );
     let device_groups: [&[KnownDevice]; 2] = [EXTERNAL_DEVICES, board::I2C_DEVICES];
-    let report = ScanReport::new(scan(bus).await, &device_groups);
+    let result = scan(bus).await;
+    let report = ScanReport::new(result, &device_groups);
 
     for responder in report.responders() {
         info!("I2C scan: {}", responder);
@@ -112,4 +119,15 @@ pub async fn log_bus_scan(bus: &I2cBus) {
     for missing in report.missing() {
         warn!("I2C scan: {}", missing);
     }
+
+    device_groups
+        .iter()
+        .flat_map(|group| group.iter())
+        .filter(|device| device.expected)
+        .map(|device| I2cDevicePresence {
+            name: device.name,
+            present: device.is_present_in(&result),
+        })
+        .take(MAX_I2C_DEVICES)
+        .collect()
 }

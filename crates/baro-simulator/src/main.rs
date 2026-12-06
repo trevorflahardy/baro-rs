@@ -29,17 +29,18 @@
 //!
 //! | Key | Action                                  |
 //! |-----|-----------------------------------------|
-//! | 0   | Pressure trend                          |
-//! | 1   | Home (mode-aware; the dial when compact)|
-//! | 2   | Temperature trend                       |
-//! | 3   | Humidity trend                          |
-//! | 4   | CO2 trend                               |
-//! | 5   | Lux trend                               |
-//! | 6   | Settings page                           |
-//! | 7   | WiFi status                             |
-//! | 8   | Home Grid page                          |
-//! | 9   | Monitor page                            |
-//! | D   | Dial home page                          |
+//! | 1   | Home                                    |
+//! | 2   | Temperature dial                        |
+//! | 3   | Humidity dial                           |
+//! | 4   | CO2 dial                                |
+//! | 5   | Light dial                              |
+//! | 6   | Pressure dial                           |
+//! | T   | Trend of the dial on screen             |
+//! | 7   | Settings                                |
+//! | 8   | Display settings                        |
+//! | 9   | Diagnostics                             |
+//! | P   | Display and touch test pattern          |
+//! | 0   | WiFi status                             |
 //! | Q   | Quit                                    |
 //!
 //! Mouse clicks are forwarded as touch events.

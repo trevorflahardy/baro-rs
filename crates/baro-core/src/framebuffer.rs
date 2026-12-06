@@ -116,18 +116,19 @@ impl FrameBuffer {
     ///
     /// Only the bounding rectangle of changed pixels, grown to even
     /// boundaries, is sent via `fill_contiguous`. If nothing changed, this is
-    /// a no-op.
-    pub fn flush<D>(&mut self, display: &mut D) -> Result<(), D::Error>
+    /// a no-op. Returns the size of the rectangle sent, `None` when nothing
+    /// was.
+    pub fn flush<D>(&mut self, display: &mut D) -> Result<Option<Size>, D::Error>
     where
         D: DrawTarget<Color = Rgb565>,
     {
         let Some(touched) = self.dirty.take() else {
-            return Ok(());
+            return Ok(None);
         };
         // A page clears its area and redraws it, so most touched pixels end
         // up exactly as the panel already shows them. Send only what differs.
         let Some(rect) = self.changed_within(touched) else {
-            return Ok(());
+            return Ok(None);
         };
         let rect = rect.aligned(self.width, self.height);
 
@@ -159,7 +160,7 @@ impl FrameBuffer {
             let row = y * stride + rect.min_x..y * stride + rect.min_x + width;
             self.shown[row.clone()].copy_from_slice(&self.pixels[row]);
         }
-        Ok(())
+        Ok(Some(area.size))
     }
 
     /// Send the whole frame, whatever the panel is thought to show. For

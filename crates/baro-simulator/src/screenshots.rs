@@ -11,14 +11,14 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics_simulator::{OutputSettingsBuilder, SimulatorDisplay};
 use log::info;
 
-use baro_core::pages::{Page, PageWrapper, WifiState, WifiStatusPage};
+use baro_core::pages::{DiagnosticsPage, Page, PageWrapper, WifiState, WifiStatusPage};
 use baro_core::sensors::SensorType;
 use baro_core::storage::TimeWindow;
-use baro_core::ui::PageId;
+use baro_core::ui::{PageId, TouchEvent, TouchPoint};
 
 use crate::app::{Simulator, SimulatorError};
 use crate::cli::{NamedProfile, sensor_slug};
-use crate::mock::SensorFaults;
+use crate::mock::{MOCK_PANIC_MESSAGE, SensorFaults};
 
 /// Mock clock start for screenshots: 2025-12-04 00:00:00 UTC.
 const SCREENSHOT_EPOCH_SECS: u64 = 1_764_806_400;
@@ -35,7 +35,25 @@ enum Shot {
     Page(PageId),
     /// A trend page on a window other than its sensor's default.
     Trend(SensorType, TimeWindow),
+    /// The diagnostics page after this many presses, each of which steps to
+    /// the next section.
+    Diagnostics {
+        presses: usize,
+    },
+    /// The last section of the diagnostics page after a panic.
+    DiagnosticsAfterPanic,
 }
+
+/// File-name suffix of each section of the diagnostics page, in the order
+/// the page steps through them.
+const DIAGNOSTICS_SECTIONS: [&str; DiagnosticsPage::SECTION_COUNT] = [
+    "sensors",
+    "device",
+    "bus",
+    "links",
+    "performance",
+    "no-panic",
+];
 
 /// Every page state worth reviewing, with its file-name suffix.
 fn shot_list() -> Vec<(String, Shot)> {
@@ -48,8 +66,15 @@ fn shot_list() -> Vec<(String, Shot)> {
             "display-settings".into(),
             Shot::Page(PageId::DisplaySettings),
         ),
-        ("monitor".into(), Shot::Page(PageId::Monitor)),
+        ("test-pattern".into(), Shot::Page(PageId::TestPattern)),
     ];
+    for (presses, section) in DIAGNOSTICS_SECTIONS.iter().enumerate() {
+        shots.push((
+            format!("diagnostics-{section}"),
+            Shot::Diagnostics { presses },
+        ));
+    }
+    shots.push(("diagnostics-panic".into(), Shot::DiagnosticsAfterPanic));
     for sensor in SensorType::ALL {
         let slug = sensor_slug(*sensor);
         shots.push((format!("dial-{slug}"), Shot::Page(PageId::Dial(*sensor))));
@@ -82,6 +107,10 @@ pub fn run(
     let output_settings = OutputSettingsBuilder::new().scale(scale).build();
 
     for (name, shot) in shot_list() {
+        simulator.set_last_panic(match shot {
+            Shot::DiagnosticsAfterPanic => Some(MOCK_PANIC_MESSAGE),
+            _ => None,
+        });
         let page = build_shot(&mut simulator, &shot);
         simulator.show(page);
         // A few live readings, so log-style pages have entries to show.
@@ -111,5 +140,20 @@ fn build_shot(simulator: &mut Simulator, shot: &Shot) -> PageWrapper {
         }
         Shot::Page(page_id) => simulator.build_page(*page_id),
         Shot::Trend(sensor, window) => simulator.build_trend(*sensor, *window),
+        Shot::Diagnostics { presses } => diagnostics_after(simulator, *presses),
+        Shot::DiagnosticsAfterPanic => {
+            diagnostics_after(simulator, DiagnosticsPage::SECTION_COUNT - 1)
+        }
     }
+}
+
+/// The diagnostics page after `presses` presses in the middle of the panel.
+fn diagnostics_after(simulator: &mut Simulator, presses: usize) -> PageWrapper {
+    let center = simulator.profile().center();
+    let point = TouchPoint::new(center.x as u16, center.y as u16);
+    let mut page = simulator.build_page(PageId::Diagnostics);
+    for _ in 0..presses {
+        page.handle_touch(TouchEvent::Press(point));
+    }
+    page
 }

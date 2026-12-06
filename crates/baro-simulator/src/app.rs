@@ -2,7 +2,7 @@
 //!
 //! Mirrors what the firmware's `DisplayManager` does around a page: build it
 //! through [`PageWrapper::create`], load trend history, hand it the current
-//! configuration and battery state, and react to the actions it returns.
+//! configuration, battery state and device status, and react to the actions it returns.
 
 use std::fmt;
 
@@ -12,6 +12,7 @@ use embedded_graphics_simulator::SimulatorDisplay;
 use log::info;
 
 use baro_core::config::{DeviceConfig, TemperatureUnit};
+use baro_core::diagnostics::DeviceStatus;
 use baro_core::display_profile::DisplayProfile;
 use baro_core::framebuffer::FrameBuffer;
 use baro_core::pages::{Page, PageContext, PageWrapper, back_target};
@@ -22,7 +23,7 @@ use baro_core::storage::TimeWindow;
 use baro_core::ui::{Action, PageEvent, PageId};
 
 use crate::bezel::apply_bezel_mask;
-use crate::mock::{MockSensorGenerator, SensorFaults, mock_battery};
+use crate::mock::{MockSensorGenerator, SensorFaults, mock_battery, mock_device_status};
 
 /// Readings pushed into the sensor store at start-up, so pages open on
 /// settled values.
@@ -52,6 +53,11 @@ pub struct Simulator {
     temperature_unit: TemperatureUnit,
     sensor_store: SensorDataStore,
     sensor_gen: MockSensorGenerator,
+    faults: SensorFaults,
+    /// Mock clock when the simulated device booted.
+    boot_epoch_secs: u64,
+    /// Panic message the mock device reports from its last boot.
+    last_panic: Option<&'static str>,
     battery: Option<BatteryStatus>,
     page: PageWrapper,
     /// Pages draw here, as on the device, and the result is copied out.
@@ -66,7 +72,7 @@ impl Simulator {
         start_epoch_secs: u64,
         faults: SensorFaults,
     ) -> Result<Self, SimulatorError> {
-        let mut sensor_gen = MockSensorGenerator::new(start_epoch_secs, faults);
+        let mut sensor_gen = MockSensorGenerator::new(start_epoch_secs, faults.clone());
         let mut sensor_store = SensorDataStore::new();
         for _ in 0..WARM_UP_SAMPLE_COUNT {
             sensor_store.push(&sensor_gen.next_sample(WARM_UP_STEP_SECS));
@@ -85,6 +91,9 @@ impl Simulator {
             temperature_unit,
             sensor_store,
             sensor_gen,
+            faults,
+            boot_epoch_secs: start_epoch_secs,
+            last_panic: None,
             battery: mock_battery(),
             page,
             framebuffer: FrameBuffer::new(&profile),
@@ -173,6 +182,26 @@ impl Simulator {
         let data = self.sensor_gen.next_sample(step_secs);
         self.sensor_store.push(&data);
         self.page.on_event(&PageEvent::SensorUpdate(data));
+        let status = self.device_status();
+        self.page.on_event(&PageEvent::DeviceStatus(status));
+    }
+
+    /// Make the mock device report `message` as the panic behind its last
+    /// reboot, or none.
+    pub fn set_last_panic(&mut self, message: Option<&'static str>) {
+        self.last_panic = message;
+    }
+
+    /// What the mock device knows about itself right now.
+    fn device_status(&self) -> Box<DeviceStatus> {
+        let now_secs = self.sensor_gen.now_secs();
+        Box::new(mock_device_status(
+            &self.profile,
+            &self.faults,
+            now_secs,
+            now_secs.saturating_sub(self.boot_epoch_secs),
+            self.last_panic,
+        ))
     }
 
     /// Draw the active page the way the firmware does, into the framebuffer
@@ -188,12 +217,18 @@ impl Simulator {
 
     fn deliver_state_to_page(&mut self) {
         let config = self.device_config();
-        deliver_state(&mut self.page, config, self.battery);
+        let status = self.device_status();
+        deliver_state(&mut self.page, config, self.battery, status);
     }
 
     /// Give a page built outside [`Self::build_page`] the current state.
     pub fn prepare(&self, page: &mut PageWrapper) {
-        deliver_state(page, self.device_config(), self.battery);
+        deliver_state(
+            page,
+            self.device_config(),
+            self.battery,
+            self.device_status(),
+        );
     }
 
     fn device_config(&self) -> DeviceConfig {
@@ -201,9 +236,15 @@ impl Simulator {
     }
 }
 
-/// Hand a page the configuration and battery state, as the firmware does
-/// after every navigation.
-fn deliver_state(page: &mut PageWrapper, config: DeviceConfig, battery: Option<BatteryStatus>) {
+/// Hand a page the configuration, battery state and device status, as the
+/// firmware does after every navigation.
+fn deliver_state(
+    page: &mut PageWrapper,
+    config: DeviceConfig,
+    battery: Option<BatteryStatus>,
+    status: Box<DeviceStatus>,
+) {
     page.on_event(&PageEvent::ConfigChanged(config));
     page.on_event(&PageEvent::BatteryUpdate(battery));
+    page.on_event(&PageEvent::DeviceStatus(status));
 }

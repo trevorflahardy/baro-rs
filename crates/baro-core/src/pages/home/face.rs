@@ -280,11 +280,11 @@ impl FacePage {
     }
 
     /// Where a press on the hub leads: the sensor behind the verdict, or the
-    /// monitor when sensors are silent.
+    /// diagnostics page when sensors are silent.
     fn hub_target(&self) -> Option<PageId> {
         match self.verdict() {
             Verdict::Waiting => None,
-            Verdict::Missing(_) => Some(PageId::Monitor),
+            Verdict::Missing(_) => Some(PageId::Diagnostics),
             Verdict::Level { driver, .. } => Some(PageId::Dial(driver)),
         }
     }
@@ -492,6 +492,32 @@ mod tests {
                         assert_eq!(canvas.pixel(point), COLOR_BACKGROUND, "{point:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// The hub names the sensor behind a poor verdict on its second line;
+    /// every name must fit the disc at that height.
+    #[test]
+    fn every_sensor_name_fits_the_hub() {
+        for profile in [DisplayProfile::round(466), DisplayProfile::round(240)] {
+            let page = page_with(profile, clean_air());
+            let Some(hub_radius) = page.layout.hub_radius_px else {
+                continue;
+            };
+            let look = &page.look;
+            let font = look.type_scale.caption;
+            let radius = hub_radius.saturating_sub(look.px(HUB_INSET_REF_PX)) as f32;
+            let reach =
+                look.offset(HUB_LINE_OFFSET_REF_PX) as f32 + font.line_height() as f32 / 2.0;
+            let chord = 2.0 * (radius * radius - reach * reach).sqrt();
+            for sensor in SensorType::ALL {
+                let width = font.text_width(sensor.short_name()) as f32;
+                assert!(
+                    width <= chord,
+                    "{} is {width} px wide, the hub has {chord} px on {profile:?}",
+                    sensor.short_name()
+                );
             }
         }
     }

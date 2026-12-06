@@ -61,6 +61,8 @@ smoltcp = { version = "0.13.1", default-features = false, features = [
 ] }
 
 static_cell = "2.1.1"
+critical-section = "1.2.0"
+portable-atomic = { version = "1.15.0", default-features = false }
 embedded-hal = "1.0.0"
 embedded-graphics = "0.8.2"
 embedded-hal-bus = { version = "0.3.0", features = ["async"] }

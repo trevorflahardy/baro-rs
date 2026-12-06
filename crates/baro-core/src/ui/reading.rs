@@ -7,7 +7,7 @@
 use core::fmt::{self, Write};
 
 /// Drawn in place of a reading the sensor did not deliver. Plain ASCII, so
-/// every font (and the ASCII-only monitor log) can show it.
+/// every font can show it.
 pub const MISSING_READING_TEXT: &str = "--";
 
 /// Write `value` with `precision` fractional digits, or
