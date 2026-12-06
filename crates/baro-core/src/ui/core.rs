@@ -83,6 +83,8 @@ pub enum PageId {
     DisplaySettings,
     /// Live readings of every sensor
     Monitor,
+    /// Display and touch test pattern
+    TestPattern,
     /// Wi-Fi status (connecting and error states)
     WifiStatus,
 }

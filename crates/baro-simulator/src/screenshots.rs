@@ -49,6 +49,7 @@ fn shot_list() -> Vec<(String, Shot)> {
             Shot::Page(PageId::DisplaySettings),
         ),
         ("monitor".into(), Shot::Page(PageId::Monitor)),
+        ("test-pattern".into(), Shot::Page(PageId::TestPattern)),
     ];
     for sensor in SensorType::ALL {
         let slug = sensor_slug(*sensor);

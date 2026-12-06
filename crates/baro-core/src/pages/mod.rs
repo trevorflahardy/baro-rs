@@ -5,6 +5,7 @@ pub mod monitor;
 pub mod page;
 pub mod page_manager;
 pub mod settings;
+pub mod test_pattern;
 pub mod trend;
 pub mod wifi_status;
 
@@ -14,5 +15,6 @@ pub use monitor::MonitorPage;
 pub use page::{Page, PageWrapper};
 pub use page_manager::PageManager;
 pub use settings::{DisplaySettingsPage, SettingsPage};
+pub use test_pattern::TestPatternPage;
 pub use trend::TrendPage;
 pub use wifi_status::{WifiState, WifiStatusPage};

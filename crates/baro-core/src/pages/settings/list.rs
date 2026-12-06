@@ -1,4 +1,7 @@
-//! Settings index: one large row per settings area.
+//! Settings index: one large button per settings area.
+//!
+//! The glass has room for two rows of full touch-target height under the
+//! header. The first row is one button; the second is split in two.
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
@@ -6,7 +9,7 @@ use embedded_graphics::primitives::Rectangle;
 use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
-use crate::ui::gfx::{Canvas, LEFT_MIDDLE, fill_rounded_rect};
+use crate::ui::gfx::{CENTERED, Canvas, LEFT_MIDDLE, fill_rounded_rect};
 use crate::ui::kit::{Look, draw_forward_chevron, draw_header};
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, LIGHT_GRAY, WHITE};
 
@@ -23,10 +26,24 @@ const ROW_INSET_REF_PX: u32 = 40;
 const ROW_LINE_PITCH_REF_PX: u32 = 36;
 const CHEVRON_SIZE_REF_PX: u32 = 22;
 
+/// Rows of buttons under the header.
+const ROW_COUNT: usize = 2;
+
+/// Which part of its row a button fills.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Span {
+    Full,
+    LeftHalf,
+    RightHalf,
+}
+
 struct SettingsCategory {
     label: &'static str,
+    /// Second line of a full-width button.
     subtitle: &'static str,
     target: PageId,
+    row: usize,
+    span: Span,
 }
 
 const CATEGORIES: &[SettingsCategory] = &[
@@ -34,11 +51,22 @@ const CATEGORIES: &[SettingsCategory] = &[
         label: "Display",
         subtitle: "Temperature unit",
         target: PageId::DisplaySettings,
+        row: 0,
+        span: Span::Full,
     },
     SettingsCategory {
         label: "Monitor",
-        subtitle: "Live sensor feed",
+        subtitle: "",
         target: PageId::Monitor,
+        row: 1,
+        span: Span::LeftHalf,
+    },
+    SettingsCategory {
+        label: "Pattern",
+        subtitle: "",
+        target: PageId::TestPattern,
+        row: 1,
+        span: Span::RightHalf,
     },
 ];
 
@@ -60,15 +88,15 @@ impl SettingsPage {
         self.dirty = true;
     }
 
-    /// Screen area of row `index`: as wide as the glass allows at its height.
+    /// Screen area of row `row`: as wide as the glass allows at its height.
     /// Every row is as wide as the narrowest one, so the list reads as one
     /// column.
-    fn row_bounds(&self, index: usize) -> Rectangle {
+    fn row_bounds(&self, row: usize) -> Rectangle {
         let height = self.look.px(ROW_HEIGHT_REF_PX);
         let pitch = height + self.look.px(ROW_GAP_REF_PX);
         let margin = self.look.px(ROW_SIDE_MARGIN_REF_PX);
         let top_of = |row: usize| self.look.content_top() + (row as u32 * pitch) as i32;
-        let width = (0..CATEGORIES.len())
+        let width = (0..ROW_COUNT)
             .map(|row| {
                 self.look
                     .profile
@@ -79,12 +107,32 @@ impl SettingsPage {
             .min()
             .unwrap_or(0);
         let left = self.look.profile.center().x - width as i32 / 2;
-        Rectangle::new(Point::new(left, top_of(index)), Size::new(width, height))
+        Rectangle::new(Point::new(left, top_of(row)), Size::new(width, height))
     }
 
-    fn draw_row<D: Canvas>(&self, display: &mut D, index: usize, category: &SettingsCategory) {
-        let bounds = self.row_bounds(index);
+    /// Screen area of a category's button.
+    fn button_bounds(&self, category: &SettingsCategory) -> Rectangle {
+        let row = self.row_bounds(category.row);
+        let half_width = row.size.width.saturating_sub(self.look.px(ROW_GAP_REF_PX)) / 2;
+        let half = Size::new(half_width, row.size.height);
+        match category.span {
+            Span::Full => row,
+            Span::LeftHalf => Rectangle::new(row.top_left, half),
+            Span::RightHalf => {
+                let left = row.top_left.x + (row.size.width - half_width) as i32;
+                Rectangle::new(Point::new(left, row.top_left.y), half)
+            }
+        }
+    }
+
+    fn draw_button<D: Canvas>(&self, display: &mut D, category: &SettingsCategory) {
+        let bounds = self.button_bounds(category);
         fill_rounded_rect(display, bounds, bounds.size.height / 2, COLOR_FOREGROUND);
+        if category.span != Span::Full {
+            let font = self.look.type_scale.body;
+            font.draw(display, category.label, bounds.center(), CENTERED, WHITE);
+            return;
+        }
 
         let inset = self.look.px(ROW_INSET_REF_PX) as i32;
         let half_pitch = self.look.px(ROW_LINE_PITCH_REF_PX) as i32 / 2;
@@ -140,9 +188,8 @@ impl Page for SettingsPage {
         }
         CATEGORIES
             .iter()
-            .enumerate()
-            .find(|(index, _)| self.row_bounds(*index).contains(point))
-            .map(|(_, category)| Action::NavigateToPage(category.target))
+            .find(|category| self.button_bounds(category).contains(point))
+            .map(|category| Action::NavigateToPage(category.target))
     }
 
     fn update(&mut self) {}
@@ -154,8 +201,8 @@ impl Page for SettingsPage {
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         display.clear(COLOR_BACKGROUND)?;
         draw_header(display, &self.look, PAGE_TITLE, true);
-        for (index, category) in CATEGORIES.iter().enumerate() {
-            self.draw_row(display, index, category);
+        for category in CATEGORIES {
+            self.draw_button(display, category);
         }
         Ok(())
     }
@@ -200,7 +247,7 @@ mod tests {
         for profile in PROFILES {
             let page = SettingsPage::new(profile);
             let mut previous_bottom = page.look.content_top();
-            for index in 0..CATEGORIES.len() {
+            for index in 0..ROW_COUNT {
                 let row = page.row_bounds(index);
                 let bottom_right = row.bottom_right().expect("row is not empty");
                 assert!(row.top_left.y >= previous_bottom);
@@ -212,17 +259,60 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_a_full_touch_target_on_the_amoled() {
+    fn buttons_stay_inside_their_row_and_apart() {
+        for profile in PROFILES {
+            let page = SettingsPage::new(profile);
+            for (index, category) in CATEGORIES.iter().enumerate() {
+                assert!(category.row < ROW_COUNT);
+                let button = page.button_bounds(category);
+                let row = page.row_bounds(category.row);
+                assert_eq!(button.intersection(&row), button, "{profile:?}");
+                for other in &CATEGORIES[index + 1..] {
+                    let overlap = button.intersection(&page.button_bounds(other));
+                    assert!(overlap.is_zero_sized(), "{profile:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn button_labels_fit_their_buttons() {
+        for profile in PROFILES {
+            let page = SettingsPage::new(profile);
+            let font = page.look.type_scale.body;
+            for category in CATEGORIES {
+                let button = page.button_bounds(category);
+                // A pill's ends are rounded: at the top and bottom of a line
+                // of text they have already cut into its width.
+                let radius = i64::from(button.size.height / 2);
+                let half_line = i64::from(font.line_height() / 2);
+                let end_inset = radius - (radius * radius - half_line * half_line).isqrt();
+                let room = i64::from(button.size.width) - 2 * end_inset;
+                assert!(
+                    i64::from(font.text_width(category.label)) < room,
+                    "{profile:?} {}",
+                    category.label
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn buttons_are_a_full_touch_target_on_the_amoled() {
         let page = SettingsPage::new(DisplayProfile::ROUND_466);
-        assert!(page.row_bounds(0).size.height >= ROW_HEIGHT_REF_PX);
+        for category in CATEGORIES {
+            let button = page.button_bounds(category);
+            assert!(button.size.height >= ROW_HEIGHT_REF_PX);
+            assert!(button.size.width >= ROW_HEIGHT_REF_PX);
+        }
     }
 
     #[test]
     fn pressing_a_row_opens_its_page() {
         for profile in PROFILES {
             let mut page = SettingsPage::new(profile);
-            for (index, category) in CATEGORIES.iter().enumerate() {
-                let center = page.row_bounds(index).center();
+            for category in CATEGORIES {
+                let center = page.button_bounds(category).center();
                 assert_eq!(
                     page.handle_touch(press(center)),
                     Some(Action::NavigateToPage(category.target))
