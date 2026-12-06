@@ -11,8 +11,7 @@ quality.
 |--------|-------|
 | `core.rs` | `Action`, `PageEvent`, `PageId`, `SensorData`, `TouchEvent` |
 | `gfx/` | Rendering: `Canvas`, fonts, shapes, charts, blending, trig |
-| `kit.rs` | `Look` (type scale and scaling for a panel) and shared pieces: header, chip, pager, chevrons |
-| `layouts/` | `ScrollableContainer`: a scrolling viewport |
+| `kit.rs` | `Look` (type scale and scaling for a panel) and shared pieces: header, chip, chevrons |
 | `reading.rs` | How a reading is written, including a missing one |
 | `styling/` | Palette, `TypeScale`, container styles |
 

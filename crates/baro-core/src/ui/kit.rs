@@ -1,4 +1,4 @@
-//! Shared visual vocabulary of the pages: chips, cards, pager dots, icons.
+//! Shared visual vocabulary of the pages: the header, chips and line icons.
 //!
 //! Pages compose these instead of drawing their own variants, so the product
 //! looks like one thing. Sizes are given at the reference panel (the 466 px
@@ -10,7 +10,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::display_profile::DisplayProfile;
 use crate::ui::gfx::{CENTERED, Canvas, Font, fill_circle, fill_rounded_rect, stroke_line};
-use crate::ui::styling::{COLOR_STROKE, LIGHT_GRAY, TypeScale, WHITE};
+use crate::ui::styling::{LIGHT_GRAY, TypeScale, WHITE};
 
 /// Shortest side of the panel the reference sizes are drawn for.
 const REFERENCE_SIDE_PX: u32 = 466;
@@ -21,13 +21,6 @@ const CHIP_PAD_X_DENOMINATOR: u32 = 4;
 /// Height of a chip relative to the cap height of its text.
 const CHIP_HEIGHT_NUMERATOR: u32 = 5;
 const CHIP_HEIGHT_DENOMINATOR: u32 = 2;
-
-/// Pager geometry at the reference panel.
-const PAGER_DOT_REF_PX: u32 = 10;
-const PAGER_GAP_REF_PX: u32 = 12;
-/// The current page's marker is a pill this many dots wide.
-const PAGER_ACTIVE_WIDTH_DOTS: u32 = 3;
-const PAGER_MIN_DOT_PX: u32 = 4;
 
 /// Stroke of line icons at the reference panel.
 const ICON_STROKE_REF_PX: u32 = 4;
@@ -138,33 +131,6 @@ pub fn draw_chip<C: Canvas>(
     rect
 }
 
-/// A row of page dots centred on `center`; the selected one is a pill.
-pub fn draw_pager<C: Canvas>(
-    canvas: &mut C,
-    look: &Look,
-    center: Point,
-    count: usize,
-    selected: usize,
-) {
-    let dot = look.px(PAGER_DOT_REF_PX).max(PAGER_MIN_DOT_PX);
-    let gap = look.px(PAGER_GAP_REF_PX).max(PAGER_MIN_DOT_PX);
-    let active_width = dot * PAGER_ACTIVE_WIDTH_DOTS;
-    let total = dot * (count as u32 - 1) + active_width + gap * (count as u32 - 1);
-    let mut x = center.x - total as i32 / 2;
-    let top = center.y - dot as i32 / 2;
-
-    for index in 0..count {
-        let (width, color) = if index == selected {
-            (active_width, WHITE)
-        } else {
-            (dot, COLOR_STROKE)
-        };
-        let rect = Rectangle::new(Point::new(x, top), Size::new(width, dot));
-        fill_rounded_rect(canvas, rect, dot / 2, color);
-        x += (width + gap) as i32;
-    }
-}
-
 /// A "<" chevron, `size_px` tall, centred on `center`.
 pub fn draw_back_chevron<C: Canvas>(
     canvas: &mut C,
@@ -228,33 +194,6 @@ pub fn draw_more_dots<C: Canvas>(canvas: &mut C, center: Point, dot_radius_px: u
     }
 }
 
-/// A tick mark centred on `center`, `size_px` wide.
-pub fn draw_check<C: Canvas>(
-    canvas: &mut C,
-    look: &Look,
-    center: Point,
-    size_px: u32,
-    color: Rgb565,
-) {
-    let unit = size_px as i32 / 4;
-    let elbow = Point::new(center.x - unit / 2, center.y + unit);
-    let stroke = look.icon_stroke();
-    stroke_line(
-        canvas,
-        Point::new(center.x - 2 * unit, center.y),
-        elbow,
-        stroke,
-        color,
-    );
-    stroke_line(
-        canvas,
-        elbow,
-        Point::new(center.x + 2 * unit, center.y - unit - unit / 2),
-        stroke,
-        color,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,18 +219,5 @@ mod tests {
         assert!(rect.size.width > font.text_width("Good"));
         assert!(rect.size.height > font.cap_height_px as u32);
         assert_eq!(rect.center(), center);
-    }
-
-    #[test]
-    fn pager_is_centred() {
-        let look = Look::new(DisplayProfile::ROUND_466);
-        let mut canvas = FrameBuffer::new(&look.profile);
-        draw_pager(&mut canvas, &look, Point::new(233, 400), 5, 2);
-        let lit: alloc::vec::Vec<i32> = (0..466)
-            .filter(|x| canvas.pixel(Point::new(*x, 400)) != Rgb565::BLACK)
-            .collect();
-        let left = *lit.first().expect("dots drawn");
-        let right = *lit.last().expect("dots drawn");
-        assert!(((left + right) / 2 - 233).abs() <= 1);
     }
 }

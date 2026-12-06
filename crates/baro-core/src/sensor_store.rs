@@ -61,8 +61,7 @@ impl SensorDataStore {
 
     /// Get sparkline ring buffer data for a sensor index (0–4).
     ///
-    /// Returns `(buffer, count, head)` matching the layout used by
-    /// `HomeGridPage::SensorCard`.
+    /// Returns `(buffer, count, head)`.
     pub fn sparkline(
         &self,
         sensor_idx: usize,
