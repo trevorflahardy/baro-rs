@@ -23,10 +23,10 @@ card, and is built to run unattended for a very long time.
 This README is the project's roadmap.
 
 <p align="center">
-<img width="200" alt="Home face with every reading on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/cb95e8c368764658b67f3c55720f5c8ed0efd15a/pr-ui-466/after/round-466-home.png" />
-<img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/cb95e8c368764658b67f3c55720f5c8ed0efd15a/pr-ui-466/after/round-466-dial-temperature.png" />
-<img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/cb95e8c368764658b67f3c55720f5c8ed0efd15a/pr-ui-466/after/round-466-trend-pressure.png" />
-<img width="200" alt="Live monitor on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/cb95e8c368764658b67f3c55720f5c8ed0efd15a/pr-ui-466/after/round-466-monitor.png" />
+<img width="200" alt="Home face with every reading on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-home.png" />
+<img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-dial-temperature.png" />
+<img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-trend-pressure.png" />
+<img width="200" alt="Live monitor on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-monitor.png" />
 </p>
 
 *The instrument UI as it stands today, rendered by the desktop simulator for

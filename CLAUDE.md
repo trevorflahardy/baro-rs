@@ -221,7 +221,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 
 - Home: tap a complication → that sensor's `DialPage`; tap the hub → the dial of the sensor behind the verdict (the monitor while sensors are missing); tap the device complication → settings.
 - Dial: swipe or tap the left/right edge → previous/next sensor (pager dots sit in the gauge's opening); tap the middle → `TrendPage`; tap the top → home.
-- Trend: tap the left/right half of the page → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
+- Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
 - Settings → Display, Monitor; the header goes back. `pages::back_target` is the one definition of where back leads.
 
 `PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
