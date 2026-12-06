@@ -144,7 +144,7 @@ impl FacePage {
             let color = if battery.is_low() {
                 COLOR_BAD_FOREGROUND
             } else {
-                LIGHT_GRAY
+                GRAY
             };
             let charge = f32::from(battery.percent) / FULL_CHARGE_PERCENT as f32;
             (color, filled_sweep(charge))

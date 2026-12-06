@@ -32,7 +32,7 @@ struct SettingsCategory {
 const CATEGORIES: &[SettingsCategory] = &[
     SettingsCategory {
         label: "Display",
-        subtitle: "Home style, units",
+        subtitle: "Temperature unit",
         target: PageId::DisplaySettings,
     },
     SettingsCategory {

@@ -31,7 +31,7 @@ const ROW_PITCH_REF_PX: u32 = 54;
 /// Centre of the first row below the header.
 const FIRST_ROW_OFFSET_REF_PX: u32 = 22;
 /// Width of the table: what fits the glass at its last row.
-const TABLE_WIDTH_REF_PX: u32 = 330;
+const TABLE_WIDTH_REF_PX: u32 = 356;
 const DOT_RADIUS_REF_PX: u32 = 7;
 const DOT_MIN_RADIUS_PX: u32 = 2;
 /// From the table's left edge to the sensor name.
