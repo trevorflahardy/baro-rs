@@ -280,11 +280,11 @@ impl FacePage {
     }
 
     /// Where a press on the hub leads: the sensor behind the verdict, or the
-    /// monitor when sensors are silent.
+    /// diagnostics page when sensors are silent.
     fn hub_target(&self) -> Option<PageId> {
         match self.verdict() {
             Verdict::Waiting => None,
-            Verdict::Missing(_) => Some(PageId::Monitor),
+            Verdict::Missing(_) => Some(PageId::Diagnostics),
             Verdict::Level { driver, .. } => Some(PageId::Dial(driver)),
         }
     }

@@ -15,6 +15,7 @@ use log::{debug, error, info};
 
 use crate::app_state::AppState;
 use crate::config::{DeviceConfig, TemperatureUnit};
+use crate::diagnostics::DEVICE_STATUS;
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::FrameBuffer;
 use crate::pages::factory::{PageContext, back_target};
@@ -45,6 +46,8 @@ pub enum DisplayRequest {
     UpdateData(Box<RollupEvent>),
     /// Battery state changed; `None` means no battery is connected
     UpdateBattery(Option<BatteryStatus>),
+    /// The device status changed; pages that show it take a new snapshot
+    RefreshStatus,
 }
 
 /// Global channel for display requests
@@ -148,6 +151,15 @@ where
             &mut self.current_page,
             &PageEvent::BatteryUpdate(self.battery),
         );
+        self.refresh_status();
+    }
+
+    /// Hand the active page a snapshot of the device status.
+    fn refresh_status(&mut self) {
+        let event = PageEvent::DeviceStatus(Box::new(DEVICE_STATUS.snapshot()));
+        if Page::on_event(&mut self.current_page, &event) {
+            self.needs_redraw = true;
+        }
     }
 
     /// Load historical data for a trend page from storage
@@ -434,6 +446,7 @@ where
                 debug!(" -> UpdateBattery: {:?}", status);
                 self.update_battery(status);
             }
+            DisplayRequest::RefreshStatus => self.refresh_status(),
         }
 
         // Render if needed

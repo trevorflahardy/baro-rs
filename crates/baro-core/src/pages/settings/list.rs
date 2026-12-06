@@ -1,7 +1,8 @@
 //! Settings index: one large button per settings area.
 //!
 //! The glass has room for two rows of full touch-target height under the
-//! header. The first row is one button; the second is split in two.
+//! header. The first row is one button; the second is split in two, the
+//! left part a little wider for the longer label.
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
@@ -26,6 +27,10 @@ const ROW_INSET_REF_PX: u32 = 40;
 const ROW_LINE_PITCH_REF_PX: u32 = 36;
 const CHEVRON_SIZE_REF_PX: u32 = 22;
 
+/// Share of a split row its left button takes.
+const LEFT_SHARE_PERCENT: u32 = 56;
+const PERCENT: u32 = 100;
+
 /// Rows of buttons under the header.
 const ROW_COUNT: usize = 2;
 
@@ -33,8 +38,8 @@ const ROW_COUNT: usize = 2;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Span {
     Full,
-    LeftHalf,
-    RightHalf,
+    Left,
+    Right,
 }
 
 struct SettingsCategory {
@@ -55,18 +60,18 @@ const CATEGORIES: &[SettingsCategory] = &[
         span: Span::Full,
     },
     SettingsCategory {
-        label: "Monitor",
+        label: "Diagnostics",
         subtitle: "",
-        target: PageId::Monitor,
+        target: PageId::Diagnostics,
         row: 1,
-        span: Span::LeftHalf,
+        span: Span::Left,
     },
     SettingsCategory {
         label: "Pattern",
         subtitle: "",
         target: PageId::TestPattern,
         row: 1,
-        span: Span::RightHalf,
+        span: Span::Right,
     },
 ];
 
@@ -113,14 +118,18 @@ impl SettingsPage {
     /// Screen area of a category's button.
     fn button_bounds(&self, category: &SettingsCategory) -> Rectangle {
         let row = self.row_bounds(category.row);
-        let half_width = row.size.width.saturating_sub(self.look.px(ROW_GAP_REF_PX)) / 2;
-        let half = Size::new(half_width, row.size.height);
+        let shared = row.size.width.saturating_sub(self.look.px(ROW_GAP_REF_PX));
+        let left_width = shared * LEFT_SHARE_PERCENT / PERCENT;
+        let right_width = shared - left_width;
         match category.span {
             Span::Full => row,
-            Span::LeftHalf => Rectangle::new(row.top_left, half),
-            Span::RightHalf => {
-                let left = row.top_left.x + (row.size.width - half_width) as i32;
-                Rectangle::new(Point::new(left, row.top_left.y), half)
+            Span::Left => Rectangle::new(row.top_left, Size::new(left_width, row.size.height)),
+            Span::Right => {
+                let left = row.top_left.x + (row.size.width - right_width) as i32;
+                Rectangle::new(
+                    Point::new(left, row.top_left.y),
+                    Size::new(right_width, row.size.height),
+                )
             }
         }
     }

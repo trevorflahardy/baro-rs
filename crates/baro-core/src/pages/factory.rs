@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! Home (face) -> Dial(sensor) -> Trend(sensor)
-//!             -> Settings     -> DisplaySettings | Monitor | TestPattern
+//!             -> Settings     -> DisplaySettings | Diagnostics | TestPattern
 //! ```
 
 extern crate alloc;
@@ -18,8 +18,8 @@ use alloc::boxed::Box;
 
 use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
+use crate::pages::diagnostics::DiagnosticsPage;
 use crate::pages::home::{DialPage, FacePage};
-use crate::pages::monitor::MonitorPage;
 use crate::pages::page::PageWrapper;
 use crate::pages::settings::{DisplaySettingsPage, SettingsPage};
 use crate::pages::test_pattern::TestPatternPage;
@@ -54,7 +54,7 @@ pub const fn default_trend_window(sensor: SensorType) -> TimeWindow {
 pub const fn back_target(current: PageId) -> PageId {
     match current {
         PageId::Trend(sensor) => PageId::Dial(sensor),
-        PageId::DisplaySettings | PageId::Monitor | PageId::TestPattern => PageId::Settings,
+        PageId::DisplaySettings | PageId::Diagnostics | PageId::TestPattern => PageId::Settings,
         PageId::Home | PageId::Dial(_) | PageId::Settings | PageId::WifiStatus => PageId::Home,
     }
 }
@@ -82,10 +82,10 @@ impl PageWrapper {
                 context.profile,
                 context.temperature_unit,
             ))),
-            PageId::Monitor => {
-                let mut page = MonitorPage::new(context.profile);
+            PageId::Diagnostics => {
+                let mut page = DiagnosticsPage::new(context.profile);
                 page.load_from_store(context.sensor_store);
-                Self::Monitor(Box::new(page))
+                Self::Diagnostics(Box::new(page))
             }
             PageId::TestPattern => {
                 Self::TestPattern(Box::new(TestPatternPage::new(context.profile)))
@@ -131,7 +131,7 @@ mod tests {
             PageId::Home,
             PageId::Settings,
             PageId::DisplaySettings,
-            PageId::Monitor,
+            PageId::Diagnostics,
             PageId::TestPattern,
             PageId::WifiStatus,
         ]

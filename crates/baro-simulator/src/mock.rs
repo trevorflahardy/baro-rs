@@ -4,6 +4,11 @@
 //! history loaded into trend pages and the live samples join up seamlessly,
 //! and headless screenshots are reproducible when started from a fixed epoch.
 
+use baro_core::diagnostics::{
+    DeviceStatus, FrameReport, FrameSample, FrameSummary, HeapUsage, I2cDevicePresence,
+    PanicMessage, ResetCause, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+};
+use baro_core::display_profile::DisplayProfile;
 use baro_core::power::BatteryStatus;
 use baro_core::sensors::{CO2, HUMIDITY, LUX, PRESSURE, SensorType, TEMPERATURE};
 use baro_core::storage::{MAX_SENSORS, MISSING_READING, RawSample};
@@ -190,6 +195,116 @@ pub fn mock_battery() -> Option<BatteryStatus> {
     BatteryStatus::from_cell_millivolts(MOCK_BATTERY_CELL_MILLIVOLTS)
 }
 
+/// Version the mock device reports: the simulator's own.
+const MOCK_FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Capacity of the mock SD card: a "32 GB" card as it formats.
+const MOCK_SD_CARD_BYTES: u64 = 31_914_983_424;
+
+const MOCK_IPV4: [u8; 4] = [192, 168, 1, 42];
+
+const MOCK_HEAP: HeapUsage = HeapUsage {
+    used_bytes: 1_012_480,
+    free_bytes: 7_450_112,
+    internal_free_bytes: 23_552,
+};
+
+/// Timing of a full-panel frame on the mock device.
+const MOCK_DRAW_MICROS: u32 = 21_400;
+const MOCK_FLUSH_MICROS: u32 = 38_200;
+const MOCK_INTERVAL_FRAMES: u32 = 12;
+const MOCK_DRAW_MAX_MILLIS: u32 = 34;
+const MOCK_FLUSH_MAX_MILLIS: u32 = 61;
+
+/// The chips of the Waveshare board and the sensors wired to it, each with
+/// the sensors that go missing with it.
+const MOCK_I2C_DEVICES: [(&str, &[SensorType]); 8] = [
+    ("SHT40", &[SensorType::Temperature, SensorType::Humidity]),
+    ("SCD41", &[SensorType::Co2]),
+    ("BH1750", &[SensorType::Lux]),
+    ("BMP388", &[SensorType::Pressure]),
+    ("DS3231", &[]),
+    ("FT3168", &[]),
+    ("QMI8658", &[]),
+    ("PCF85063", &[]),
+];
+
+/// Panic message shown by the screenshot of the last-panic section.
+pub const MOCK_PANIC_MESSAGE: &str = "crates/baro-firmware/src/bin/main.rs:412: index out of bounds: the len is 20 but the index is 23";
+
+/// The device status a healthy board would report `uptime_secs` after boot,
+/// at Unix time `now_secs`, with the chips behind `faults` absent.
+pub fn mock_device_status(
+    profile: &DisplayProfile,
+    faults: &SensorFaults,
+    now_secs: u64,
+    uptime_secs: u64,
+    last_panic: Option<&str>,
+) -> DeviceStatus {
+    let mut status = DeviceStatus::unknown();
+    status.firmware_version = Some(MOCK_FIRMWARE_VERSION);
+    status.uptime_secs = Some(uptime_secs);
+    status.reset_cause = Some(ResetCause::PowerOn.with_panic_record(false));
+    if let Some(message) = last_panic {
+        status.reset_cause = Some(ResetCause::Panic);
+        let mut text = PanicMessage::new();
+        for ch in message.chars() {
+            if text.push(ch).is_err() {
+                break;
+            }
+        }
+        status.last_panic = Some(text);
+    }
+
+    let mut answering = 0;
+    for (name, sensors) in MOCK_I2C_DEVICES {
+        let present = !sensors.iter().any(|sensor| faults.missing.contains(sensor));
+        // The list is sized for the mock devices.
+        let _ = status.i2c_devices.push(I2cDevicePresence { name, present });
+    }
+    for sensor in SensorType::ALL {
+        if !faults.is_missing(*sensor, now_secs as u32) {
+            answering += 1;
+        }
+    }
+    status.sensors = Some(SensorCount {
+        answering,
+        total: SensorType::ALL.len() as u8,
+    });
+
+    status.sd_card = Some(SdCardState::Ready {
+        size_bytes: MOCK_SD_CARD_BYTES,
+    });
+    status.wifi = Some(WifiLink::Connected {
+        ipv4: Some(MOCK_IPV4),
+    });
+    status.time = Some(TimeFix {
+        source: TimeSource::Ntp,
+        unix_secs: now_secs.saturating_sub(uptime_secs) as u32,
+        uptime_secs: 0,
+    });
+    status.heap = Some(MOCK_HEAP);
+    status.battery = mock_battery();
+
+    let last = FrameSample {
+        draw_micros: MOCK_DRAW_MICROS,
+        flush_micros: MOCK_FLUSH_MICROS,
+        flushed: Some(profile.size()),
+    };
+    status.frames = Some(FrameReport {
+        last,
+        interval: Some(FrameSummary {
+            frames: MOCK_INTERVAL_FRAMES,
+            draw_avg_millis: last.draw_millis(),
+            draw_max_millis: MOCK_DRAW_MAX_MILLIS,
+            flush_avg_millis: last.flush_millis(),
+            flush_max_millis: MOCK_FLUSH_MAX_MILLIS,
+            largest_box: last.flushed,
+        }),
+    });
+    status
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +313,40 @@ mod tests {
     fn mock_battery_reads_about_82_percent() {
         let battery = mock_battery().expect("mock voltage is a plausible cell");
         assert_eq!(battery.percent, 82);
+    }
+
+    #[test]
+    fn the_mock_status_marks_the_chip_of_a_missing_sensor_absent() {
+        let faults = SensorFaults {
+            missing: vec![SensorType::Co2],
+            intermittent: Vec::new(),
+        };
+        let status = mock_device_status(&DisplayProfile::ROUND_466, &faults, 10_000, 600, None);
+        let present = |name: &str| {
+            status
+                .i2c_devices
+                .iter()
+                .find(|device| device.name == name)
+                .map(|device| device.present)
+        };
+        assert_eq!(present("SCD41"), Some(false));
+        assert_eq!(present("SHT40"), Some(true));
+        assert_eq!(status.sensors.map(|count| count.answering), Some(4));
+        assert_eq!(status.unix_time(), Some(10_000));
+        assert_eq!(status.last_panic, None);
+    }
+
+    #[test]
+    fn a_mock_panic_is_reported_as_the_reset_cause() {
+        let status = mock_device_status(
+            &DisplayProfile::ROUND_466,
+            &SensorFaults::default(),
+            10_000,
+            5,
+            Some(MOCK_PANIC_MESSAGE),
+        );
+        assert_eq!(status.reset_cause, Some(ResetCause::Panic));
+        assert_eq!(status.last_panic.as_deref(), Some(MOCK_PANIC_MESSAGE));
     }
 
     #[test]

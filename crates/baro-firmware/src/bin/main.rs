@@ -17,11 +17,15 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use baro_core::audio::{Sound, request_sound};
-use baro_core::diagnostics::{PanicMessage, PanicText, ResetCause};
+use baro_core::diagnostics::{
+    DEVICE_STATUS, HeapUsage, PanicMessage, PanicText, ResetCause, SdCardState, SensorCount,
+    TimeFix, TimeSource, WifiLink,
+};
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
 };
-use baro_core::storage::{MAX_SENSORS, manager::StorageManager, sd_card::SdCardManager};
+use baro_core::sensors::SensorType;
+use baro_core::storage::{MAX_SENSORS, RawSample, manager::StorageManager, sd_card::SdCardManager};
 use baro_core::ui::core::PageId;
 use baro_core::ui::{TouchEvent, TouchPoint};
 use baro_firmware::app_state::{
@@ -82,6 +86,10 @@ const SENSOR_READ_INTERVAL_SECS: u32 = 10;
 /// Period of the battery measurement.
 const BATTERY_POLL_INTERVAL_SECS: u64 = 30;
 
+/// How often uptime, heap and link state are refreshed for the diagnostics
+/// page.
+const STATUS_REFRESH_INTERVAL_SECS: u64 = 5;
+
 /// Period of the touch controller poll.
 const TOUCH_POLL_INTERVAL_MS: u64 = 5;
 
@@ -138,7 +146,17 @@ fn report_panic_and_reset(info: &PanicInfo) -> ! {
     software_reset()
 }
 
-/// Log why the chip reset and, after a panic, what the panic said.
+/// Log why the chip reset and, after a panic, what the panic said, and
+/// publish both with the firmware version.
+fn report_boot_cause() {
+    let (reset_cause, last_panic) = log_reset_reason();
+    DEVICE_STATUS.update(|status| {
+        status.firmware_version = Some(FIRMWARE_VERSION);
+        status.reset_cause = reset_cause;
+        status.last_panic = last_panic;
+    });
+}
+
 fn log_reset_reason() -> (Option<ResetCause>, Option<PanicMessage>) {
     let last_panic = crash::take_panic();
     let reason = reset_reason();
@@ -313,8 +331,9 @@ async fn resolve_time(
     i2c_bus: &'static I2cBus,
     interface: Option<Interface>,
     spawner: &Spawner,
-) -> Option<u32> {
-    let mut time: Option<u32> = None;
+) -> ResolvedTime {
+    let mut time: Option<(u32, TimeSource)> = None;
+    let mut stack: Option<NetStack> = None;
 
     #[cfg(feature = "rtc-ds3231")]
     let mut rtc = {
@@ -337,7 +356,7 @@ async fn resolve_time(
         match rtc.read_unix().await {
             Ok(Some(t)) => {
                 info!("RTC holds a valid time: {}", t);
-                time = Some(t);
+                time = Some((t, TimeSource::Rtc));
             }
             Ok(None) => info!("RTC has no valid time yet (never synced)"),
             Err(e) => error!("Failed to read RTC: {:?}", e),
@@ -347,8 +366,10 @@ async fn resolve_time(
     // When WiFi is up, NTP is authoritative: sync and write it back to the RTC.
     if let Some(interface) = interface {
         let stack_ref = setup_network_stack(interface, spawner).await;
+        stack = Some(stack_ref);
+        DEVICE_STATUS.update(|status| status.wifi = Some(wifi_link(stack)));
         if let Some(ntp_time) = sync_time(stack_ref).await {
-            time = Some(ntp_time);
+            time = Some((ntp_time, TimeSource::Ntp));
             #[cfg(feature = "rtc-ds3231")]
             if let Some(rtc) = rtc.as_mut() {
                 match rtc.set_unix(ntp_time).await {
@@ -359,7 +380,62 @@ async fn resolve_time(
         }
     }
 
-    time
+    ResolvedTime { time, stack }
+}
+
+/// The network stack, once the device has joined a network.
+type NetStack = &'static embassy_net::Stack<'static>;
+
+/// Outcome of [`resolve_time`].
+struct ResolvedTime {
+    /// Unix time and where it came from; `None` without a trustworthy clock.
+    time: Option<(u32, TimeSource)>,
+    /// The network stack, when Wi-Fi came up.
+    stack: Option<NetStack>,
+}
+
+/// Seconds since boot.
+fn uptime_secs() -> u64 {
+    Instant::now().as_secs()
+}
+
+/// State of the Wi-Fi link as the network stack sees it.
+fn wifi_link(stack: Option<NetStack>) -> WifiLink {
+    if wifi_secrets::WIFI_SSID.is_empty() {
+        return WifiLink::NotConfigured;
+    }
+    match stack {
+        Some(stack) if stack.is_link_up() => WifiLink::Connected {
+            ipv4: stack
+                .config_v4()
+                .map(|config| config.address.address().octets()),
+        },
+        _ => WifiLink::Offline,
+    }
+}
+
+/// Heap occupancy, saturating at the largest value the status can hold.
+fn heap_usage() -> HeapUsage {
+    let bytes = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+    HeapUsage {
+        used_bytes: bytes(esp_alloc::HEAP.used()),
+        free_bytes: bytes(esp_alloc::HEAP.free()),
+        internal_free_bytes: bytes(
+            esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into()),
+        ),
+    }
+}
+
+/// Publish the facts that change on their own: uptime, heap and link state.
+fn refresh_device_status(stack: Option<NetStack>) {
+    let heap = heap_usage();
+    let wifi = wifi_link(stack);
+    let uptime = uptime_secs();
+    DEVICE_STATUS.update(|status| {
+        status.uptime_secs = Some(uptime);
+        status.heap = Some(heap);
+        status.wifi = Some(wifi);
+    });
 }
 
 #[allow(clippy::large_stack_frames)]
@@ -372,7 +448,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let hal_config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(hal_config);
-    let (_reset_cause, _last_panic) = log_reset_reason();
+    report_boot_cause();
 
     esp_alloc::heap_allocator!(size: INTERNAL_HEAP_BYTES);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
@@ -406,10 +482,22 @@ async fn main(spawner: Spawner) -> ! {
     info!("=== Concurrent initialization complete ===\n");
 
     // Before any task shares the bus, so the log shows the wiring as it is.
-    i2c_scan::log_bus_scan(board.i2c_bus).await;
+    let i2c_devices = i2c_scan::log_bus_scan(board.i2c_bus).await;
 
     let wifi_connected = interface.is_some();
     let sd_card_present = board.sd_card_size_bytes > 0;
+    let sd_card = if sd_card_present {
+        SdCardState::Ready {
+            size_bytes: board.sd_card_size_bytes,
+        }
+    } else {
+        SdCardState::Missing
+    };
+    DEVICE_STATUS.update(|status| {
+        status.i2c_devices = i2c_devices;
+        status.sd_card = Some(sd_card);
+    });
+    refresh_device_status(None);
 
     // === Application State Setup (does NOT require WiFi) ===
     // WiFi status and time are filled in once connectivity is resolved.
@@ -444,7 +532,15 @@ async fn main(spawner: Spawner) -> ! {
 
     // === Resolve a usable time source ===
     let display_sender = get_display_sender();
-    let time = resolve_time(board.i2c_bus, interface, &spawner).await;
+    let resolved = resolve_time(board.i2c_bus, interface, &spawner).await;
+    let time = resolved.time.map(|(unix_secs, _)| unix_secs);
+    let time_fix = resolved.time.map(|(unix_secs, source)| TimeFix {
+        source,
+        unix_secs,
+        uptime_secs: uptime_secs(),
+    });
+    DEVICE_STATUS.update(|status| status.time = time_fix);
+    spawn_task!(spawner, "status", status_task(resolved.stack));
 
     // We can operate when WiFi is up (live) or the RTC gave us a valid time
     // (offline). With neither, we have no trustworthy clock -- show the error.
@@ -464,7 +560,14 @@ async fn main(spawner: Spawner) -> ! {
             {
                 match storage.init(t).await {
                     Ok(_) => info!("Storage initialized with time: {}", t),
-                    Err(e) => error!("Storage init failed: {:?}", e),
+                    Err(e) => {
+                        error!("Storage init failed: {:?}", e);
+                        if sd_card_present {
+                            DEVICE_STATUS.update(|status| {
+                                status.sd_card = Some(SdCardState::StorageFailed);
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -543,6 +646,8 @@ async fn background_sensor_reading_task(
             timestamp,
             &values[..MAX_SENSORS]
         );
+        let sensors = answering_sensors(&RawSample::new(timestamp, &values));
+        DEVICE_STATUS.update(|status| status.sensors = Some(sensors));
 
         {
             let mut state = app_state.lock().await;
@@ -553,6 +658,29 @@ async fn background_sensor_reading_task(
 
         timestamp = timestamp.wrapping_add(SENSOR_READ_INTERVAL_SECS);
         Timer::after(Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS))).await;
+    }
+}
+
+/// How many of the sensors delivered a reading in `sample`.
+fn answering_sensors(sample: &RawSample) -> SensorCount {
+    let answering = SensorType::ALL
+        .iter()
+        .filter(|sensor| sample.value(sensor.index()).is_some())
+        .count();
+    SensorCount {
+        answering: u8::try_from(answering).unwrap_or(u8::MAX),
+        total: u8::try_from(SensorType::ALL.len()).unwrap_or(u8::MAX),
+    }
+}
+
+/// Keep the device status current and tell the display when it changed.
+#[embassy_executor::task]
+async fn status_task(stack: Option<NetStack>) {
+    let display_sender = get_display_sender();
+    loop {
+        refresh_device_status(stack);
+        let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
+        Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;
     }
 }
 
@@ -596,6 +724,7 @@ async fn battery_task(mut gauge: BatteryGauge) {
 
     loop {
         let status = gauge.read().await;
+        DEVICE_STATUS.update(|device| device.battery = status);
         let _ = display_sender.try_send(DisplayRequest::UpdateBattery(status));
         Timer::after(Duration::from_secs(BATTERY_POLL_INTERVAL_SECS)).await;
     }
