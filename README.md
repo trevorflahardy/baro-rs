@@ -26,7 +26,7 @@ This README is the project's roadmap.
 <img width="200" alt="Home face with every reading on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-home.png" />
 <img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-dial-temperature.png" />
 <img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-trend-pressure.png" />
-<img width="200" alt="Live monitor on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-monitor.png" />
+<img width="200" alt="Diagnostics on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/6dd11a7612d8f9dc6acb66cc2240f7be17617e47/pr-bringup/round-466-diagnostics-sensors.png" />
 </p>
 
 *The instrument UI as it stands today, rendered by the desktop simulator for
