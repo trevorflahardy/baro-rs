@@ -15,6 +15,7 @@ pub mod app_state;
 pub mod async_i2c_bus;
 pub mod audio;
 pub mod config;
+pub mod diagnostics;
 pub mod display_manager;
 pub mod display_profile;
 pub mod framebuffer;

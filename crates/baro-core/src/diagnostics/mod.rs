@@ -1,0 +1,19 @@
+//! Device state for bring-up and fault finding: why the chip last reset,
+//! what the last panic said, how long frames take and what is connected.
+//!
+//! Everything here is plain data and arithmetic. The firmware fills it from
+//! the hardware, the simulator with mock values, and the diagnostics page
+//! shows it.
+
+pub mod frame_stats;
+pub mod panic_record;
+pub mod reset;
+pub mod status;
+
+pub use frame_stats::{FrameReport, FrameSample, FrameSummary, FrameWindow};
+pub use panic_record::{PANIC_MESSAGE_CAPACITY, PANIC_RECORD_MAGIC, PanicMessage, PanicText};
+pub use reset::ResetCause;
+pub use status::{
+    DEVICE_STATUS, DeviceStatus, DeviceStatusStore, HeapUsage, I2cDevicePresence, MAX_I2C_DEVICES,
+    SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+};

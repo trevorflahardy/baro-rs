@@ -12,7 +12,12 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use core::fmt::Write as _;
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use baro_core::audio::{Sound, request_sound};
+use baro_core::diagnostics::{PanicMessage, PanicText, ResetCause};
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
 };
@@ -24,6 +29,7 @@ use baro_firmware::app_state::{
 };
 use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSpi, Touch};
 use baro_firmware::board_resources;
+use baro_firmware::crash;
 use baro_firmware::drivers::max98357a::Max98357a;
 use baro_firmware::i2c_scan;
 use baro_firmware::ntp::udp_time_sync;
@@ -35,6 +41,7 @@ use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::{Duration, Instant, Timer};
+use esp_hal::system::{reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
@@ -84,6 +91,9 @@ const TOUCH_POLL_INTERVAL_MS: u64 = 5;
 /// trigger whatever sits underneath it. Makes tapping feel intentional.
 const TOUCH_DEBOUNCE_MS: u64 = 250;
 
+/// How long a panic stays on the log before the device reboots.
+const PANIC_REBOOT_DELAY_MS: u32 = 3_000;
+
 /// Idle period of the main task once everything is spawned.
 const MAIN_LOOP_IDLE_SECS: u64 = 10;
 
@@ -95,10 +105,52 @@ const PLAY_BOOT_CHIME: bool = true;
 static NET_RESOURCES: StaticCell<StackResources<NET_SOCKET_COUNT>> = StaticCell::new();
 static WIFI_CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
 
+/// Set once a panic is being handled, so a panic inside the handler resets
+/// at once instead of recursing.
+static PANICKING: AtomicBool = AtomicBool::new(false);
+
+/// Report a panic, keep its message for the next boot, and reboot.
+///
+/// Runs with interrupts off: after a panic no task may carry on with state
+/// that can no longer be trusted. The delay leaves the log line time to reach
+/// the host before the reset tears the debug link down.
 #[panic_handler]
-fn panic(info: &core::panic::PanicInfo) -> ! {
-    error!("PANIC: {}", info);
-    loop {}
+fn panic(info: &PanicInfo) -> ! {
+    critical_section::with(|_| report_panic_and_reset(info))
+}
+
+fn report_panic_and_reset(info: &PanicInfo) -> ! {
+    if PANICKING.swap(true, Ordering::SeqCst) {
+        software_reset();
+    }
+
+    // Formatting into `PanicText` cannot fail; it keeps what fits.
+    let mut text = PanicText::new();
+    if let Some(location) = info.location() {
+        let _ = write!(text, "{}:{}: ", location.file(), location.line());
+    }
+    let _ = write!(text, "{}", info.message());
+    crash::store_panic(&text);
+
+    error!("PANIC at {}", text.as_str());
+    error!("Rebooting in {} ms", PANIC_REBOOT_DELAY_MS);
+    DelayImpl::new().delay_millis(PANIC_REBOOT_DELAY_MS);
+    software_reset()
+}
+
+/// Log why the chip reset and, after a panic, what the panic said.
+fn log_reset_reason() -> (Option<ResetCause>, Option<PanicMessage>) {
+    let last_panic = crash::take_panic();
+    let reason = reset_reason();
+    let cause = crash::reset_cause(reason, last_panic.is_some());
+    match (cause, reason) {
+        (Some(cause), Some(reason)) => info!("Reset reason: {} ({:?})", cause.label(), reason),
+        _ => warn!("Reset reason: unknown"),
+    }
+    if let Some(message) = &last_panic {
+        warn!("Last panic: {}", message);
+    }
+    (cause, last_panic)
 }
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -320,6 +372,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let hal_config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(hal_config);
+    let (_reset_cause, _last_panic) = log_reset_reason();
 
     esp_alloc::heap_allocator!(size: INTERNAL_HEAP_BYTES);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
