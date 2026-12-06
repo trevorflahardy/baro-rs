@@ -15,17 +15,18 @@ use crate::storage::accumulator::RollupEvent;
 use crate::storage::{RawSample, Rollup, RollupTier, TimeWindow};
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
 use crate::ui::gfx::{
-    CENTERED, Canvas, Font, HAlign, LEFT_MIDDLE, RIGHT_MIDDLE, SUBPIXELS_PER_PX, VAlign,
-    fill_circle, fill_under_curve, stroke_curve,
+    CENTERED, Canvas, Font, HAlign, SUBPIXELS_PER_PX, VAlign, fill_circle, fill_under_curve,
+    stroke_curve,
 };
 use crate::ui::kit::{Look, draw_back_chevron, draw_forward_chevron, draw_header};
 use crate::ui::reading::write_reading;
 use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, COLOR_STROKE, LIGHT_GRAY, WHITE};
 
 use super::constants::{
-    FILL_TOP_ALPHA, GUIDE_LINE_COUNT, LAYOUT, MIN_STROKE_PX, NOW_DOT_HALO_PX, NOW_LABEL,
-    PLOT_SIDE_MARGIN_REF_PX, STROKE_REF_PX, VALUE_CAP_HEIGHT_REF_PX, VALUE_UNIT_GAP_REF_PX,
-    WINDOW_GROWTH_CHUNK_SECS,
+    FILL_TOP_ALPHA, GUIDE_LINE_COUNT, LAYOUT, MIN_STROKE_PX, NOW_DOT_HALO_PX,
+    PLOT_SIDE_MARGIN_REF_PX, STROKE_REF_PX, SWITCH_CHEVRON_CAPS_DENOMINATOR,
+    SWITCH_CHEVRON_CAPS_NUMERATOR, VALUE_CAP_HEIGHT_REF_PX, VALUE_UNIT_GAP_REF_PX,
+    WINDOW_GROWTH_CHUNK_SECS, WINDOW_PREFIX,
 };
 use super::data::TrendDataBuffer;
 use super::plot::build_runs;
@@ -150,54 +151,38 @@ impl TrendPage {
         self.profile.center().x
     }
 
-    /// "< 30m >  Excellent": the window between the chevrons that switch
-    /// it, then the verdict in its colour. A chevron is dim when there is no
-    /// window further that way.
+    /// The verdict for the latest reading, in its colour.
     fn draw_subtitle<D: Canvas>(&self, display: &mut D) {
-        let font = self.look.type_scale.caption;
-        let y = self.row(LAYOUT.subtitle_ref_px);
-        let cap = font.cap_height_px;
-        let window = self.window.label();
-        let window_width = font.text_width(window) as i32;
-        // Each chevron sits in a square one cap height wide.
-        let switch_width = window_width + 2 * (cap + cap / 2);
-        let quality = (self.stats.count > 0).then_some(self.current_quality);
-        let quality_width =
-            quality.map_or(0, |quality| cap + font.text_width(quality.label()) as i32);
-        let left = self.center_x() - (switch_width + quality_width) / 2;
-
-        let chevron_color = |available: bool| if available { LIGHT_GRAY } else { COLOR_STROKE };
-        draw_back_chevron(
-            display,
-            &self.look,
-            Point::new(left + cap / 2, y),
-            cap as u32,
-            chevron_color(self.window.shorter().is_some()),
-        );
-        font.draw(
-            display,
-            window,
-            Point::new(left + switch_width / 2, y),
-            CENTERED,
-            WHITE,
-        );
-        draw_forward_chevron(
-            display,
-            &self.look,
-            Point::new(left + switch_width - cap / 2, y),
-            cap as u32,
-            chevron_color(self.window.longer().is_some()),
-        );
-
-        if let Some(quality) = quality {
-            font.draw(
-                display,
-                quality.label(),
-                Point::new(left + switch_width + cap, y),
-                LEFT_MIDDLE,
-                quality.foreground_color(),
-            );
+        if self.stats.count == 0 {
+            return;
         }
+        let quality = self.current_quality;
+        self.look.type_scale.caption.draw(
+            display,
+            quality.label(),
+            Point::new(self.center_x(), self.row(LAYOUT.subtitle_ref_px)),
+            CENTERED,
+            quality.foreground_color(),
+        );
+    }
+
+    /// Height of the chevrons that switch the window.
+    fn switch_chevron_size(&self) -> i32 {
+        let cap = self.look.type_scale.caption.cap_height_px;
+        cap * SWITCH_CHEVRON_CAPS_NUMERATOR / SWITCH_CHEVRON_CAPS_DENOMINATOR
+    }
+
+    /// Centres of the "shorter" and "longer" chevrons: under the two ends of
+    /// the plot, so each lies in the half of the page that it stands for.
+    fn switch_chevron_centers(&self) -> (Point, Point) {
+        let plot = self.plot_area();
+        let y = self.row(LAYOUT.time_labels_ref_px);
+        let half = self.switch_chevron_size() / 2;
+        let right = plot.top_left.x + plot.size.width as i32;
+        (
+            Point::new(plot.top_left.x + half, y),
+            Point::new(right - half, y),
+        )
     }
 
     /// The window a press at `point` switches to: shorter on the left half
@@ -305,25 +290,33 @@ impl TrendPage {
     }
 
     /// "-30m" under the left edge of the plot, "now" under the right.
-    fn draw_time_labels<D: Canvas>(&self, display: &mut D) {
-        let plot = self.plot_area();
+    fn draw_window_switch<D: Canvas>(&self, display: &mut D) {
         let font = self.look.type_scale.caption;
-        let y = self.row(LAYOUT.time_labels_ref_px);
-        let mut start = Label::new();
-        let _ = write!(start, "-{}", self.window.label());
-        font.draw(
+        let (shorter, longer) = self.switch_chevron_centers();
+        let size = self.switch_chevron_size() as u32;
+        let chevron_color = |available: bool| if available { WHITE } else { COLOR_STROKE };
+        draw_back_chevron(
             display,
-            &start,
-            Point::new(plot.top_left.x, y),
-            LEFT_MIDDLE,
-            LIGHT_GRAY,
+            &self.look,
+            shorter,
+            size,
+            chevron_color(self.window.shorter().is_some()),
         );
-        let right = plot.top_left.x + plot.size.width as i32;
+        draw_forward_chevron(
+            display,
+            &self.look,
+            longer,
+            size,
+            chevron_color(self.window.longer().is_some()),
+        );
+
+        let mut span = Label::new();
+        let _ = write!(span, "{WINDOW_PREFIX}{}", self.window.label());
         font.draw(
             display,
-            NOW_LABEL,
-            Point::new(right, y),
-            RIGHT_MIDDLE,
+            &span,
+            Point::new(self.center_x(), shorter.y),
+            CENTERED,
             LIGHT_GRAY,
         );
     }
@@ -429,7 +422,7 @@ impl Page for TrendPage {
         self.draw_subtitle(display);
         self.draw_value(display);
         self.draw_plot(display)?;
-        self.draw_time_labels(display);
+        self.draw_window_switch(display);
         self.draw_stats(display);
         Ok(())
     }
@@ -525,6 +518,25 @@ mod tests {
             page.handle_touch(press(360, 250)),
             Some(Action::SetTrendWindow(TimeWindow::OneHour))
         );
+    }
+
+    #[test]
+    fn the_drawn_chevrons_switch_the_window() {
+        for profile in PROFILES {
+            let mut page = TrendPage::new(profile, SensorType::Co2, TimeWindow::ThirtyMinutes);
+            let (shorter, longer) = page.switch_chevron_centers();
+            assert!(profile.is_visible(shorter) && profile.is_visible(longer));
+            assert_eq!(
+                page.handle_touch(press(shorter.x as u16, shorter.y as u16)),
+                Some(Action::SetTrendWindow(TimeWindow::FiveMinutes)),
+                "{profile:?}"
+            );
+            assert_eq!(
+                page.handle_touch(press(longer.x as u16, longer.y as u16)),
+                Some(Action::SetTrendWindow(TimeWindow::OneHour)),
+                "{profile:?}"
+            );
+        }
     }
 
     #[test]

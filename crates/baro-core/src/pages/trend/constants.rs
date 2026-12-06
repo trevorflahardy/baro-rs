@@ -23,7 +23,7 @@ pub(super) struct Layout {
     pub(super) value_ref_px: u32,
     pub(super) plot_top_ref_px: u32,
     pub(super) plot_bottom_ref_px: u32,
-    /// Centre of the time labels under the plot.
+    /// Centre of the window switch under the plot.
     pub(super) time_labels_ref_px: u32,
     pub(super) stat_labels_ref_px: u32,
     pub(super) stat_values_ref_px: u32,
@@ -62,5 +62,8 @@ pub(super) const NOW_DOT_HALO_PX: u32 = 3;
 /// Hairlines across the plot: top, middle, bottom.
 pub(super) const GUIDE_LINE_COUNT: u32 = 3;
 
-/// Label under the right edge of the plot.
-pub(super) const NOW_LABEL: &str = "now";
+/// Written before the window under the plot: "Last 30m".
+pub(super) const WINDOW_PREFIX: &str = "Last ";
+/// Height of the window chevrons relative to the caption's cap height.
+pub(super) const SWITCH_CHEVRON_CAPS_NUMERATOR: i32 = 3;
+pub(super) const SWITCH_CHEVRON_CAPS_DENOMINATOR: i32 = 2;
