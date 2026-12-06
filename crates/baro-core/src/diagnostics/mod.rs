@@ -6,11 +6,13 @@
 //! shows it.
 
 pub mod frame_stats;
+pub mod heartbeat;
 pub mod panic_record;
 pub mod reset;
 pub mod status;
 
 pub use frame_stats::{FrameReport, FrameSample, FrameSummary, FrameWindow};
+pub use heartbeat::Heartbeat;
 pub use panic_record::{PANIC_MESSAGE_CAPACITY, PANIC_RECORD_MAGIC, PanicMessage, PanicText};
 pub use reset::ResetCause;
 pub use status::{

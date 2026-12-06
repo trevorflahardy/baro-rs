@@ -141,7 +141,8 @@ impl FrameWindow {
 pub struct FrameReport {
     /// The most recent frame.
     pub last: FrameSample,
-    /// The last interval that was logged, once there is one.
+    /// The last interval that was logged; before the first, the frames so
+    /// far.
     pub interval: Option<FrameSummary>,
 }
 

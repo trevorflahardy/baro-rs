@@ -18,8 +18,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use baro_core::audio::{Sound, request_sound};
 use baro_core::diagnostics::{
-    DEVICE_STATUS, HeapUsage, PanicMessage, PanicText, ResetCause, SdCardState, SensorCount,
-    TimeFix, TimeSource, WifiLink,
+    DEVICE_STATUS, HeapUsage, Heartbeat, PanicMessage, PanicText, ResetCause, SdCardState,
+    SensorCount, TimeFix, TimeSource, WifiLink,
 };
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
@@ -89,6 +89,10 @@ const BATTERY_POLL_INTERVAL_SECS: u64 = 30;
 /// How often uptime, heap and link state are refreshed for the diagnostics
 /// page.
 const STATUS_REFRESH_INTERVAL_SECS: u64 = 5;
+
+/// How often the heartbeat line is logged. A heartbeat that stops arriving
+/// means the device hung.
+const HEARTBEAT_INTERVAL_SECS: u64 = 60;
 
 /// Period of the touch controller poll.
 const TOUCH_POLL_INTERVAL_MS: u64 = 5;
@@ -394,6 +398,11 @@ struct ResolvedTime {
     stack: Option<NetStack>,
 }
 
+/// Microseconds since boot; the clock frames are timed with.
+fn uptime_micros() -> u64 {
+    Instant::now().as_micros()
+}
+
 /// Seconds since boot.
 fn uptime_secs() -> u64 {
     Instant::now().as_secs()
@@ -508,7 +517,7 @@ async fn main(spawner: Spawner) -> ! {
     // feedback right away, regardless of WiFi outcome.
     spawn_task!(spawner, "touch polling", touch_polling_task(board.touch));
 
-    let display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE);
+    let display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
     spawn_task!(
         spawner,
         "display manager",
@@ -677,9 +686,14 @@ fn answering_sensors(sample: &RawSample) -> SensorCount {
 #[embassy_executor::task]
 async fn status_task(stack: Option<NetStack>) {
     let display_sender = get_display_sender();
+    let mut next_heartbeat_secs = 0;
     loop {
         refresh_device_status(stack);
         let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
+        if uptime_secs() >= next_heartbeat_secs {
+            info!("Heartbeat: {}", Heartbeat(&DEVICE_STATUS.snapshot()));
+            next_heartbeat_secs = uptime_secs() + HEARTBEAT_INTERVAL_SECS;
+        }
         Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;
     }
 }

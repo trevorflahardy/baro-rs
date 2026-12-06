@@ -15,7 +15,7 @@ use log::{debug, error, info};
 
 use crate::app_state::AppState;
 use crate::config::{DeviceConfig, TemperatureUnit};
-use crate::diagnostics::DEVICE_STATUS;
+use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow};
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::FrameBuffer;
 use crate::pages::factory::{PageContext, back_target};
@@ -32,6 +32,20 @@ use alloc::boxed::Box;
 
 /// Channel capacity for page change requests
 const PAGE_CHANGE_CAPACITY: usize = 4;
+
+const MICROS_PER_SEC: u64 = 1_000_000;
+
+/// How often the timing of the frames drawn since the last line is logged.
+const FRAME_LOG_INTERVAL_SECS: u64 = 30;
+
+/// Reads a monotonic clock in microseconds. The platform supplies it, so
+/// frames can be timed without this crate knowing a timer.
+pub type MicrosClock = fn() -> u64;
+
+/// Microseconds from `start` to `end`, saturating at what a sample holds.
+fn elapsed_micros(start: u64, end: u64) -> u32 {
+    u32::try_from(end.saturating_sub(start)).unwrap_or(u32::MAX)
+}
 
 /// Request to change the current page or update the display
 #[derive(Debug, Clone)]
@@ -80,14 +94,22 @@ where
     /// same tap is dropped. A release never sets it, because it ends the tap;
     /// the next press is a new tap (the touch task debounces rapid re-taps).
     skip_next_press: bool,
+    clock: MicrosClock,
+    /// Frames drawn since the last timing line was logged
+    frame_window: FrameWindow,
+    /// Clock reading when `frame_window` was started
+    frame_window_started_micros: u64,
+    /// The last timing summary that was logged
+    logged_frames: Option<FrameSummary>,
 }
 
 impl<D> DisplayManager<D>
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    /// Create a display manager driving `display`, a panel described by `profile`
-    pub fn new(display: D, profile: DisplayProfile) -> Self {
+    /// Create a display manager driving `display`, a panel described by
+    /// `profile`, timing its frames with `clock`
+    pub fn new(display: D, profile: DisplayProfile, clock: MicrosClock) -> Self {
         // Start on the WiFi connecting page — the firmware will navigate
         // to Home once WiFi is up, or to WifiStatus(Error) on failure.
         let wifi_page = WifiStatusPage::new(profile, WifiState::Connecting);
@@ -102,6 +124,10 @@ where
             sensor_store: SensorDataStore::new(),
             battery: None,
             skip_next_press: false,
+            clock,
+            frame_window: FrameWindow::new(),
+            frame_window_started_micros: clock(),
+            logged_frames: None,
         }
     }
 
@@ -398,6 +424,7 @@ where
     fn render(&mut self) -> Result<(), D::Error> {
         if self.needs_redraw {
             debug!(" Rendering page to framebuffer");
+            let draw_started = (self.clock)();
 
             // Clear the framebuffer (only pixels that differ will be marked dirty)
             let _ = self.framebuffer.clear(Rgb565::BLACK);
@@ -406,11 +433,45 @@ where
             let _ = self.current_page.draw_page(&mut self.framebuffer);
 
             // Flush only the changed region to the hardware display
-            self.framebuffer.flush(&mut self.display)?;
+            let flush_started = (self.clock)();
+            let flushed = self.framebuffer.flush(&mut self.display)?;
+            let finished = (self.clock)();
 
             self.needs_redraw = false;
+            self.record_frame(FrameSample {
+                draw_micros: elapsed_micros(draw_started, flush_started),
+                flush_micros: elapsed_micros(flush_started, finished),
+                flushed,
+            });
         }
+        self.log_frame_timing_when_due();
         Ok(())
+    }
+
+    /// Count a frame towards the next timing line and publish it for the
+    /// diagnostics page.
+    fn record_frame(&mut self, sample: FrameSample) {
+        self.frame_window.record(sample);
+        let report = FrameReport {
+            last: sample,
+            interval: self.logged_frames.or(self.frame_window.summary()),
+        };
+        DEVICE_STATUS.update(|status| status.frames = Some(report));
+    }
+
+    /// Log one line for the frames of the interval that just ended. An
+    /// interval without a frame logs nothing.
+    fn log_frame_timing_when_due(&mut self) {
+        let now = (self.clock)();
+        let elapsed = now.saturating_sub(self.frame_window_started_micros);
+        if elapsed < FRAME_LOG_INTERVAL_SECS * MICROS_PER_SEC {
+            return;
+        }
+        self.frame_window_started_micros = now;
+        if let Some(summary) = self.frame_window.take_summary() {
+            info!("Frame timing: {}", summary);
+            self.logged_frames = Some(summary);
+        }
     }
 
     /// Process a display request
@@ -501,4 +562,94 @@ pub fn get_display_sender()
 pub fn get_display_receiver()
 -> Receiver<'static, CriticalSectionRawMutex, DisplayRequest, PAGE_CHANGE_CAPACITY> {
     DISPLAY_CHANNEL.receiver()
+}
+
+#[cfg(test)]
+mod tests {
+    use core::convert::Infallible;
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    use embedded_graphics::Pixel;
+    use embedded_graphics::primitives::Rectangle;
+
+    use super::*;
+
+    const PANEL: DisplayProfile = DisplayProfile::round(240);
+
+    /// Microseconds the test clock advances every time it is read.
+    const TICK_MICROS: u64 = 2_000;
+
+    /// A panel that accepts everything and shows nothing.
+    struct Panel;
+
+    impl OriginDimensions for Panel {
+        fn size(&self) -> Size {
+            PANEL.size()
+        }
+    }
+
+    impl DrawTarget for Panel {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            Ok(())
+        }
+
+        fn fill_contiguous<I>(&mut self, _area: &Rectangle, _colors: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Self::Color>,
+        {
+            Ok(())
+        }
+    }
+
+    fn ticking_clock() -> u64 {
+        static NOW_MICROS: AtomicU64 = AtomicU64::new(0);
+        NOW_MICROS.fetch_add(TICK_MICROS, Ordering::Relaxed)
+    }
+
+    /// A clock that never advances.
+    fn stopped_clock() -> u64 {
+        0
+    }
+
+    fn slow_clock() -> u64 {
+        static NOW_MICROS: AtomicU64 = AtomicU64::new(0);
+        NOW_MICROS.fetch_add(FRAME_LOG_INTERVAL_SECS * MICROS_PER_SEC, Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_rendered_frame_is_timed() {
+        let mut manager = DisplayManager::new(Panel, PANEL, ticking_clock);
+        assert_eq!(manager.render(), Ok(()));
+
+        let summary = manager.frame_window.summary();
+        assert_eq!(summary.map(|summary| summary.frames), Some(1));
+        assert_eq!(summary.map(|summary| summary.draw_max_millis), Some(2));
+        assert_eq!(summary.map(|summary| summary.flush_max_millis), Some(2));
+        assert!(summary.and_then(|summary| summary.largest_box).is_some());
+    }
+
+    #[test]
+    fn nothing_is_timed_without_a_redraw() {
+        let mut manager = DisplayManager::new(Panel, PANEL, stopped_clock);
+        assert_eq!(manager.render(), Ok(()));
+        assert_eq!(manager.render(), Ok(()));
+        assert_eq!(
+            manager.frame_window.summary().map(|summary| summary.frames),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_window_starts_over_once_its_interval_has_passed() {
+        let mut manager = DisplayManager::new(Panel, PANEL, slow_clock);
+        assert_eq!(manager.render(), Ok(()));
+        assert_eq!(manager.frame_window.summary(), None);
+        assert_eq!(manager.logged_frames.map(|summary| summary.frames), Some(1));
+    }
 }
