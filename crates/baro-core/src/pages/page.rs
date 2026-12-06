@@ -19,7 +19,7 @@
 //! `heapless::Vec<PageWrapper, N>` and routes calls through this wrapper.
 
 use crate::ui::core::{Action, DirtyRegion, PageId, TouchEvent};
-use embedded_graphics::prelude::*;
+use crate::ui::gfx::Canvas;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
 
@@ -69,10 +69,7 @@ pub trait Page {
     }
 
     /// Render the entire page to the given display target.
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error>;
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error>;
 
     /// Bounding rectangle of this page (typically the full screen).
     fn bounds(&self) -> Rectangle;
@@ -135,10 +132,7 @@ impl<T: Page> Page for Box<T> {
         (**self).on_event(event)
     }
 
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         (**self).draw_page(display)
     }
 
@@ -176,9 +170,8 @@ impl<T: Page> Page for Box<T> {
 /// When adding a new page to the application, add a variant here and
 /// implement the delegation in the [`Page`] impl below.
 pub enum PageWrapper {
-    Home(Box<crate::pages::home::outdoor::HomePage>),
-    HomeGrid(Box<crate::pages::home::grid::HomeGridPage>),
-    HomeDial(Box<crate::pages::home::dial::DialPage>),
+    Home(Box<crate::pages::home::face::FacePage>),
+    Dial(Box<crate::pages::home::dial::DialPage>),
     Settings(Box<crate::pages::settings::SettingsPage>),
     DisplaySettings(Box<crate::pages::settings::DisplaySettingsPage>),
     Monitor(Box<crate::pages::monitor::MonitorPage>),
@@ -191,8 +184,7 @@ macro_rules! delegate_page {
     ($self:ident, $method:ident $(, $arg:expr)*) => {
         match $self {
             PageWrapper::Home(page) => page.$method($($arg),*),
-            PageWrapper::HomeGrid(page) => page.$method($($arg),*),
-            PageWrapper::HomeDial(page) => page.$method($($arg),*),
+            PageWrapper::Dial(page) => page.$method($($arg),*),
             PageWrapper::Settings(page) => page.$method($($arg),*),
             PageWrapper::DisplaySettings(page) => page.$method($($arg),*),
             PageWrapper::Monitor(page) => page.$method($($arg),*),
@@ -231,10 +223,7 @@ impl Page for PageWrapper {
         delegate_page!(self, on_event, event)
     }
 
-    fn draw_page<D: DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         delegate_page!(self, draw_page, display)
     }
 

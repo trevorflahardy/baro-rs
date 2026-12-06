@@ -17,41 +17,42 @@ use embedded_graphics::pixelcolor::Rgb565;
 // ============================================================================
 
 /// Primary background color - very dark gray-blue
-pub const COLOR_BACKGROUND: Rgb565 = Rgb565::new(18 >> 3, 23 >> 2, 24 >> 3);
+pub const COLOR_BACKGROUND: Rgb565 = Rgb565::new(0 >> 3, 0 >> 2, 0 >> 3);
 
 /// Secondary background/surface color - slightly lighter than background
-pub const COLOR_FOREGROUND: Rgb565 = Rgb565::new(26 >> 3, 32 >> 2, 33 >> 3);
+pub const COLOR_FOREGROUND: Rgb565 = Rgb565::new(22 >> 3, 24 >> 2, 27 >> 3);
 
 /// Border/stroke color - medium gray
-pub const COLOR_STROKE: Rgb565 = Rgb565::new(43 >> 3, 55 >> 2, 57 >> 3);
+pub const COLOR_STROKE: Rgb565 = Rgb565::new(42 >> 3, 46 >> 2, 51 >> 3);
 
 // ============================================================================
 // Status Level Colors
 // ============================================================================
+//
+// Four hues a quarter turn apart, so the order reads at a glance: cyan,
+// green, amber, red. Each background is its foreground at
+// `STATUS_TINT_ALPHA` over black, already quantised to RGB565; the hues are
+// chosen to stay clean when dimmed like this, since tracks, chips and graph
+// fills are all dim tints.
 
-/// Excellent status foreground - bright teal-green
-pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(95 >> 3, 185 >> 2, 141 >> 3);
+/// Opacity of a status colour used as a quiet surface (chips, gauge tracks).
+pub const STATUS_TINT_ALPHA: u8 = 48;
 
-/// Excellent status background - dark teal
-pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(29 >> 3, 47 >> 2, 43 >> 3);
+/// Excellent: cyan.
+pub const COLOR_EXCELLENT_FOREGROUND: Rgb565 = Rgb565::new(56 >> 3, 208 >> 2, 255 >> 3);
+pub const COLOR_EXCELLENT_BACKGROUND: Rgb565 = Rgb565::new(1, 10, 6);
 
-/// Good status foreground - moderate green
-pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(76 >> 3, 154 >> 2, 113 >> 3);
+/// Good: green.
+pub const COLOR_GOOD_FOREGROUND: Rgb565 = Rgb565::new(48 >> 3, 216 >> 2, 128 >> 3);
+pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(1, 10, 3);
 
-/// Good status background - dark green
-pub const COLOR_GOOD_BACKGROUND: Rgb565 = Rgb565::new(24 >> 3, 40 >> 2, 36 >> 3);
+/// Poor: amber.
+pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 196 >> 2, 48 >> 3);
+pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(6, 9, 1);
 
-/// Poor status foreground - warm orange
-pub const COLOR_POOR_FOREGROUND: Rgb565 = Rgb565::new(200 >> 3, 145 >> 2, 85 >> 3);
-
-/// Poor status background - dark orange-brown
-pub const COLOR_POOR_BACKGROUND: Rgb565 = Rgb565::new(45 >> 3, 37 >> 2, 28 >> 3);
-
-/// Bad status foreground - muted red
-pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(190 >> 3, 95 >> 2, 95 >> 3);
-
-/// Bad status background - dark red
-pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(43 >> 3, 29 >> 2, 29 >> 3);
+/// Bad: red.
+pub const COLOR_BAD_FOREGROUND: Rgb565 = Rgb565::new(255 >> 3, 92 >> 2, 80 >> 3);
+pub const COLOR_BAD_BACKGROUND: Rgb565 = Rgb565::new(6, 4, 2);
 
 // ============================================================================
 // Text Colors
@@ -68,6 +69,24 @@ pub const GRAY: Rgb565 = Rgb565::new(16, 32, 16);
 
 /// Dark gray - for subtle text
 pub const DARK_GRAY: Rgb565 = Rgb565::new(10, 20, 10);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::gfx::dim;
+
+    #[test]
+    fn status_backgrounds_are_tints_of_their_foregrounds() {
+        for (foreground, background) in [
+            (COLOR_EXCELLENT_FOREGROUND, COLOR_EXCELLENT_BACKGROUND),
+            (COLOR_GOOD_FOREGROUND, COLOR_GOOD_BACKGROUND),
+            (COLOR_POOR_FOREGROUND, COLOR_POOR_BACKGROUND),
+            (COLOR_BAD_FOREGROUND, COLOR_BAD_BACKGROUND),
+        ] {
+            assert_eq!(dim(foreground, STATUS_TINT_ALPHA), background);
+        }
+    }
+}
 
 // ============================================================================
 // Color Palette

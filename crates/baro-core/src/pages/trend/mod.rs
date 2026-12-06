@@ -5,9 +5,8 @@
 
 mod constants;
 mod data;
-mod layout;
 mod page;
-mod round;
+mod plot;
 mod stats;
 
 pub use page::TrendPage;

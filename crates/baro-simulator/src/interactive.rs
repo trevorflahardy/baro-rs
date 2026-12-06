@@ -13,6 +13,7 @@ use embedded_graphics_simulator::{
 use log::info;
 
 use baro_core::pages::Page;
+use baro_core::sensors::SensorType;
 use baro_core::ui::{PageId, TouchEvent, TouchPoint};
 
 use crate::app::{Simulator, SimulatorError};
@@ -29,23 +30,26 @@ const MOCK_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const TOUCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// One-line key summary logged at start-up.
-const KEY_HELP: &str = "Keys: 0=PresTrend 1=Home 2=TempTrend 3=HumTrend 4=CO2Trend \
-     5=LuxTrend 6=Settings 7=WiFi 8=HomeGrid 9=Monitor D=Dial Q=Quit";
+const KEY_HELP: &str = "Keys: 1=Home 2..6=Dial (temperature, humidity, CO2, lux, pressure) \
+     T=Trend of the dial on screen 7=Settings 8=Display 9=Monitor 0=WiFi Q=Quit";
 
-/// Map a key to the page it opens.
-fn keycode_to_page(keycode: Keycode) -> Option<PageId> {
+/// Map a key to the page it opens. `current` is the page on screen.
+fn keycode_to_page(keycode: Keycode, current: PageId) -> Option<PageId> {
     match keycode {
-        Keycode::Num0 | Keycode::Kp0 => Some(PageId::TrendPressure),
         Keycode::Num1 | Keycode::Kp1 => Some(PageId::Home),
-        Keycode::Num2 | Keycode::Kp2 => Some(PageId::TrendTemperature),
-        Keycode::Num3 | Keycode::Kp3 => Some(PageId::TrendHumidity),
-        Keycode::Num4 | Keycode::Kp4 => Some(PageId::TrendCo2),
-        Keycode::Num5 | Keycode::Kp5 => Some(PageId::TrendLux),
-        Keycode::Num6 | Keycode::Kp6 => Some(PageId::Settings),
-        Keycode::Num7 | Keycode::Kp7 => Some(PageId::WifiStatus),
-        Keycode::Num8 | Keycode::Kp8 => Some(PageId::HomeGrid),
+        Keycode::Num2 | Keycode::Kp2 => Some(PageId::Dial(SensorType::Temperature)),
+        Keycode::Num3 | Keycode::Kp3 => Some(PageId::Dial(SensorType::Humidity)),
+        Keycode::Num4 | Keycode::Kp4 => Some(PageId::Dial(SensorType::Co2)),
+        Keycode::Num5 | Keycode::Kp5 => Some(PageId::Dial(SensorType::Lux)),
+        Keycode::Num6 | Keycode::Kp6 => Some(PageId::Dial(SensorType::Pressure)),
+        Keycode::Num7 | Keycode::Kp7 => Some(PageId::Settings),
+        Keycode::Num8 | Keycode::Kp8 => Some(PageId::DisplaySettings),
         Keycode::Num9 | Keycode::Kp9 => Some(PageId::Monitor),
-        Keycode::D => Some(PageId::HomeDial),
+        Keycode::Num0 | Keycode::Kp0 => Some(PageId::WifiStatus),
+        Keycode::T => match current {
+            PageId::Dial(sensor) => Some(PageId::Trend(sensor)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -144,7 +148,8 @@ fn handle_event(simulator: &mut Simulator, state: &mut LoopState, event: Simulat
             if is_quit_key(keycode) {
                 return false;
             }
-            if let Some(page_id) = keycode_to_page(keycode) {
+            let current = simulator.page_mut().id();
+            if let Some(page_id) = keycode_to_page(keycode, current) {
                 simulator.navigate(page_id);
             }
         }

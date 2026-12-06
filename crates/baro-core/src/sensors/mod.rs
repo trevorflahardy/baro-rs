@@ -414,7 +414,7 @@ impl SensorType {
             Self::Temperature => "Temperature",
             Self::Humidity => "Humidity",
             Self::Co2 => "CO2",
-            Self::Lux => "Lux",
+            Self::Lux => "Light",
             Self::Pressure => "Pressure",
         }
     }
@@ -425,8 +425,8 @@ impl SensorType {
             Self::Temperature => "Temp",
             Self::Humidity => "Humid",
             Self::Co2 => "CO2",
-            Self::Lux => "Lux",
-            Self::Pressure => "Pres",
+            Self::Lux => "Light",
+            Self::Pressure => "Press",
         }
     }
 }

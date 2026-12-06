@@ -23,14 +23,14 @@ card, and is built to run unattended for a very long time.
 This README is the project's roadmap.
 
 <p align="center">
-<img width="200" alt="Temperature dial on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-dial-temperature.png" />
-<img width="200" alt="CO2 dial on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-dial-co2.png" />
-<img width="200" alt="Humidity trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-humidity.png" />
-<img width="200" alt="Pressure trend on a round panel" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/b0244366862b6fb1aa107caf004866d3a1012891/pr-13/round-240-trend-pressure.png" />
+<img width="200" alt="Home face with every reading on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-home.png" />
+<img width="200" alt="Temperature dial on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-dial-temperature.png" />
+<img width="200" alt="Pressure trend on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-trend-pressure.png" />
+<img width="200" alt="Live monitor on the round AMOLED" src="https://raw.githubusercontent.com/trevorflahardy/baro-rs/c75a30bca44184f0d4b69197012cfbbc2352d947/pr-ui-466/after/round-466-monitor.png" />
 </p>
 
-*The instrument UI as it stands today, rendered by the desktop simulator on a
-round panel.*
+*The instrument UI as it stands today, rendered by the desktop simulator for
+the 466 px round AMOLED.*
 
 ---
 
@@ -158,8 +158,8 @@ Baro is in active development. **Working today:**
   clock, all on one I²C bus
 - 10-second sampling into multi-tier rollups (raw, 5-minute, hourly, daily) on
   microSD, designed for years of retention
-- Touch UI: home dashboards, per-sensor trend graphs over seven time windows,
-  live monitor, settings
+- Touch UI: a watch-face home with every reading, a dial per sensor, trend
+  graphs over seven time windows, live monitor, settings
 - Wi-Fi with validated NTP time sync, and an RTC fallback so it runs fully
   offline
 - A resolution- and shape-independent UI layer (rectangular or round panels)
@@ -281,7 +281,7 @@ crates/
 │       ├── pages/             # UI pages (Home, Trend, Settings, …)
 │       ├── sensors/           # Sensor traits and driver wrappers
 │       ├── storage/           # Rollup engine, SD card abstraction
-│       └── ui/                # Layout system, components, styling
+│       └── ui/                # Rendering, shared look, styling
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
 │       ├── app_state/         # Concrete sensor state
@@ -352,17 +352,17 @@ make sim-shots PROFILE=round-240
 
 | Key | Page                                   |
 |-----|----------------------------------------|
-| 1   | Home (the dial on small panels)        |
-| 2   | Temperature trend                      |
-| 3   | Humidity trend                         |
-| 4   | CO₂ trend                              |
-| 5   | Lux trend                              |
-| 0   | Pressure trend                         |
-| 6   | Settings                               |
-| 7   | WiFi status                            |
-| 8   | Home grid                              |
+| 1   | Home                                   |
+| 2   | Temperature dial                       |
+| 3   | Humidity dial                          |
+| 4   | CO₂ dial                               |
+| 5   | Lux dial                               |
+| 6   | Pressure dial                          |
+| T   | Trend of the dial on screen            |
+| 7   | Settings                               |
+| 8   | Display settings                       |
 | 9   | Monitor                                |
-| D   | Dial home                              |
+| 0   | WiFi status                            |
 | Q   | Quit                                   |
 
 Mouse press, drag and release are forwarded as touch events. On round
@@ -547,6 +547,9 @@ sell.
 - **Firmware and software**: [PolyForm Noncommercial 1.0.0](LICENSE)
 - **Hardware and enclosure designs**:
   [CC BY-NC-SA 4.0](hardware/LICENSE)
+
+The interface is set in [Figtree](https://github.com/erikdkennedy/figtree),
+used under the [SIL Open Font License 1.1](crates/baro-core/assets/fonts/OFL.txt).
 
 Personal, hobby, educational and research use are all welcome. Selling
 devices, kits, boards or enclosures made from these designs is not permitted,

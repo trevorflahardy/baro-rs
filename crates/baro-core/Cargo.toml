@@ -37,6 +37,10 @@ ds3231-embedded = { git = "https://github.com/trevorflahardy/ds3231-embedded", f
 ], optional = true }
 chrono = { version = "0.4", default-features = false, optional = true }
 
+[build-dependencies]
+# Host-only: rasterises the UI typeface into coverage atlases (see build.rs).
+fontdue = "0.9.3"
+
 [features]
 default = [
     "sensor-sht40",

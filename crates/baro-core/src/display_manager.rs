@@ -14,16 +14,14 @@ use embedded_graphics::prelude::*;
 use log::{debug, error, info};
 
 use crate::app_state::AppState;
-use crate::config::{DeviceConfig, HomePageMode, TemperatureUnit};
+use crate::config::{DeviceConfig, TemperatureUnit};
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::FrameBuffer;
-use crate::metrics::QualityLevel;
-use crate::pages::factory::{PageContext, trend_page_spec};
+use crate::pages::factory::{PageContext, back_target};
 use crate::pages::page::{Page, PageWrapper};
 use crate::pages::wifi_status::{WifiState, WifiStatusPage};
 use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
-use crate::sensors::SensorType;
 use crate::storage::accumulator::RollupEvent;
 use crate::storage::{RollupTier, TimeWindow};
 use crate::ui::{Action, PageEvent, PageId, SensorData, TouchEvent};
@@ -33,26 +31,6 @@ use alloc::boxed::Box;
 
 /// Channel capacity for page change requests
 const PAGE_CHANGE_CAPACITY: usize = 4;
-
-/// Sensors whose quality decides whether the auto-cycle keeps going.
-const HEALTH_CHECKED_SENSORS: [SensorType; 4] = [
-    SensorType::Temperature,
-    SensorType::Humidity,
-    SensorType::Co2,
-    SensorType::Lux,
-];
-
-/// Auto-cycle interval in seconds (Home grid mode only)
-const AUTO_CYCLE_INTERVAL_SECS: u64 = 15;
-
-/// Sensors to cycle through in auto-cycle mode
-const AUTO_CYCLE_PAGES: [PageId; 5] = [
-    PageId::TrendTemperature,
-    PageId::TrendHumidity,
-    PageId::TrendCo2,
-    PageId::TrendLux,
-    PageId::TrendPressure,
-];
 
 /// Request to change the current page or update the display
 #[derive(Debug, Clone)]
@@ -84,20 +62,8 @@ where
     /// Geometry of the panel being driven
     profile: DisplayProfile,
     needs_redraw: bool,
-    /// Current home page mode (loaded from device config)
-    home_page_mode: HomePageMode,
     /// Current temperature display unit (loaded from device config)
     temperature_unit: TemperatureUnit,
-    /// Whether auto-cycling is currently active (Home grid mode)
-    auto_cycle_enabled: bool,
-    /// Timestamp of the last auto-cycle page switch
-    auto_cycle_last_switch: u64,
-    /// Index into AUTO_CYCLE_PAGES for the next page to show
-    auto_cycle_index: usize,
-    /// Last known sensor quality (true = all sensors Good/Excellent)
-    all_sensors_healthy: bool,
-    /// Last known timestamp from sensor data
-    last_sensor_timestamp: u64,
     /// Centralized sensor data store — survives page navigation
     sensor_store: SensorDataStore,
     /// Last reported battery state (`None` until the board reports one,
@@ -129,13 +95,7 @@ where
             current_page: PageWrapper::WifiStatus(Box::new(wifi_page)),
             profile,
             needs_redraw: true,
-            home_page_mode: HomePageMode::default(),
             temperature_unit: TemperatureUnit::default(),
-            auto_cycle_enabled: false,
-            auto_cycle_last_switch: 0,
-            auto_cycle_index: 0,
-            all_sensors_healthy: true,
-            last_sensor_timestamp: 0,
             sensor_store: SensorDataStore::new(),
             battery: None,
             skip_next_press: false,
@@ -153,43 +113,36 @@ where
         TD: embedded_sdmmc::TimeSource,
     {
         debug!("Navigating to page: {:?}", page_id);
+        let page = PageWrapper::create(page_id, &self.page_context());
+        self.show(page, app_state).await;
+    }
 
-        let context = PageContext {
+    fn page_context(&self) -> PageContext<'_> {
+        PageContext {
             profile: self.profile,
-            home_page_mode: self.home_page_mode,
             temperature_unit: self.temperature_unit,
             sensor_store: &self.sensor_store,
-        };
-
-        match PageWrapper::create(page_id, &context) {
-            Some(mut page) => {
-                if let PageWrapper::TrendPage(trend) = &mut page
-                    && let Some((_, window)) = trend_page_spec(page_id)
-                {
-                    Self::load_trend_data(app_state, trend, window).await;
-                }
-
-                match &page {
-                    // The grid drives the auto-cycle through the trend pages.
-                    PageWrapper::HomeGrid(_) => {
-                        self.auto_cycle_enabled = true;
-                        self.auto_cycle_last_switch = self.last_sensor_timestamp;
-                        self.auto_cycle_index = 0;
-                    }
-                    // Trend and WiFi pages leave a running cycle untouched.
-                    PageWrapper::TrendPage(_) | PageWrapper::WifiStatus(_) => {}
-                    _ => self.auto_cycle_enabled = false,
-                }
-
-                self.current_page = page;
-            }
-            None => debug!(" Page {:?} is not implemented", page_id),
         }
+    }
+
+    /// Make `page` the current page, loading its history if it is a trend
+    /// page and handing it the current configuration and battery state.
+    async fn show<SD, DD, TD>(
+        &mut self,
+        mut page: PageWrapper,
+        app_state: &'static AsyncMutex<CriticalSectionRawMutex, AppState<'static, SD, DD, TD>>,
+    ) where
+        SD: embedded_hal::spi::SpiDevice<u8>,
+        DD: embedded_hal::delay::DelayNs,
+        TD: embedded_sdmmc::TimeSource,
+    {
+        if let PageWrapper::TrendPage(trend) = &mut page {
+            let window = trend.window();
+            Self::load_trend_data(app_state, trend, window).await;
+        }
+        self.current_page = page;
         self.needs_redraw = true;
 
-        // Deliver current config and battery state to the newly created page
-        // so it can adapt (e.g. temperature unit) without waiting for an
-        // explicit settings change.
         self.broadcast_config();
         Page::on_event(
             &mut self.current_page,
@@ -292,12 +245,6 @@ where
             return;
         }
 
-        // Any manual touch interaction disables auto-cycle
-        // (it will re-enable when navigating back to HomeGrid)
-        if self.auto_cycle_enabled {
-            self.auto_cycle_enabled = false;
-        }
-
         // Snapshot dirty state before touch so we can detect state changes
         let was_dirty = Page::is_dirty(&self.current_page);
 
@@ -308,40 +255,14 @@ where
                     self.navigate_to(page_id, app_state).await;
                 }
                 Action::GoBack => {
-                    // Context-aware back navigation
-                    let current_id = Page::id(&self.current_page);
-                    match current_id {
-                        // Sub-settings pages go back to Settings
-                        PageId::DisplaySettings | PageId::Monitor => {
-                            self.navigate_to(PageId::Settings, app_state).await;
-                        }
-                        // Trend pages go back to Home
-                        PageId::TrendTemperature
-                        | PageId::TrendHumidity
-                        | PageId::TrendCo2
-                        | PageId::TrendLux
-                        | PageId::TrendPressure
-                        | PageId::TrendPage => {
-                            self.navigate_to(PageId::Home, app_state).await;
-                        }
-                        // Default: go to Home
-                        _ => {
-                            self.navigate_to(PageId::Home, app_state).await;
-                        }
-                    }
+                    let target = back_target(Page::id(&self.current_page));
+                    self.navigate_to(target, app_state).await;
                 }
-                Action::UpdateHomePageMode(mode) => {
-                    info!(" Updating home page mode to {:?}", mode);
-                    self.home_page_mode = mode;
-
-                    // Update device config in app state
-                    {
-                        let mut state = app_state.lock().await;
-                        state.device_config.home_page_mode = mode;
+                Action::SetTrendWindow(window) => {
+                    if let PageWrapper::TrendPage(trend) = &self.current_page {
+                        let page = PageWrapper::trend(&self.page_context(), trend.sensor(), window);
+                        self.show(page, app_state).await;
                     }
-
-                    // Navigate to the correct home page
-                    self.navigate_to(PageId::Home, app_state).await;
                 }
                 Action::UpdateTemperatureUnit(unit) => {
                     info!(" Updating temperature unit to {:?}", unit);
@@ -386,34 +307,11 @@ where
         }
     }
 
-    /// Check if every grid sensor has a reading of Good or Excellent quality.
-    ///
-    /// A missing reading counts as unhealthy, so the auto-cycle returns to the
-    /// grid, where the missing sensor shows its placeholder.
-    fn check_all_healthy(data: &SensorData) -> bool {
-        HEALTH_CHECKED_SENSORS.iter().all(|sensor| {
-            sensor.value_from(data).is_some_and(|value| {
-                matches!(
-                    QualityLevel::assess(*sensor, value),
-                    QualityLevel::Good | QualityLevel::Excellent
-                )
-            })
-        })
-    }
-
     /// Build a `ConfigChanged` event from the current display manager state
     /// and deliver it to the active page so it can adapt (e.g. temperature unit).
     fn broadcast_config(&mut self) {
-        let event = PageEvent::ConfigChanged(DeviceConfig {
-            home_page_mode: self.home_page_mode,
-            temperature_unit: self.temperature_unit,
-        });
+        let event = PageEvent::ConfigChanged(DeviceConfig::new(self.temperature_unit));
         Page::on_event(&mut self.current_page, &event);
-    }
-
-    /// Set the home page mode (called during boot after loading config)
-    pub fn set_home_page_mode(&mut self, mode: HomePageMode) {
-        self.home_page_mode = mode;
     }
 
     /// Set the temperature display unit (called during boot after loading config)
@@ -449,10 +347,6 @@ where
 
                 // Readings in display units; a missing sensor stays `None`.
                 let sensor_data = SensorData::from_raw_sample(&sample);
-
-                // Track health for auto-cycle
-                self.all_sensors_healthy = Self::check_all_healthy(&sensor_data);
-                self.last_sensor_timestamp = sample.timestamp as u64;
 
                 // Persist into the centralized store so future page
                 // navigations start with current data.
@@ -539,31 +433,6 @@ where
             DisplayRequest::UpdateBattery(status) => {
                 debug!(" -> UpdateBattery: {:?}", status);
                 self.update_battery(status);
-            }
-        }
-
-        // Auto-cycle logic (Home grid mode only)
-        if self.auto_cycle_enabled
-            && self.last_sensor_timestamp > 0
-            && self
-                .last_sensor_timestamp
-                .saturating_sub(self.auto_cycle_last_switch)
-                >= AUTO_CYCLE_INTERVAL_SECS
-        {
-            if self.all_sensors_healthy {
-                // Cycle to next trend page
-                let target = AUTO_CYCLE_PAGES[self.auto_cycle_index % AUTO_CYCLE_PAGES.len()];
-                self.auto_cycle_index = (self.auto_cycle_index + 1) % AUTO_CYCLE_PAGES.len();
-                self.auto_cycle_last_switch = self.last_sensor_timestamp;
-                debug!(" Auto-cycle: navigating to {:?}", target);
-                self.navigate_to(target, app_state).await;
-                // Keep auto_cycle_enabled true so we continue cycling
-                self.auto_cycle_enabled = true;
-            } else {
-                // A sensor is unhealthy — return to HomeGrid
-                debug!(" Auto-cycle: sensor unhealthy, returning to HomeGrid");
-                self.auto_cycle_last_switch = self.last_sensor_timestamp;
-                self.navigate_to(PageId::HomeGrid, app_state).await;
             }
         }
 

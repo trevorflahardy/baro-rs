@@ -11,9 +11,9 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics_simulator::{OutputSettingsBuilder, SimulatorDisplay};
 use log::info;
 
-use baro_core::config::HomePageMode;
 use baro_core::pages::{Page, PageWrapper, WifiState, WifiStatusPage};
 use baro_core::sensors::SensorType;
+use baro_core::storage::TimeWindow;
 use baro_core::ui::PageId;
 
 use crate::app::{Simulator, SimulatorError};
@@ -32,9 +32,9 @@ const LIVE_SAMPLE_STEP_SECS: u64 = 10;
 /// One page state to capture.
 enum Shot {
     Wifi(WifiState),
-    Home(HomePageMode),
-    Dial(SensorType),
     Page(PageId),
+    /// A trend page on a window other than its sensor's default.
+    Trend(SensorType, TimeWindow),
 }
 
 /// Every page state worth reviewing, with its file-name suffix.
@@ -42,33 +42,27 @@ fn shot_list() -> Vec<(String, Shot)> {
     let mut shots = vec![
         ("wifi-connecting".into(), Shot::Wifi(WifiState::Connecting)),
         ("wifi-error".into(), Shot::Wifi(WifiState::Error)),
-        ("home-outdoor".into(), Shot::Home(HomePageMode::Outdoor)),
-        ("home-grid".into(), Shot::Home(HomePageMode::Home)),
-    ];
-    for sensor in SensorType::ALL {
-        shots.push((
-            format!("dial-{}", sensor_slug(*sensor)),
-            Shot::Dial(*sensor),
-        ));
-    }
-    shots.extend([
+        ("home".into(), Shot::Page(PageId::Home)),
         ("settings".into(), Shot::Page(PageId::Settings)),
         (
             "display-settings".into(),
             Shot::Page(PageId::DisplaySettings),
         ),
         ("monitor".into(), Shot::Page(PageId::Monitor)),
-    ]);
-    for (sensor, page_id) in [
-        (SensorType::Temperature, PageId::TrendTemperature),
-        (SensorType::Humidity, PageId::TrendHumidity),
-        (SensorType::Co2, PageId::TrendCo2),
-        (SensorType::Lux, PageId::TrendLux),
-        (SensorType::Pressure, PageId::TrendPressure),
+    ];
+    for sensor in SensorType::ALL {
+        let slug = sensor_slug(*sensor);
+        shots.push((format!("dial-{slug}"), Shot::Page(PageId::Dial(*sensor))));
+        shots.push((format!("trend-{slug}"), Shot::Page(PageId::Trend(*sensor))));
+    }
+    for window in [
+        TimeWindow::OneMinute,
+        TimeWindow::OneDay,
+        TimeWindow::OneWeek,
     ] {
         shots.push((
-            format!("trend-{}", sensor_slug(sensor)),
-            Shot::Page(page_id),
+            format!("trend-co2-{}", window.label()),
+            Shot::Trend(SensorType::Co2, window),
         ));
     }
     shots
@@ -88,7 +82,7 @@ pub fn run(
     let output_settings = OutputSettingsBuilder::new().scale(scale).build();
 
     for (name, shot) in shot_list() {
-        let page = build_shot(&mut simulator, &shot)?;
+        let page = build_shot(&mut simulator, &shot);
         simulator.show(page);
         // A few live readings, so log-style pages have entries to show.
         for _ in 0..LIVE_SAMPLES_PER_SHOT {
@@ -107,31 +101,15 @@ pub fn run(
     Ok(())
 }
 
-fn build_shot(simulator: &mut Simulator, shot: &Shot) -> Result<PageWrapper, SimulatorError> {
+fn build_shot(simulator: &mut Simulator, shot: &Shot) -> PageWrapper {
     match shot {
         Shot::Wifi(state) => {
             let profile = simulator.profile();
             let mut page = PageWrapper::WifiStatus(Box::new(WifiStatusPage::new(profile, *state)));
             simulator.prepare(&mut page);
-            Ok(page)
+            page
         }
-        Shot::Home(mode) => {
-            simulator.set_home_page_mode(*mode);
-            build(simulator, PageId::Home)
-        }
-        Shot::Dial(sensor) => {
-            let mut page = build(simulator, PageId::HomeDial)?;
-            if let PageWrapper::HomeDial(dial) = &mut page {
-                dial.select(*sensor);
-            }
-            Ok(page)
-        }
-        Shot::Page(page_id) => build(simulator, *page_id),
+        Shot::Page(page_id) => simulator.build_page(*page_id),
+        Shot::Trend(sensor, window) => simulator.build_trend(*sensor, *window),
     }
-}
-
-fn build(simulator: &mut Simulator, page_id: PageId) -> Result<PageWrapper, SimulatorError> {
-    simulator
-        .build_page(page_id)
-        .ok_or(SimulatorError::PageUnavailable(page_id))
 }

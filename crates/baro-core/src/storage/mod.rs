@@ -70,6 +70,35 @@ pub enum TimeWindow {
 }
 
 impl TimeWindow {
+    /// Every window, shortest first.
+    pub const ALL: [Self; 7] = [
+        Self::OneMinute,
+        Self::FiveMinutes,
+        Self::ThirtyMinutes,
+        Self::OneHour,
+        Self::TwelveHours,
+        Self::OneDay,
+        Self::OneWeek,
+    ];
+
+    fn position(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|window| *window == self)
+            .unwrap_or(0)
+    }
+
+    /// The next shorter window, or `None` from the shortest.
+    pub fn shorter(self) -> Option<Self> {
+        let index = self.position().checked_sub(1)?;
+        Self::ALL.get(index).copied()
+    }
+
+    /// The next longer window, or `None` from the longest.
+    pub fn longer(self) -> Option<Self> {
+        Self::ALL.get(self.position() + 1).copied()
+    }
+
     /// Get a short label for display
     pub const fn label(self) -> &'static str {
         match self {
@@ -143,5 +172,21 @@ mod tests {
         assert_eq!(decode_reading(encode_reading(Some(0))), Some(0));
         assert_eq!(decode_reading(encode_reading(Some(-40_000))), Some(-40_000));
         assert_eq!(encode_reading(None), MISSING_READING);
+    }
+}
+
+#[cfg(test)]
+mod time_window_tests {
+    use super::TimeWindow;
+
+    #[test]
+    fn windows_step_in_order_and_stop_at_the_ends() {
+        assert_eq!(TimeWindow::OneMinute.shorter(), None);
+        assert_eq!(TimeWindow::OneWeek.longer(), None);
+        for pair in TimeWindow::ALL.windows(2) {
+            assert!(pair[0].duration_secs() < pair[1].duration_secs());
+            assert_eq!(pair[0].longer(), Some(pair[1]));
+            assert_eq!(pair[1].shorter(), Some(pair[0]));
+        }
     }
 }

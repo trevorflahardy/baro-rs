@@ -1,246 +1,121 @@
-// src/pages/settings/display.rs
-//! Display settings sub-page with home page mode and temperature unit selectors.
+//! Display settings: the temperature unit.
 //!
-//! Uses [`OptionSelector`] for radio-button style selection of Outdoor vs Home
-//! mode and Celsius vs Fahrenheit. Tapping an option (press and release
-//! without dragging) emits `Action::UpdateHomePageMode` or
-//! `Action::UpdateTemperatureUnit`; dragging anywhere scrolls the page.
+//! A two-way choice, shown as a segmented control: a pill track with the
+//! chosen half filled.
 
-use embedded_graphics::Drawable as EgDrawable;
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::iso_8859_1::FONT_6X10;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::primitives::Rectangle;
 
-use crate::config::{HomePageMode, TemperatureUnit};
+use crate::config::TemperatureUnit;
 use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
-use crate::ui::Drawable;
-use crate::ui::components::OptionSelector;
-use crate::ui::core::{Action, PageEvent, PageId, TouchEvent, Touchable};
-use crate::ui::layouts::{ScrollDirection, ScrollableContainer};
-use crate::ui::round::RoundFrame;
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND};
+use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
+use crate::ui::gfx::{CENTERED, Canvas, fill_rounded_rect};
+use crate::ui::kit::{Look, TOUCH_TARGET_REF_PX, draw_header};
+use crate::ui::styling::{
+    COLOR_BACKGROUND, COLOR_EXCELLENT_FOREGROUND, COLOR_FOREGROUND, LIGHT_GRAY,
+};
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
+const PAGE_TITLE: &str = "Display";
+const CAPTION: &str = "Temperature";
 
-/// Height of the header bar
-const HEADER_HEIGHT_PX: u32 = 36;
+/// The choices, in the order they are drawn.
+const UNITS: [TemperatureUnit; 2] = [TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit];
 
-/// Corner radius for the header
-const HEADER_CORNER_RADIUS: u32 = 12;
+/// Centre of the caption, below the top of the reference panel.
+const CAPTION_REF_PX: u32 = 168;
+/// Distance from the caption's centre to the top of the control.
+const CAPTION_TO_CONTROL_REF_PX: u32 = 30;
+const CONTROL_HEIGHT_REF_PX: u32 = TOUCH_TARGET_REF_PX;
+/// Clear space between the control and the edge of the glass.
+const CONTROL_SIDE_MARGIN_REF_PX: u32 = 26;
+/// Gap between the track and the filled half.
+const SEGMENT_INSET_REF_PX: u32 = 7;
+const SEGMENT_MIN_INSET_PX: u32 = 2;
 
-/// Horizontal padding inside the scroll viewport
-const PADDING_X: u32 = 8;
+/// Text on the filled half: dark on the bright accent.
+const COLOR_SELECTED_TEXT: Rgb565 = Rgb565::BLACK;
 
-/// Vertical padding at top of scroll content
-const CONTENT_PADDING_TOP: u32 = 8;
-
-/// Gap between the two selector sections
-const SECTION_GAP_PX: u32 = 8;
-
-/// Header text color (muted)
-const COLOR_HEADER_TEXT: Rgb565 = Rgb565::new(20, 40, 20);
-
-/// Back button touch target width
-const BACK_TOUCH_WIDTH: u32 = 44;
-
-/// Title shown in the header
-const PAGE_TITLE: &str = "DISPLAY";
-
-// ---------------------------------------------------------------------------
-// DisplaySettingsPage
-// ---------------------------------------------------------------------------
-
+/// Lets the user pick the temperature unit.
 pub struct DisplaySettingsPage {
-    bounds: Rectangle,
-    /// Set on round panels, which use the centred, chord-aware layout.
-    round: Option<RoundFrame>,
-    scroll: ScrollableContainer,
-    mode_selector: OptionSelector<2>,
-    temp_selector: OptionSelector<2>,
+    look: Look,
+    temperature_unit: TemperatureUnit,
     dirty: bool,
 }
 
 impl DisplaySettingsPage {
-    /// Create the page for the panel described by `profile`.
-    pub fn new(
-        profile: DisplayProfile,
-        current_mode: HomePageMode,
-        current_temp_unit: TemperatureUnit,
-    ) -> Self {
-        let bounds = profile.bounds();
-        let round = RoundFrame::new(profile);
-        let scroll_viewport = match round {
-            Some(frame) => frame.content_strip(),
-            None => Self::scroll_viewport(bounds),
-        };
-        let card_width = scroll_viewport.size.width.saturating_sub(PADDING_X * 2);
-
-        let mode_index = match current_mode {
-            HomePageMode::Outdoor => 0,
-            HomePageMode::Home => 1,
-        };
-        let temp_index = match current_temp_unit {
-            TemperatureUnit::Celsius => 0,
-            TemperatureUnit::Fahrenheit => 1,
-        };
-
-        let mut mode_selector =
-            OptionSelector::<2>::new(Point::zero(), card_width, "Home Page Style", mode_index);
-        mode_selector.add_option("Outdoor", "Status dashboard");
-        mode_selector.add_option("Home", "Mini-graph grid");
-        if let Some(frame) = round {
-            mode_selector = mode_selector.with_round_frame(frame);
-        }
-
-        let mut temp_selector =
-            OptionSelector::<2>::new(Point::zero(), card_width, "Temperature Unit", temp_index);
-        temp_selector.add_option("Celsius", "Metric (°C)");
-        temp_selector.add_option("Fahrenheit", "Imperial (°F)");
-        if let Some(frame) = round {
-            temp_selector = temp_selector.with_round_frame(frame);
-        }
-
-        let total_content_height = CONTENT_PADDING_TOP
-            + mode_selector.total_height()
-            + SECTION_GAP_PX
-            + temp_selector.total_height()
-            + SECTION_GAP_PX;
-
-        let scroll = ScrollableContainer::new(
-            scroll_viewport,
-            Size::new(scroll_viewport.size.width, total_content_height),
-            ScrollDirection::Vertical,
-        );
-
-        let mut page = Self {
-            bounds,
-            round,
-            scroll,
-            mode_selector,
-            temp_selector,
+    pub fn new(profile: DisplayProfile, temperature_unit: TemperatureUnit) -> Self {
+        Self {
+            look: Look::new(profile),
+            temperature_unit,
             dirty: true,
-        };
-        page.update_selector_origins();
-        page
+        }
     }
 
-    /// The scrollable viewport below the header.
-    fn scroll_viewport(bounds: Rectangle) -> Rectangle {
+    fn caption_center(&self) -> Point {
+        Point::new(
+            self.look.profile.center().x,
+            self.look.px(CAPTION_REF_PX) as i32,
+        )
+    }
+
+    /// The track of the control: as wide as the glass allows at its height.
+    fn control_bounds(&self) -> Rectangle {
+        let top = self.caption_center().y + self.look.px(CAPTION_TO_CONTROL_REF_PX) as i32;
+        self.look.profile.safe_band(
+            top,
+            self.look.px(CONTROL_HEIGHT_REF_PX),
+            self.look.px(CONTROL_SIDE_MARGIN_REF_PX),
+        )
+    }
+
+    /// Touch and fill area of one half of the control.
+    fn segment_bounds(&self, index: usize) -> Rectangle {
+        let control = self.control_bounds();
+        let width = control.size.width / UNITS.len() as u32;
+        let left = control.top_left.x + (index as u32 * width) as i32;
         Rectangle::new(
-            Point::new(
-                bounds.top_left.x,
-                bounds.top_left.y + HEADER_HEIGHT_PX as i32,
-            ),
-            Size::new(
-                bounds.size.width,
-                bounds.size.height.saturating_sub(HEADER_HEIGHT_PX),
-            ),
+            Point::new(left, control.top_left.y),
+            Size::new(width, control.size.height),
         )
     }
 
-    /// Recompute selector origins from the current scroll offset.
-    fn update_selector_origins(&mut self) {
-        let viewport = self.scroll.viewport();
-        let scroll_y = self.scroll.scroll_offset().y;
-        let x = viewport.top_left.x + PADDING_X as i32;
-        let base_y = viewport.top_left.y - scroll_y;
+    fn draw_control<D: Canvas>(&self, display: &mut D) {
+        let control = self.control_bounds();
+        fill_rounded_rect(display, control, control.size.height / 2, COLOR_FOREGROUND);
 
-        let mode_y = base_y + CONTENT_PADDING_TOP as i32;
-        self.mode_selector.set_origin(Point::new(x, mode_y));
-
-        let temp_y = mode_y + self.mode_selector.total_height() as i32 + SECTION_GAP_PX as i32;
-        self.temp_selector.set_origin(Point::new(x, temp_y));
-    }
-
-    /// Back button touch bounds: top-left of the header, or the whole top
-    /// cap on round panels.
-    fn back_touch_bounds(&self) -> Rectangle {
-        match self.round {
-            Some(frame) => frame.header_zone(),
-            None => Rectangle::new(
-                self.bounds.top_left,
-                Size::new(BACK_TOUCH_WIDTH, HEADER_HEIGHT_PX),
-            ),
-        }
-    }
-
-    fn refresh_dirty(&mut self) {
-        if self.mode_selector.is_dirty() || self.temp_selector.is_dirty() {
-            self.dirty = true;
-        }
-    }
-
-    /// Forward a release to the selectors and turn a completed tap into the
-    /// matching settings action.
-    fn handle_release(&mut self, event: TouchEvent) -> Option<Action> {
-        let mode_choice = self.mode_selector.handle_touch(event);
-        let temp_choice = self.temp_selector.handle_touch(event);
-        self.scroll.handle_touch(event);
-        self.update_selector_origins();
-        self.refresh_dirty();
-
-        if let Some(index) = mode_choice {
-            let mode = match index {
-                0 => HomePageMode::Outdoor,
-                _ => HomePageMode::Home,
+        let inset = self.look.px(SEGMENT_INSET_REF_PX).max(SEGMENT_MIN_INSET_PX);
+        for (index, unit) in UNITS.iter().enumerate() {
+            let segment = self.segment_bounds(index);
+            let text_color = if *unit == self.temperature_unit {
+                let fill = Rectangle::new(
+                    segment.top_left + Point::new(inset as i32, inset as i32),
+                    Size::new(
+                        segment.size.width.saturating_sub(2 * inset),
+                        segment.size.height.saturating_sub(2 * inset),
+                    ),
+                );
+                fill_rounded_rect(
+                    display,
+                    fill,
+                    fill.size.height / 2,
+                    COLOR_EXCELLENT_FOREGROUND,
+                );
+                COLOR_SELECTED_TEXT
+            } else {
+                LIGHT_GRAY
             };
-            return Some(Action::UpdateHomePageMode(mode));
+            self.look.type_scale.title.draw(
+                display,
+                unit.unit_label(),
+                segment.center(),
+                CENTERED,
+                text_color,
+            );
         }
-        temp_choice.map(|index| {
-            let unit = match index {
-                0 => TemperatureUnit::Celsius,
-                _ => TemperatureUnit::Fahrenheit,
-            };
-            Action::UpdateTemperatureUnit(unit)
-        })
-    }
-
-    fn draw_header<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
-        let header_rect = Rectangle::new(
-            self.bounds.top_left,
-            Size::new(self.bounds.size.width, HEADER_HEIGHT_PX),
-        );
-
-        RoundedRectangle::with_equal_corners(
-            header_rect,
-            Size::new(HEADER_CORNER_RADIUS, HEADER_CORNER_RADIUS),
-        )
-        .into_styled(PrimitiveStyle::with_fill(COLOR_FOREGROUND))
-        .draw(display)?;
-
-        let text_y = self.bounds.top_left.y + (HEADER_HEIGHT_PX / 2 + 4) as i32;
-
-        // Back arrow
-        Text::with_alignment(
-            "<",
-            Point::new(self.bounds.top_left.x + 12, text_y),
-            MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        // Title
-        Text::with_alignment(
-            PAGE_TITLE,
-            Point::new(self.bounds.top_left.x + 28, text_y),
-            MonoTextStyle::new(&FONT_6X10, COLOR_HEADER_TEXT),
-            Alignment::Left,
-        )
-        .draw(display)?;
-
-        Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Page trait
-// ---------------------------------------------------------------------------
 
 impl Page for DisplaySettingsPage {
     fn id(&self) -> PageId {
@@ -248,7 +123,7 @@ impl Page for DisplaySettingsPage {
     }
 
     fn title(&self) -> &str {
-        "Display"
+        PAGE_TITLE
     }
 
     fn on_activate(&mut self) {
@@ -256,109 +131,56 @@ impl Page for DisplaySettingsPage {
     }
 
     fn handle_touch(&mut self, event: TouchEvent) -> Option<Action> {
-        match event {
-            TouchEvent::Press(point) => {
-                let pt = point.to_point();
-
-                // Back button (in header, not scrollable)
-                if self.back_touch_bounds().contains(pt) {
-                    return Some(Action::GoBack);
-                }
-
-                self.update_selector_origins();
-
-                // Option cards scrolled out of the viewport are not on screen,
-                // so they cannot be tapped. A press on a card may still turn
-                // into a drag, so the scroll container always sees it too.
-                if self.scroll.viewport().contains(pt) {
-                    self.mode_selector.handle_touch(event);
-                    self.temp_selector.handle_touch(event);
-                }
-                self.scroll.handle_touch(event);
-                self.refresh_dirty();
-            }
-            TouchEvent::Drag(_) => {
-                // A drag past the tap slop cancels the card press.
-                self.mode_selector.handle_touch(event);
-                self.temp_selector.handle_touch(event);
-                self.scroll.handle_touch(event);
-                // Scrolling moves the cards; keep their origins in step.
-                self.update_selector_origins();
-                self.refresh_dirty();
-            }
-            TouchEvent::Release(_) => return self.handle_release(event),
+        let TouchEvent::Press(point) = event else {
+            return None;
+        };
+        let point = point.to_point();
+        if self.look.header_zone().contains(point) {
+            return Some(Action::GoBack);
         }
-        None
+        let chosen = UNITS
+            .iter()
+            .enumerate()
+            .find(|(index, _)| self.segment_bounds(*index).contains(point))
+            .map(|(_, unit)| *unit)?;
+        if chosen == self.temperature_unit {
+            return None;
+        }
+        self.temperature_unit = chosen;
+        self.dirty = true;
+        Some(Action::UpdateTemperatureUnit(chosen))
     }
 
     fn update(&mut self) {}
 
-    fn on_event(&mut self, _event: &PageEvent) -> bool {
-        false
-    }
-
-    fn draw_page<D: DrawTarget<Color = Rgb565>>(
-        &mut self,
-        display: &mut D,
-    ) -> Result<(), D::Error> {
-        Drawable::draw(self, display)
-    }
-
-    fn bounds(&self) -> Rectangle {
-        Drawable::bounds(self)
-    }
-
-    fn is_dirty(&self) -> bool {
-        Drawable::is_dirty(self)
-    }
-
-    fn mark_clean(&mut self) {
-        Drawable::mark_clean(self)
-    }
-
-    fn mark_dirty(&mut self) {
-        Drawable::mark_dirty(self)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Drawable
-// ---------------------------------------------------------------------------
-
-impl Drawable for DisplaySettingsPage {
-    fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
-        if !self.dirty {
-            return Ok(());
+    fn on_event(&mut self, event: &PageEvent) -> bool {
+        let PageEvent::ConfigChanged(config) = event else {
+            return false;
+        };
+        if self.temperature_unit == config.temperature_unit {
+            return false;
         }
+        self.temperature_unit = config.temperature_unit;
+        self.dirty = true;
+        true
+    }
 
-        match self.round {
-            Some(frame) => {
-                frame.draw_background(display)?;
-                frame.draw_title(display, PAGE_TITLE, true, COLOR_HEADER_TEXT)?;
-            }
-            None => {
-                display.clear(COLOR_BACKGROUND)?;
-                self.draw_header(display)?;
-            }
-        }
-
-        // Cards scrolled partly out of the viewport must not spill over the
-        // header or past the page.
-        let mut list_area = display.clipped(&self.scroll.viewport());
-        self.mode_selector.draw(&mut list_area)?;
-        self.temp_selector.draw(&mut list_area)?;
-
-        // Scrollbar indicators
-        match self.round {
-            Some(frame) => frame.draw_scroll_rim(display, &self.scroll)?,
-            None => self.scroll.draw(display)?,
-        }
-
+    fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
+        display.clear(COLOR_BACKGROUND)?;
+        draw_header(display, &self.look, PAGE_TITLE, true);
+        self.look.type_scale.caption.draw(
+            display,
+            CAPTION,
+            self.caption_center(),
+            CENTERED,
+            LIGHT_GRAY,
+        );
+        self.draw_control(display);
         Ok(())
     }
 
     fn bounds(&self) -> Rectangle {
-        self.bounds
+        self.look.profile.bounds()
     }
 
     fn is_dirty(&self) -> bool {
@@ -367,11 +189,81 @@ impl Drawable for DisplaySettingsPage {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.mode_selector.mark_clean();
-        self.temp_selector.mark_clean();
     }
 
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::core::TouchPoint;
+
+    const PROFILES: [DisplayProfile; 3] = [
+        DisplayProfile::ROUND_466,
+        DisplayProfile::ROUND_240,
+        DisplayProfile::rectangular(320, 240),
+    ];
+
+    fn page(profile: DisplayProfile) -> DisplaySettingsPage {
+        DisplaySettingsPage::new(profile, TemperatureUnit::Celsius)
+    }
+
+    fn press(point: Point) -> TouchEvent {
+        TouchEvent::Press(TouchPoint::new(point.x as u16, point.y as u16))
+    }
+
+    #[test]
+    fn the_control_fits_inside_the_glass_below_the_header() {
+        for profile in PROFILES {
+            let page = page(profile);
+            let control = page.control_bounds();
+            let bottom_right = control.bottom_right().expect("control is not empty");
+            assert!(profile.is_visible(control.top_left), "{profile:?}");
+            assert!(profile.is_visible(bottom_right), "{profile:?}");
+            assert!(control.top_left.y > page.look.content_top());
+        }
+    }
+
+    #[test]
+    fn each_half_is_a_full_touch_target_on_the_reference_panel() {
+        let page = page(DisplayProfile::ROUND_466);
+        let minimum = page.look.px(TOUCH_TARGET_REF_PX);
+        for index in 0..UNITS.len() {
+            let segment = page.segment_bounds(index);
+            assert!(segment.size.width >= minimum);
+            assert!(segment.size.height >= minimum);
+        }
+    }
+
+    #[test]
+    fn choosing_the_other_unit_emits_the_action() {
+        for profile in PROFILES {
+            let mut page = page(profile);
+            let fahrenheit = page.segment_bounds(1).center();
+            assert_eq!(
+                page.handle_touch(press(fahrenheit)),
+                Some(Action::UpdateTemperatureUnit(TemperatureUnit::Fahrenheit))
+            );
+            assert!(page.is_dirty());
+        }
+    }
+
+    #[test]
+    fn pressing_the_current_choice_does_nothing() {
+        let mut page = page(DisplayProfile::ROUND_466);
+        page.mark_clean();
+        let current = page.segment_bounds(0).center();
+        assert_eq!(page.handle_touch(press(current)), None);
+        assert!(!page.is_dirty());
+    }
+
+    #[test]
+    fn header_goes_back() {
+        let mut page = page(DisplayProfile::ROUND_466);
+        let header = page.look.header_center();
+        assert_eq!(page.handle_touch(press(header)), Some(Action::GoBack));
     }
 }

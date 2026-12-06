@@ -93,22 +93,21 @@ crates/baro-core/src/
 ├── sensors/              # bh1750, bmp388, scd41, sht40 drivers + IndexedSensor
 ├── storage/              # accumulator, manager, rollup_storage, sd_card
 ├── pages/
-│   ├── home/             # grid.rs (HomeGridPage), outdoor.rs (HomePage), dial.rs (DialPage)
-│   ├── factory.rs        # PageWrapper::create: the one place pages are built
+│   ├── home/             # face.rs (FacePage), face_layout, complication, verdict, gauge, dial.rs (DialPage)
+│   ├── factory.rs        # PageWrapper::create (the one place pages are built), back_target
 │   ├── settings/         # list.rs (SettingsPage), display.rs (DisplaySettingsPage)
-│   ├── trend/            # page, layout, data, stats, constants
-│   ├── monitor.rs        # Live sensor log
+│   ├── trend/            # page, plot, data, stats, constants
+│   ├── monitor.rs        # Live reading of every sensor
 │   ├── wifi_status.rs    # WifiState / WifiStatusPage
 │   ├── page.rs           # Page trait + PageWrapper enum
 │   ├── page_manager.rs   # Transitions
 │   └── constants.rs
 └── ui/
     ├── core.rs           # Action, PageEvent, PageId, SensorData, TouchEvent
-    ├── components/       # button, text, graph/, option_selector
-    ├── layouts/          # container, scrollable
-    ├── styling/          # colors, layout, style, theme
-    ├── scaled.rs         # Integer up-scaling of bitmap text for large readouts
-    └── elements.rs
+    ├── gfx/              # Canvas, font atlases, AA shapes, charts, blending, trig
+    ├── kit.rs            # Look (type scale + scaling), header, chip, chevrons
+    ├── reading.rs        # How a reading is written, including a missing one
+    └── styling/          # colors, typography (TypeScale), layout, style, theme
 ```
 
 ### `baro-firmware` layout
@@ -143,7 +142,7 @@ Sensors → shared [i32; MAX_SENSORS] values array
 - **Sensors** read on a periodic schedule into a shared `[i32; MAX_SENSORS]` (`MAX_SENSORS = 20`).
 - **Accumulator** (`storage/accumulator.rs`) buffers samples and emits rollups when tier thresholds are met.
 - **Rollup tiers:** `RawSample`, `FiveMinute`, `Hourly`, `Daily`.
-- **Time windows:** 1m, 5m, 30m, 1h, 6h, 1d, 1w.
+- **Time windows:** 1m, 5m, 30m, 1h, 12h, 1d, 1w (`TimeWindow::ALL`).
 - **ROLLUP_CHANNEL** (`PubSubChannel`) fans events out to storage and UI subscribers.
 - **Storage** persists a raw ring buffer plus append-only rollup files. See [STORAGE.md](STORAGE.md).
 - **Live readings** on pages come from raw samples only (`SensorData::from_raw_sample`); rollup events refresh trend data but never overwrite the live values.
@@ -194,12 +193,15 @@ Feature flags (all enabled by default):
 
 ### UI framework
 
-Custom component UI in `ui/`, drawn with `embedded-graphics`. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages receive bounds and must lay out relative to them; never write absolute screen coordinates or assume 320×240. `SizeClass::Compact` panels (such as a 240 px round display) get `DialPage` as their home page. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
+Custom UI kit in `ui/`, drawn onto an `embedded-graphics` target with its own anti-aliased text and shapes. **There is no fixed display size.** A `DisplayProfile` (`display_profile.rs`) describes the panel: size, shape (`Rectangular` / `Round`), `content_bounds()` (the inscribed square on round panels) and a `SizeClass`. Pages lay out relative to the profile; never write absolute screen coordinates or assume 320×240. On a round panel a page that wants the whole glass lays out against the circle (`center()`, `diameter_px()`, `is_visible()`), not the inscribed square. Verify UI changes on several profiles with `make sim-shots PROFILE=...`.
 
 - **Core** (`ui/core.rs`) — `Action`, `PageEvent`, `PageId`, `SensorData`, `TouchEvent`.
-- **Components** — `TextComponent`, `Button`, `Graph` (series/axis/grid/viewport/interpolation), `OptionSelector`.
-- **Layouts** — `Container<N>` (flex-like alignment + spacing), `ScrollableContainer`.
-- **Styling** — `Theme`, `Style`, palette, font constants, layout constants.
+- **Rendering** (`ui/gfx/`) — pages draw onto a `Canvas`: a `DrawTarget<Color = Rgb565>` that can also blend a colour into a pixel at a coverage. `FrameBuffer` implements it. Shapes (`fill_circle`, `stroke_arc`, `fill_rounded_rect`, `stroke_line`) are integer signed-distance functions in 1/16 px; `stroke_curve` / `fill_under_curve` draw a chart from one sub-pixel height per column. No drawing call allocates. New rendering math gets host tests.
+- **Fonts** — Figtree Medium and Bold (SIL OFL 1.1, `crates/baro-core/assets/fonts/`, licence alongside). `crates/baro-core/build.rs` rasterises them with `fontdue` (a build dependency, never in the firmware) into 4-bit coverage atlases; the sizes are listed there. Add a size or a character in `build.rs`, not at run time. The large numeral atlases hold only digits and the characters readings use.
+- **Look** (`ui/kit.rs`) — `Look::new(profile)` picks a `TypeScale` (`LARGE` from 400 px on the shortest side, else `SMALL`) and scales dimensions written for the 466 px reference panel: `look.px(116)`. Name every such dimension as a `*_REF_PX` constant. `DisplayProfile::safe_band(top, height, margin)` gives the widest rectangle inside the glass for a row. Shared pieces: `draw_header`, `draw_chip`, chevrons, `draw_more_dots`. `look.header_zone()` is the back target on pages with a header.
+- **Styling** — palette (`colors.rs`: true-black background, one accent per quality level), `TypeScale` (`typography.rs`), `Style`. The quality ramp is cyan (Excellent), green (Good), amber (Poor), red (Bad); each level's background is its foreground at `STATUS_TINT_ALPHA` over black. Colour carries quality only. Numeral atlases have tabular digits, so a changing reading does not shift.
+- **Redraw** — a page clears its area and redraws it whole. `FrameBuffer` keeps a copy of what the panel shows and `flush` sends only the bounding box of pixels that differ (2 px aligned), so pages do not track dirty sub-regions. This costs a second frame of PSRAM (434 KB at 466×466).
+- **Touch targets** — at least 9 mm, which is `TOUCH_TARGET_REF_PX` (116 px) on the 466 px panel.
 
 ### Pages
 
@@ -207,14 +209,22 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 
 | Page                   | Module                       | Purpose                                           |
 |------------------------|------------------------------|---------------------------------------------------|
-| `HomePage`             | `pages/home/outdoor.rs`      | Outdoor dashboard view                            |
-| `HomeGridPage`         | `pages/home/grid.rs`         | Grid-style home dashboard                         |
-| `DialPage`             | `pages/home/dial.rs`         | One reading + gauge ring; home on small/round panels |
-| `TrendPage`            | `pages/trend/page.rs`        | Time-series graphs (switchable windows + stats)   |
-| `MonitorPage`          | `pages/monitor.rs`           | Live sensor log using ASCII-safe formatting       |
+| `FacePage`             | `pages/home/face.rs`         | Home: every reading as a round complication around a verdict |
+| `DialPage`             | `pages/home/dial.rs`         | One sensor: big reading, gauge ring, quality chip |
+| `TrendPage`            | `pages/trend/page.rs`        | One sensor over a time window, with avg/min/max   |
+| `MonitorPage`          | `pages/monitor.rs`           | Every sensor's live reading, once each            |
 | `SettingsPage`         | `pages/settings/list.rs`     | Settings index                                    |
-| `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit, home-page mode, etc.            |
+| `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit                                  |
 | `WifiStatusPage`       | `pages/wifi_status.rs`       | Connecting / Connected / Error                    |
+
+**Home and navigation.** There is one home page on every panel, `FacePage`. On a round panel it is a honeycomb of seven equal circles that fills the glass (`face_layout.rs`): the five sensors as complications (reading, unit, short name, a 270° ring filled to the reading's place in its range and coloured by its quality), a device complication at the bottom (menu, battery) and a hub disc in the centre with the verdict for the room. On a rectangular panel the same six complications sit in two rows of three with the verdict as a chip between them. A missing sensor's complication is grey and reads `--`, and the hub then says how many sensors are missing instead of giving a verdict.
+
+- Home: tap a complication → that sensor's `DialPage`; tap the hub → the dial of the sensor behind the verdict (the monitor while sensors are missing); tap the device complication → settings.
+- Dial: swipe or tap the left/right edge → previous/next sensor (pager dots sit in the gauge's opening); tap the middle → `TrendPage`; tap the top → home.
+- Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
+- Settings → Display, Monitor; the header goes back. `pages::back_target` is the one definition of where back leads.
+
+`PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
 
 ### Voice
 
@@ -246,4 +256,4 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (digits, `D` for the dial, `Q`), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` monitor, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
