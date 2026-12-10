@@ -1,5 +1,11 @@
 import { FAB_RULES, POUR_CLEARANCE_MM } from "./src/fab-rules"
-import { ANTENNA_CUTOUT, BOARD_HEIGHT_MM, BOARD_WIDTH_MM } from "./src/placement"
+import {
+  ANTENNA_CUTOUT,
+  ANTENNA_KEEPOUT_LEFT,
+  ANTENNA_KEEPOUT_RIGHT,
+  BOARD_HEIGHT_MM,
+  BOARD_WIDTH_MM,
+} from "./src/placement"
 import { Display } from "./src/sections/Display"
 import { Mcu } from "./src/sections/Mcu"
 import { Motion } from "./src/sections/Motion"
@@ -18,6 +24,8 @@ export default () => (
     <net name="VSYS" isPowerNet />
     <net name="VBAT" isPowerNet />
     <cutout shape="rect" {...ANTENNA_CUTOUT} />
+    <keepout shape="rect" layers={["top", "bottom"]} {...ANTENNA_KEEPOUT_LEFT} />
+    <keepout shape="rect" layers={["top", "bottom"]} {...ANTENNA_KEEPOUT_RIGHT} />
     <copperpour connectsTo="net.GND" layer="top" boardEdgeMargin={FAB_RULES.minBoardEdgeClearance} cutoutMargin={FAB_RULES.minBoardEdgeClearance} clearance={POUR_CLEARANCE_MM} />
     <copperpour connectsTo="net.GND" layer="bottom" boardEdgeMargin={FAB_RULES.minBoardEdgeClearance} cutoutMargin={FAB_RULES.minBoardEdgeClearance} clearance={POUR_CLEARANCE_MM} />
     <Power />
