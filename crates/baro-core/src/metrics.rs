@@ -83,23 +83,24 @@ impl QualityLevel {
                 }
             }
             SensorType::Lux => {
-                // Lux quality thresholds (lux)
-                // Based on typical indoor/outdoor illuminance levels:
-                //   Dark hallway at night: 50-100, Living room: 100-300,
-                //   Office workspace: 300-500, Overcast outdoors: 1,000-5,000,
-                //   Direct midday sun: 80,000-120,000
-                // Excellent: 300-750 lux (ideal for reading/working)
-                // Good: 100-5,000 lux (normal indoor to bright overcast)
-                // Poor: 25-10,000 lux (dim room or very bright outdoors)
-                // Bad: <25 lux (near darkness) or >10,000 lux (direct sun exposure)
-                if (300.0..=750.0).contains(&value) {
+                // Light is judged for a home, not a desk: a lit room is the
+                // best case, and neither a dim evening nor a dark night is a
+                // problem with the room. Only direct sun counts against it.
+                //   Lit living room: 20-300, office desk: 300-500,
+                //   by a window in daylight: 1,000-2,000,
+                //   overcast outdoors: 1,000-20,000, direct sun: 30,000+
+                // Excellent: 20-2,000 lux (a lit room)
+                // Good: darker than that, or brighter up to direct sun
+                // Poor: over 30,000 lux (direct sun)
+                const LIT_ROOM_MIN_LUX: f32 = 20.0;
+                const LIT_ROOM_MAX_LUX: f32 = 2_000.0;
+                const DIRECT_SUN_MIN_LUX: f32 = 30_000.0;
+                if (LIT_ROOM_MIN_LUX..=LIT_ROOM_MAX_LUX).contains(&value) {
                     Self::Excellent
-                } else if (100.0..=5_000.0).contains(&value) {
-                    Self::Good
-                } else if (25.0..=10_000.0).contains(&value) {
+                } else if value > DIRECT_SUN_MIN_LUX {
                     Self::Poor
                 } else {
-                    Self::Bad
+                    Self::Good
                 }
             }
             SensorType::Pressure => {
@@ -191,5 +192,46 @@ impl QualityLevel {
             Self::Poor => "NEEDS ATTENTION",
             Self::Bad => "CRITICAL",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lit_room_is_the_best_light() {
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 28.0),
+            QualityLevel::Excellent
+        );
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 400.0),
+            QualityLevel::Excellent
+        );
+    }
+
+    #[test]
+    fn a_dark_room_is_not_a_problem() {
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 0.0),
+            QualityLevel::Good
+        );
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 6.0),
+            QualityLevel::Good
+        );
+    }
+
+    #[test]
+    fn daylight_is_good_and_only_direct_sun_is_poor() {
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 10_000.0),
+            QualityLevel::Good
+        );
+        assert_eq!(
+            QualityLevel::assess(SensorType::Lux, 60_000.0),
+            QualityLevel::Poor
+        );
     }
 }
