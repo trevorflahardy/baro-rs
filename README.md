@@ -191,7 +191,7 @@ One board, one enclosure, everything on it.
 | Air quality | VOC/NOx sensor; particulates as an option | Cooking, fumes, smoke |
 | Motion | QMI8658 accelerometer + gyroscope | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
 | Heading | Magnetometer | Compass, "look toward home" |
-| Position | GNSS receiver + antenna | Tracks, distance, speed, sunrise and sunset |
+| Position | u-blox MAX-M10S GNSS receiver (I²C 0x42) + passive ceramic patch antenna | Tracks, distance, speed, sunrise and sunset |
 | Clock | DS3231 with backup cell | Correct time with no network |
 | Voice | MAX98357A amplifier, small 8 Ω speaker | Character sounds; a rare happy chime |
 | Alarm | Piezo sounder | Piercing alarm for dangerous air and trail SOS |
