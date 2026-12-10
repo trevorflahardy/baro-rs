@@ -156,7 +156,7 @@ Baro is in active development. **Working today:**
 
 - Temperature, humidity, CO₂, light and pressure sensing, plus a real-time
   clock, all on one I²C bus
-- 10-second sampling into multi-tier rollups (raw, 5-minute, hourly, daily) on
+- 10-second sampling into multi-tier rollups (5-minute, hourly, daily) on
   microSD, designed for years of retention
 - Touch UI: a watch-face home with every reading, a dial per sensor, trend
   graphs over seven time windows, diagnostics, display test pattern, settings
@@ -337,11 +337,11 @@ crates/
 
 The storage system is optimized for **long-term operation** on SD cards:
 
-- **Raw samples** (10s interval): 24-hour ring buffer
-- **5-minute rollups**: 30-day retention (avg/min/max)
-- **1-hour rollups**: 1-year retention
-- **Daily rollups**: Multi-year retention
-- **All-time statistics**: Lifetime min/max/avg
+- **Raw samples** (10s interval): the last hour, in RAM only
+- **5-minute rollups**: appended to the card (avg/min/max)
+- **1-hour rollups**: appended to the card
+- **Daily rollups**: appended to the card
+- **All-time statistics**: Lifetime min/max/avg, on the card
 
 All data structures use **fixed-size records** with **version headers** for forward compatibility. See [STORAGE.md](STORAGE.md) for detailed design.
 

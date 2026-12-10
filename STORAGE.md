@@ -53,7 +53,10 @@ Used for:
 - 1 hour graph
 
 Retention:
-- **24 hours only**
+- **In RAM only**: the last 360 samples (`RAW_SAMPLES_CAPACITY`, about an
+  hour), the oldest dropped as a new one arrives
+- Never written to the SD card, so they do not survive a reboot. What the
+  card keeps starts at the 5-minute rollups.
 
 Record format:
 ```rust
@@ -67,11 +70,10 @@ Size:
 4 + (20 × 4) = 84 bytes
 padded to 96 bytes
 
-Storage/day:
+In RAM:
 ```
-8640 × 96 ≈ 830 KB/day
+360 × 96 ≈ 35 KB
 ```
-This is a ring buffer file, overwritten daily.
 
 ### Tier 2 — 5-Minute Rollups
 Used for:
@@ -169,7 +171,6 @@ Size:
 
 | Tier           | Size                |
 | -------------- | ------------------- |
-| Raw samples    | 0.8 MB              |
 | 5-min rollups  | 27 MB               |
 | Hourly rollups | 2.2 MB              |
 | Daily rollups  | 0.09 MB             |
@@ -190,16 +191,18 @@ Years supported:
 
 ## File Structure
 
-One binary file per tier:
+One binary file per stored tier, in the card's root directory:
 
 ```
 /
-├── raw_samples.bin      (ring buffer, fixed 829,440 bytes)
-├── rollup_5m.bin        (append-only)
-├── rollup_1h.bin        (append-only)
-├── rollup_daily.bin     (append-only)
-└── lifetime.bin         (single record, 256 bytes)
+├── roll_5m.bin          (append-only)
+├── roll_1h.bin          (append-only)
+├── roll_day.bin         (append-only)
+└── lifetime.bin         (single record, overwritten)
 ```
+
+Raw samples have no file. `make device-ls` lists the card of a running device
+and `make device-history` prints a rollup file's records as readings.
 
 ### Why This Structure?
 
@@ -216,7 +219,7 @@ One binary file per tier:
 
 | Tier           | Retention    | Storage Strategy           | Size/Year |
 | -------------- | ------------ | -------------------------- | --------- |
-| Raw samples    | 24 hours     | Ring buffer (overwrite)    | 0.8 MB    |
+| Raw samples    | About 1 hour | RAM only (360 samples)     | none      |
 | 5-min rollups  | **Forever**  | Append-only                | 27 MB     |
 | Hourly rollups | **Forever**  | Append-only                | 2.2 MB    |
 | Daily rollups  | **Forever**  | Append-only                | 0.09 MB   |
@@ -231,18 +234,16 @@ At 30 MB/year, a 16 GB card lasts **467 years**. Even after 10 years of continuo
 ## Write Patterns
 
 ### Every 10 seconds:
-1. Write 1 raw sample to ring buffer
-2. Position wraps after 8,640 samples (24 hours)
-
-```rust
-let pos = (sample_count % 8640) * 96;
-file.seek(SeekFrom::Start(pos as u64))?;
-file.write_all(&raw_sample_bytes)?;
-```
+1. Push 1 raw sample onto the ring buffer in RAM
+2. Nothing is written to the card
 
 ### Every 5 minutes (30 raw samples):
 1. Calculate avg/min/max from last 30 raw samples
-2. Append 1 record to `rollup_5m.bin`
+2. Append 1 record to `roll_5m.bin` and rewrite `lifetime.bin`
+
+The accumulator counts samples, not time: a record covers 30 samples, which
+is a little over 5 minutes because a read cycle with the SCD41 takes a little
+over 10 seconds. Each record carries the timestamp of its window.
 
 ```rust
 file.seek(SeekFrom::End(0))?;
@@ -251,19 +252,19 @@ file.write_all(&rollup_bytes)?;
 
 ### Every 1 hour (12 five-minute rollups):
 1. Calculate avg/min/max from last 12 five-minute rollups
-2. Append 1 record to `rollup_1h.bin`
+2. Append 1 record to `roll_1h.bin`
 
 ### Every 24 hours (24 hourly rollups):
 1. Calculate avg/min/max from last 24 hourly rollups
-2. Append 1 record to `rollup_daily.bin`
+2. Append 1 record to `roll_day.bin`
 
 ---
 
 ## Graph Coverage (Guaranteed)
 | Timeframe | Data Source                    | Records Read |
 | --------- | ------------------------------ | ------------ |
-| 5 min     | raw samples                    | 30           |
-| 1 hour    | raw samples                    | 360          |
+| 5 min     | raw samples (RAM)              | 30           |
+| 1 hour    | raw samples (RAM)              | 360          |
 | 24 hour   | 5-min rollups                  | 288          |
 | 7 days    | 5-min rollups                  | 2,016        |
 | 1 month   | hourly rollups                 | 720          |
