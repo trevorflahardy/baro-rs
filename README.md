@@ -389,7 +389,7 @@ profiles the area hidden by the bezel is hatched and ignores clicks.
 
 ### Prerequisites
 
-1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.100.0.0 via `espup`)
+1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.98.1.0: `espup install --toolchain-version 1.98.1.0`)
 2. **espflash** for flashing firmware
 3. **SDL2** for the desktop simulator (`brew install sdl2`)
 4. A **Waveshare ESP32-S3-Touch-AMOLED-1.43** (for firmware deployment)

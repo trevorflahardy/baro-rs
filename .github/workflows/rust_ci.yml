@@ -16,7 +16,9 @@ permissions:
 env:
   # Pinned so a new Xtensa toolchain cannot break the LTO release build unnoticed;
   # bump deliberately, together with ESP_RUST_VERSION in firmware_release.yml.
-  ESP_RUST_VERSION: "1.100.0.0"
+  # Stay below 1.99 while xtensa-lx-rt is 0.23: from 1.99 on its reset routine
+  # is assembled out of order and the firmware never reaches main.
+  ESP_RUST_VERSION: "1.98.1.0"
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

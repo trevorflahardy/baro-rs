@@ -29,7 +29,7 @@
 //! to the panel's TE output and ties the panel's OL_EN to 3V3 (R34). It is
 //! therefore claimed as an input and never driven.
 //!
-//! Every I2C device has its own address (FT3168 0x38, QMI8658 0x6A,
+//! Every I2C device has its own address (FT3168 0x38, QMI8658 0x6B,
 //! PCF85063 0x51, plus SHT40 0x44, SCD41 0x62, BH1750 0x23, BMP388 0x76,
 //! DS3231 0x68), so they all share the one bus.
 //!

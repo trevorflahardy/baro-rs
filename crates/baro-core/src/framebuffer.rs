@@ -83,6 +83,9 @@ pub struct FrameBuffer {
     width: usize,
     height: usize,
     dirty: Option<DirtyRect>,
+    /// Whether `shown` matches the panel. A panel powers up with whatever
+    /// its memory held, so until the first whole frame is sent it does not.
+    panel_synced: bool,
 }
 
 impl FrameBuffer {
@@ -96,6 +99,7 @@ impl FrameBuffer {
             width: profile.width_px() as usize,
             height: profile.height_px() as usize,
             dirty: None,
+            panel_synced: false,
         }
     }
 
@@ -116,12 +120,17 @@ impl FrameBuffer {
     ///
     /// Only the bounding rectangle of changed pixels, grown to even
     /// boundaries, is sent via `fill_contiguous`. If nothing changed, this is
-    /// a no-op. Returns the size of the rectangle sent, `None` when nothing
-    /// was.
+    /// a no-op. The first flush sends the whole frame, because the panel's
+    /// contents are unknown until then. Returns the size of the rectangle
+    /// sent, `None` when nothing was.
     pub fn flush<D>(&mut self, display: &mut D) -> Result<Option<Size>, D::Error>
     where
         D: DrawTarget<Color = Rgb565>,
     {
+        if !self.panel_synced {
+            self.flush_all(display)?;
+            return Ok(Some(Size::new(self.width as u32, self.height as u32)));
+        }
         let Some(touched) = self.dirty.take() else {
             return Ok(None);
         };
@@ -169,13 +178,15 @@ impl FrameBuffer {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        self.dirty = None;
-        self.shown.copy_from_slice(&self.pixels);
         let area = Rectangle::new(
             Point::zero(),
             Size::new(self.width as u32, self.height as u32),
         );
-        display.fill_contiguous(&area, self.pixels.iter().copied())
+        display.fill_contiguous(&area, self.pixels.iter().copied())?;
+        self.dirty = None;
+        self.shown.copy_from_slice(&self.pixels);
+        self.panel_synced = true;
+        Ok(())
     }
 
     /// Bounding box of the pixels inside `touched` that differ from what the
@@ -378,11 +389,25 @@ mod tests {
 
         draw(&mut frame);
         let _ = frame.flush(&mut panel);
-        assert_eq!(panel.writes, [square(Point::new(100, 100))]);
-
         draw(&mut frame);
         let _ = frame.flush(&mut panel);
         assert_eq!(panel.writes.len(), 1);
+    }
+
+    #[test]
+    fn the_first_flush_sends_the_whole_frame() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let whole_panel = Rectangle::new(Point::zero(), DisplayProfile::ROUND_466.size());
+
+        // The panel powers up showing whatever its memory held, so even an
+        // untouched frame has to be sent once.
+        assert_eq!(frame.flush(&mut panel), Ok(Some(whole_panel.size)));
+        assert_eq!(panel.writes, [whole_panel]);
+
+        let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+        let _ = frame.flush(&mut panel);
+        assert_eq!(panel.writes.last(), Some(&square(Point::new(100, 100))));
     }
 
     #[test]

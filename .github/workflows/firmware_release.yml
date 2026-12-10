@@ -27,7 +27,7 @@ permissions:
 
 env:
   # Keep equal to ESP_RUST_VERSION in rust_ci.yml.
-  ESP_RUST_VERSION: "1.100.0.0"
+  ESP_RUST_VERSION: "1.98.1.0"
   ESPFLASH_VERSION: "v4.7.0"
   ESPFLASH_ASSET: "espflash-x86_64-unknown-linux-musl.zip"
   ESPFLASH_SHA256: "a9bf20c76ab42d0d4330bbc33707c4424d5541f5129149d889dbfa8dab476910"
