@@ -72,7 +72,19 @@ const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Heap carved out of internal RAM; the framebuffer and other large
 /// allocations land in PSRAM.
+///
+/// The radio alone takes about 47 KB of internal RAM when it starts and 9 KB
+/// more once it is connected, and small allocations fill internal RAM before
+/// PSRAM.
 const INTERNAL_HEAP_BYTES: usize = 74_000;
+
+/// Second internal heap, in the RAM the bootloader used and nothing else
+/// claims after boot (73 744 bytes on the ESP32-S3).
+const RECLAIMED_HEAP_BYTES: usize = 72_000;
+
+/// Internal RAM that should stay free: room for the radio and DMA buffers,
+/// which cannot live in PSRAM. The heartbeat warns below it.
+const INTERNAL_FREE_MINIMUM_BYTES: u32 = 24 * 1024;
 
 /// Sockets available to the network stack.
 const NET_SOCKET_COUNT: usize = 8;
@@ -438,6 +450,17 @@ fn heap_usage() -> HeapUsage {
     }
 }
 
+/// Say so in the log when free internal RAM is under its minimum.
+fn warn_when_internal_ram_is_low() {
+    let free_bytes = heap_usage().internal_free_bytes;
+    if free_bytes < INTERNAL_FREE_MINIMUM_BYTES {
+        warn!(
+            "Internal RAM low: {} bytes free, minimum {}",
+            free_bytes, INTERNAL_FREE_MINIMUM_BYTES
+        );
+    }
+}
+
 /// Publish the facts that change on their own: uptime and heap.
 fn refresh_device_status() {
     let heap = heap_usage();
@@ -460,6 +483,7 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(hal_config);
     report_boot_cause();
 
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_HEAP_BYTES);
     esp_alloc::heap_allocator!(size: INTERNAL_HEAP_BYTES);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
     info!(
@@ -699,6 +723,7 @@ async fn status_task() {
         let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
         if uptime_secs() >= next_heartbeat_secs {
             info!("Heartbeat: {}", Heartbeat(&DEVICE_STATUS.snapshot()));
+            warn_when_internal_ram_is_low();
             next_heartbeat_secs = uptime_secs() + HEARTBEAT_INTERVAL_SECS;
         }
         Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;

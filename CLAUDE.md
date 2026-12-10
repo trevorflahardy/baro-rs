@@ -283,6 +283,7 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
   - **Voice:** external MAX98357A breakout on the GPIO header: BCLK GPIO16, LRCLK GPIO17, DIN GPIO18, SD (shutdown) GPIO6; I2S0 on DMA_CH1.
 - **Main board** (`hardware/`, tscircuit): not a firmware target. It uses the Waveshare board's GPIO assignment (`hardware/src/pins.ts`; change both together) and carries the sensors, DS3231, QMI8658A, MAX98357A (supplied from VSYS), microSD and a 200k/100k battery divider. It has no display connector, so `BOARD_ORDERABLE` in `hardware/src/orderable.ts` is `false` and `make hw-release-gate` (first step of the hardware release workflow) fails. A firmware board module is added when the board carries a display.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
+- **Internal RAM** — two heaps in `bin/main.rs`: `INTERNAL_HEAP_BYTES` and `RECLAIMED_HEAP_BYTES` (the RAM the bootloader used, `#[esp_hal::ram(reclaimed)]`). Small allocations fill internal RAM before PSRAM, and the radio takes about 56 KB of it once connected. The heartbeat is followed by `Internal RAM low: ...` when less than `INTERNAL_FREE_MINIMUM_BYTES` is free.
 - **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 
 ## Desktop simulator
