@@ -5,17 +5,26 @@
 //! [`RenderBenchReport`]. The fastest and the median frame are reported, not
 //! the average: a debug probe that polls the device halts it for a moment,
 //! and a frame it lands in would skew an average.
+//!
+//! The display manager only runs a benchmark with the `render-bench` cargo
+//! feature, which the firmware's `debug-mailbox` feature turns on; release
+//! images carry neither.
 
 use core::fmt;
 
+#[cfg(feature = "render-bench")]
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+#[cfg(feature = "render-bench")]
 use embassy_sync::signal::Signal;
+
+use crate::diagnostics::render_profile::ProfileReport;
 
 /// Most frames one benchmark draws.
 pub const MAX_BENCH_FRAMES: usize = 32;
 
 /// The report of the last benchmark the display manager ran, for whoever
 /// asked for it.
+#[cfg(feature = "render-bench")]
 pub static RENDER_BENCH_REPORT: Signal<CriticalSectionRawMutex, RenderBenchReport> = Signal::new();
 
 /// Time one stage took over the frames of a benchmark.
@@ -61,6 +70,9 @@ pub struct RenderBenchReport {
     pub compare: StageTiming,
     /// Sending every pixel of the frame to the panel.
     pub send_whole: StageTiming,
+    /// Where the cycles of those frames went, per frame; only with the
+    /// `render-profile` feature.
+    pub profile: Option<ProfileReport>,
 }
 
 impl fmt::Display for RenderBenchReport {
@@ -69,7 +81,11 @@ impl fmt::Display for RenderBenchReport {
         writeln!(f, "clear       {}", self.clear)?;
         writeln!(f, "page draw   {}", self.page_draw)?;
         writeln!(f, "compare     {}", self.compare)?;
-        writeln!(f, "send whole  {}", self.send_whole)
+        writeln!(f, "send whole  {}", self.send_whole)?;
+        match &self.profile {
+            Some(profile) => write!(f, "{}", profile),
+            None => Ok(()),
+        }
     }
 }
 
@@ -79,6 +95,9 @@ mod tests {
 
     extern crate alloc;
     use alloc::string::ToString;
+
+    use crate::diagnostics::debug_command::DATA_BYTES;
+    use crate::diagnostics::render_profile::{ProfileTotals, Section};
 
     #[test]
     fn a_stage_reports_its_fastest_and_its_median_frame() {
@@ -109,6 +128,7 @@ mod tests {
             page_draw: stage(3, 4),
             compare: stage(5, 6),
             send_whole: stage(7, 8),
+            profile: None,
         };
         assert_eq!(
             report.to_string(),
@@ -118,5 +138,26 @@ mod tests {
              compare     min 5 us median 6 us\n\
              send whole  min 7 us median 8 us\n"
         );
+    }
+
+    #[test]
+    fn the_largest_report_with_its_profile_fits_the_mailbox_buffer() {
+        let stage = StageTiming {
+            min_micros: u32::MAX,
+            median_micros: u32::MAX,
+        };
+        let mut totals = ProfileTotals::default();
+        for section in Section::ALL {
+            totals.record(section, u32::MAX);
+        }
+        let report = RenderBenchReport {
+            frames: u32::MAX,
+            clear: stage,
+            page_draw: stage,
+            compare: stage,
+            send_whole: stage,
+            profile: Some(totals.per_frame(1, 1)),
+        };
+        assert!(report.to_string().len() <= DATA_BYTES);
     }
 }

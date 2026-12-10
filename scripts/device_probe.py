@@ -10,6 +10,7 @@ from __future__ import annotations
 import struct
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 BYTES_PER_WORD = 4
@@ -21,8 +22,13 @@ ELF32_SYMBOL = "<IIIBBH"
 SECTION_TYPE_SYMTAB = 2
 
 
-def symbol_address(elf_path: Path, name: bytes) -> int | None:
-    """Address of `name` in a 32-bit little-endian ELF, or None without it."""
+class ProbeError(SystemExit):
+    """probe-rs failed. It exits like any other error unless caught, which
+    a caller that waits for a booting device does."""
+
+
+def elf_symbols(elf_path: Path) -> Iterator[tuple[bytes, int]]:
+    """Name and address of every symbol in a 32-bit little-endian ELF."""
     if not elf_path.is_file():
         raise SystemExit(f"{elf_path} does not exist; build the firmware first")
     elf = elf_path.read_bytes()
@@ -42,9 +48,12 @@ def symbol_address(elf_path: Path, name: bytes) -> int | None:
         for position in range(offset, offset + size, entry_size):
             name_offset, value, *_ = struct.unpack_from(ELF32_SYMBOL, elf, position)
             start = strings_offset + name_offset
-            if elf[start : elf.index(b"\0", start)] == name:
-                return value
-    return None
+            yield elf[start : elf.index(b"\0", start)], value
+
+
+def symbol_address(elf_path: Path, name: bytes) -> int | None:
+    """Address of `name` in a 32-bit little-endian ELF, or None without it."""
+    return next((value for symbol, value in elf_symbols(elf_path) if symbol == name), None)
 
 
 def probe_read(chip: str, address: int, words: int) -> bytes:
@@ -57,7 +66,7 @@ def probe_read(chip: str, address: int, words: int) -> bytes:
         ]  # fmt: skip
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
-            raise SystemExit(f"probe-rs read failed:\n{result.stderr.strip()}")
+            raise ProbeError(f"probe-rs read failed:\n{result.stderr.strip()}")
         return dump.read_bytes()
 
 
@@ -72,4 +81,4 @@ def probe_write_words(chip: str, address: int, values: list[int]) -> None:
     command += [hex(value) for value in values]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
-        raise SystemExit(f"probe-rs write failed:\n{result.stderr.strip()}")
+        raise ProbeError(f"probe-rs write failed:\n{result.stderr.strip()}")

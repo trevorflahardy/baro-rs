@@ -11,6 +11,7 @@ pub mod heartbeat;
 pub mod motion;
 pub mod panic_record;
 pub mod render_bench;
+pub mod render_profile;
 pub mod reset;
 pub mod status;
 
@@ -18,7 +19,9 @@ pub use frame_stats::{FrameReport, FrameSample, FrameSummary, FrameWindow};
 pub use heartbeat::Heartbeat;
 pub use motion::{MOTION_AXIS_COUNT, MotionReading};
 pub use panic_record::{PANIC_MESSAGE_CAPACITY, PANIC_RECORD_MAGIC, PanicMessage, PanicText};
-pub use render_bench::{MAX_BENCH_FRAMES, RENDER_BENCH_REPORT, RenderBenchReport, StageTiming};
+#[cfg(feature = "render-bench")]
+pub use render_bench::RENDER_BENCH_REPORT;
+pub use render_bench::{MAX_BENCH_FRAMES, RenderBenchReport, StageTiming};
 pub use reset::ResetCause;
 pub use status::{
     DEVICE_STATUS, DeviceStatus, DeviceStatusStore, EARLIEST_PLAUSIBLE_UNIX_SECS, HeapUsage,

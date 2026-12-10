@@ -11,6 +11,7 @@ use embedded_graphics::prelude::*;
 
 use super::blend::{OPAQUE, scale_alpha};
 use super::canvas::Canvas;
+use crate::diagnostics::render_profile::{self, Section};
 
 /// Sub-pixel units per pixel for [`CurvePoint`] coordinates.
 pub const SUBPIXELS_PER_PX: i32 = 16;
@@ -109,6 +110,7 @@ pub fn stroke_curve<C: Canvas>(
     width_px: u32,
     color: Rgb565,
 ) {
+    let _section = render_profile::enter(Section::Chart);
     let half_width = (width_px as i32 * HALF_PX) as i64;
     for sample in Columns::new(points) {
         // A stroke of constant thickness is taller where the curve is steep.
@@ -135,6 +137,7 @@ pub fn fill_under_curve<C: Canvas>(
     color: Rgb565,
     top_alpha: u8,
 ) {
+    let _section = render_profile::enter(Section::Chart);
     let height = (bottom_y - top_y).max(1);
     for sample in Columns::new(points) {
         let curve_bottom = bottom_y * SUBPIXELS_PER_PX;

@@ -25,3 +25,10 @@ incremental = false
 lto = 'fat'
 opt-level = 's'
 overflow-checks = false
+
+# `make fw-bench`: the release build with the debug mailbox and the render
+# profiler. It has its own directory (target/<target>/fw-bench/), so it never
+# stands in for the release image; `make attach` and the `device-*` targets
+# find it with FW_PROFILE=fw-bench.
+[profile.fw-bench]
+inherits = "release"

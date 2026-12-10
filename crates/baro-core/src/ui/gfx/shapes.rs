@@ -15,6 +15,7 @@ use embedded_graphics::primitives::Rectangle;
 use super::blend::OPAQUE;
 use super::canvas::Canvas;
 use super::trig::{FULL_TURN_DECIDEGREES, TRIG_SHIFT, sin_cos};
+use crate::diagnostics::render_profile::{self, Section};
 
 /// Sub-pixel units per pixel.
 const SUB: i32 = 16;
@@ -133,6 +134,7 @@ fn put<C: Canvas>(canvas: &mut C, x: i32, y: i32, color: Rgb565, alpha: u8) {
 
 /// A filled disc.
 pub fn fill_circle<C: Canvas>(canvas: &mut C, center: Point, radius_px: u32, color: Rgb565) {
+    let _section = render_profile::enter(Section::Disc);
     fill_disc_sub(
         canvas,
         center.x * SUB,
@@ -442,6 +444,7 @@ impl ArcCoverage {
         y: i32,
         color: Rgb565,
     ) {
+        let _section = render_profile::enter(Section::ArcEdgePixels);
         for x in columns {
             put(canvas, x, y, color, self.alpha(x, y));
         }
@@ -458,6 +461,7 @@ impl ArcCoverage {
         (y, dy): (i32, i32),
         color: Rgb565,
     ) {
+        let _section = render_profile::enter(Section::ArcSolidRuns);
         if self.closed {
             canvas.fill_row(from, to + 1, y, color);
             return;
@@ -493,6 +497,7 @@ impl ArcCoverage {
         y: i32,
         color: Rgb565,
     ) {
+        let _section = render_profile::enter(Section::ArcCaps);
         let py = pixel_center(y);
         let mut reaches = [self.start.cap, self.stop.cap].map(|cap| {
             let reach = self.cap.radius + SUB;
@@ -539,6 +544,7 @@ fn change_column(from: i32, to: i32, test: impl Fn(i32) -> bool) -> i32 {
 
 /// Stroke `arc` with round caps.
 pub fn stroke_arc<C: Canvas>(canvas: &mut C, arc: &Arc, color: Rgb565) {
+    let _section = render_profile::enter(Section::Arc);
     let Some(coverage) = ArcCoverage::of(arc) else {
         return;
     };
@@ -574,6 +580,7 @@ pub fn fill_rounded_rect<C: Canvas>(
     radius_px: u32,
     color: Rgb565,
 ) {
+    let _section = render_profile::enter(Section::RoundedRect);
     let width = rect.size.width as i32;
     let height = rect.size.height as i32;
     if width <= 0 || height <= 0 {
@@ -628,6 +635,7 @@ pub fn stroke_line<C: Canvas>(
     width_px: u32,
     color: Rgb565,
 ) {
+    let _section = render_profile::enter(Section::Line);
     let half_width = width_px as i32 * HALF;
     let (ax, ay) = (from.x * SUB, from.y * SUB);
     let (bx, by) = (to.x * SUB, to.y * SUB);

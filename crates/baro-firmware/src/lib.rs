@@ -12,6 +12,8 @@ pub mod app_state;
 pub mod board;
 pub mod clock;
 pub mod crash;
+#[cfg(feature = "render-profile")]
+pub mod cycle_counter;
 #[cfg(feature = "debug-mailbox")]
 pub mod debug_mailbox;
 pub mod drivers;
