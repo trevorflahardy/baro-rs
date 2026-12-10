@@ -35,7 +35,7 @@ pub const TAP_SLOP_REF_PX: u32 = 24;
 pub const ROW_SIDE_MARGIN_REF_PX: u32 = 14;
 /// Space left under the viewport at the bottom of a round panel, where the
 /// glass is too narrow for a row.
-const ROUND_BOTTOM_MARGIN_REF_PX: u32 = 30;
+const ROUND_BOTTOM_MARGIN_REF_PX: u32 = 60;
 
 /// Distance from a row's edge to its text and to its trailing mark.
 const ROW_INSET_REF_PX: u32 = 34;
@@ -43,7 +43,7 @@ const ROW_INSET_REF_PX: u32 = 34;
 const ROW_LINE_PITCH_REF_PX: u32 = 36;
 const CHEVRON_SIZE_REF_PX: u32 = 22;
 /// Written after text cut short to fit its row.
-const ELLIPSIS: &str = "...";
+pub const ELLIPSIS: &str = "...";
 
 /// The scroll indicator: a short arc along the right of a round panel, or a
 /// bar along the right edge of a rectangular one.

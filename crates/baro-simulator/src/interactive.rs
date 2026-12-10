@@ -19,6 +19,7 @@ use baro_core::ui::{PageId, TouchEvent, TouchPoint};
 use crate::app::{Simulator, SimulatorError};
 use crate::cli::NamedProfile;
 use crate::mock::SensorFaults;
+use crate::wifi_mock::mock_network;
 
 /// Target frame duration (~30 FPS).
 const FRAME_DURATION: Duration = Duration::from_millis(33);
@@ -26,12 +27,16 @@ const FRAME_DURATION: Duration = Duration::from_millis(33);
 /// Wall-clock interval between synthetic sensor samples.
 const MOCK_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// The network the K key opens the password keyboard for.
+const KEYBOARD_NETWORK: &str = "Greenhouse";
+
 /// Minimum interval between successive mouse presses (touch debounce).
 const TOUCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// One-line key summary logged at start-up.
 const KEY_HELP: &str = "Keys: 1=Home 2..6=Dial (temperature, humidity, CO2, lux, pressure) \
-     T=Trend of the dial on screen 7=Settings 8=Display 9=Diagnostics P=Test pattern 0=WiFi Q=Quit";
+     T=Trend of the dial on screen 7=Settings 8=Display 9=Diagnostics P=Test pattern 0=Wi-Fi \
+     K=Password keyboard Q=Quit. Mock networks take the password baro-sim-pass";
 
 /// Map a key to the page it opens. `current` is the page on screen.
 fn keycode_to_page(keycode: Keycode, current: PageId) -> Option<PageId> {
@@ -45,7 +50,8 @@ fn keycode_to_page(keycode: Keycode, current: PageId) -> Option<PageId> {
         Keycode::Num7 | Keycode::Kp7 => Some(PageId::Settings),
         Keycode::Num8 | Keycode::Kp8 => Some(PageId::DisplaySettings),
         Keycode::Num9 | Keycode::Kp9 => Some(PageId::Diagnostics),
-        Keycode::Num0 | Keycode::Kp0 => Some(PageId::WifiStatus),
+        Keycode::Num0 | Keycode::Kp0 => Some(PageId::Wifi),
+        Keycode::K => Some(PageId::WifiPassword(mock_network(KEYBOARD_NETWORK))),
         Keycode::P => Some(PageId::TestPattern),
         Keycode::T => match current {
             PageId::Dial(sensor) => Some(PageId::Trend(sensor)),

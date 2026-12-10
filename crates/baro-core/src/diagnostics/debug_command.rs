@@ -92,7 +92,7 @@ pub const PAGE_SETTINGS: u32 = 1;
 pub const PAGE_DISPLAY_SETTINGS: u32 = 2;
 pub const PAGE_DIAGNOSTICS: u32 = 3;
 pub const PAGE_TEST_PATTERN: u32 = 4;
-pub const PAGE_WIFI_STATUS: u32 = 5;
+pub const PAGE_WIFI: u32 = 5;
 /// A sensor's dial is this plus its position in [`SensorType::ALL`].
 pub const PAGE_DIAL_BASE: u32 = 16;
 /// A sensor's trend is this plus its position in [`SensorType::ALL`].
@@ -262,7 +262,7 @@ fn page_from_code(code: u32) -> Option<PageId> {
         PAGE_DISPLAY_SETTINGS => Some(PageId::DisplaySettings),
         PAGE_DIAGNOSTICS => Some(PageId::Diagnostics),
         PAGE_TEST_PATTERN => Some(PageId::TestPattern),
-        PAGE_WIFI_STATUS => Some(PageId::WifiStatus),
+        PAGE_WIFI => Some(PageId::Wifi),
         PAGE_DIAL_BASE..PAGE_TREND_BASE => sensor_at(code - PAGE_DIAL_BASE).map(PageId::Dial),
         _ => sensor_at(code.checked_sub(PAGE_TREND_BASE)?).map(PageId::Trend),
     }
@@ -320,7 +320,7 @@ mod tests {
             (PAGE_DISPLAY_SETTINGS, PageId::DisplaySettings),
             (PAGE_DIAGNOSTICS, PageId::Diagnostics),
             (PAGE_TEST_PATTERN, PageId::TestPattern),
-            (PAGE_WIFI_STATUS, PageId::WifiStatus),
+            (PAGE_WIFI, PageId::Wifi),
         ];
         for (code, page) in pages {
             assert_eq!(go_to(code), Ok(DebugCommand::GoTo(page)));
@@ -351,7 +351,7 @@ mod tests {
     fn page_codes_that_name_no_page_are_rejected() {
         let sensors = SensorType::ALL.len() as u32;
         let unknown = [
-            PAGE_WIFI_STATUS + 1,
+            PAGE_WIFI + 1,
             PAGE_DIAL_BASE - 1,
             PAGE_DIAL_BASE + sensors,
             PAGE_TREND_BASE - 1,

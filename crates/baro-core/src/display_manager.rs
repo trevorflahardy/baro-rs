@@ -19,13 +19,14 @@ use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, 
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::{FrameBuffer, FrameLocation};
 use crate::pages::factory::{PageContext, back_target};
+use crate::pages::home::FacePage;
 use crate::pages::page::{Page, PageWrapper};
-use crate::pages::wifi_status::{WifiState, WifiStatusPage};
 use crate::power::BatteryStatus;
 use crate::sensor_store::SensorDataStore;
 use crate::storage::accumulator::RollupEvent;
 use crate::storage::{RollupTier, TimeWindow};
 use crate::ui::{Action, PageEvent, PageId, SensorData, TouchEvent};
+use crate::wifi::{self, WIFI_STATE, WifiCommand};
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -37,6 +38,10 @@ const MICROS_PER_SEC: u64 = 1_000_000;
 
 /// How often the timing of the frames drawn since the last line is logged.
 const FRAME_LOG_INTERVAL_SECS: u64 = 30;
+
+/// Most actions a page may ask for by itself after one request, so a page
+/// that keeps asking cannot hold the display.
+const PAGE_ACTIONS_PER_REQUEST: usize = 4;
 
 /// Reads a monotonic clock in microseconds. The platform supplies it, so
 /// frames can be timed without this crate knowing a timer.
@@ -81,6 +86,26 @@ impl TapGuard {
     }
 }
 
+/// A touch as the log shows it. On the password keyboard the position is
+/// left out: it tells which key was pressed.
+struct LoggedTouch {
+    event: TouchEvent,
+    hide_position: bool,
+}
+
+impl core::fmt::Debug for LoggedTouch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if !self.hide_position {
+            return write!(f, "{:?}", self.event);
+        }
+        f.write_str(match self.event {
+            TouchEvent::Press(_) => "Press",
+            TouchEvent::Drag(_) => "Drag",
+            TouchEvent::Release(_) => "Release",
+        })
+    }
+}
+
 fn elapsed_micros(start: u64, end: u64) -> u32 {
     u32::try_from(end.saturating_sub(start)).unwrap_or(u32::MAX)
 }
@@ -100,6 +125,8 @@ pub enum DisplayRequest {
     UpdateBattery(Option<BatteryStatus>),
     /// The device status changed; pages that show it take a new snapshot
     RefreshStatus,
+    /// The Wi-Fi state changed; pages that show it take a new snapshot
+    RefreshWifi,
 }
 
 /// Global channel for display requests
@@ -135,6 +162,8 @@ where
     frame_window_started_micros: u64,
     /// The last timing summary that was logged
     logged_frames: Option<FrameSummary>,
+    /// Revision of the Wi-Fi state the page was last handed
+    wifi_revision: Option<u32>,
 }
 
 impl<D> DisplayManager<D>
@@ -150,14 +179,14 @@ where
     /// Create a display manager driving `display`, a panel described by
     /// `profile`, timing its frames with `clock`
     pub fn new(display: D, profile: DisplayProfile, clock: MicrosClock) -> Self {
-        // Start on the WiFi connecting page — the firmware will navigate
-        // to Home once WiFi is up, or to WifiStatus(Error) on failure.
-        let wifi_page = WifiStatusPage::new(profile, WifiState::Connecting);
+        // Start on the face; the firmware navigates to its boot page once
+        // the device is up.
+        let home = FacePage::new(profile);
 
         Self {
             display,
             framebuffer: FrameBuffer::new(&profile),
-            current_page: PageWrapper::WifiStatus(Box::new(wifi_page)),
+            current_page: PageWrapper::Home(Box::new(home)),
             profile,
             needs_redraw: true,
             temperature_unit: TemperatureUnit::default(),
@@ -169,6 +198,7 @@ where
             frame_window: FrameWindow::new(),
             frame_window_started_micros: clock(),
             logged_frames: None,
+            wifi_revision: None,
         }
     }
 
@@ -220,6 +250,53 @@ where
             &PageEvent::BatteryUpdate(self.battery),
         );
         self.refresh_status();
+        self.wifi_revision = None;
+        self.refresh_wifi();
+    }
+
+    /// Hand the active page the Wi-Fi state, unless it already has this
+    /// revision of it.
+    fn refresh_wifi(&mut self) {
+        let (state, revision) = WIFI_STATE.snapshot();
+        if self.wifi_revision == Some(revision) {
+            return;
+        }
+        self.wifi_revision = Some(revision);
+        if Page::on_event(&mut self.current_page, &PageEvent::Wifi(Box::new(state))) {
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Whether the password keyboard is on screen, where a touch's position
+    /// must not be logged.
+    fn on_password_keyboard(&self) -> bool {
+        matches!(self.current_page, PageWrapper::WifiPassword(_))
+    }
+
+    fn logged(&self, event: TouchEvent) -> LoggedTouch {
+        LoggedTouch {
+            event,
+            hide_position: self.on_password_keyboard(),
+        }
+    }
+
+    /// Take the actions the active page asks for by itself, such as the
+    /// Wi-Fi panel's scan when it opens.
+    async fn take_page_actions<SD, DD, TD>(
+        &mut self,
+        app_state: &'static AsyncMutex<CriticalSectionRawMutex, AppState<'static, SD, DD, TD>>,
+    ) where
+        SD: embedded_hal::spi::SpiDevice<u8>,
+        DD: embedded_hal::delay::DelayNs,
+        TD: embedded_sdmmc::TimeSource,
+    {
+        for _ in 0..PAGE_ACTIONS_PER_REQUEST {
+            let Some(action) = Page::take_action(&mut self.current_page) else {
+                return;
+            };
+            debug!(" Page asked for: {:?}", action);
+            self.perform(action, app_state).await;
+        }
     }
 
     /// Hand the active page a snapshot of the device status.
@@ -315,7 +392,7 @@ where
         DD: embedded_hal::delay::DelayNs,
         TD: embedded_sdmmc::TimeSource,
     {
-        debug!(" Received touch event: {:?}", event);
+        debug!(" Received touch event: {:?}", self.logged(event));
 
         if self.tap_guard.swallows(&event) {
             debug!(" Skipping the rest of a tap whose press already acted");
@@ -327,49 +404,7 @@ where
 
         if let Some(action) = Page::handle_touch(&mut self.current_page, event) {
             debug!(" Touch resulted in action: {:?}", action);
-            match action {
-                Action::NavigateToPage(page_id) => {
-                    self.navigate_to(page_id, app_state).await;
-                }
-                Action::GoBack => {
-                    let target = back_target(Page::id(&self.current_page));
-                    self.navigate_to(target, app_state).await;
-                }
-                Action::SetTrendWindow(window) => {
-                    if let PageWrapper::TrendPage(trend) = &self.current_page {
-                        let page = PageWrapper::trend(&self.page_context(), trend.sensor(), window);
-                        self.show(page, app_state).await;
-                    }
-                }
-                Action::UpdateTemperatureUnit(unit) => {
-                    info!(" Updating temperature unit to {:?}", unit);
-                    self.temperature_unit = unit;
-
-                    {
-                        let mut state = app_state.lock().await;
-                        let config = DeviceConfig::new(unit, state.device_config.brightness);
-                        state.set_device_config(config);
-                    }
-
-                    // Notify the active page so it redraws with the new unit
-                    self.broadcast_config();
-                    self.needs_redraw = true;
-                }
-                Action::UpdateBrightness(level) => {
-                    info!(" Setting brightness to {:?}", level);
-                    self.apply_brightness(level);
-                    {
-                        let mut state = app_state.lock().await;
-                        let config = DeviceConfig::new(state.device_config.temperature_unit, level);
-                        state.set_device_config(config);
-                    }
-                    self.broadcast_config();
-                    self.needs_redraw = true;
-                }
-                _ => {
-                    debug!(" Unhandled action: {:?}", action);
-                }
-            }
+            self.perform(action, app_state).await;
         } else {
             debug!(" Touch event not handled by page");
         }
@@ -390,6 +425,69 @@ where
         let is_press = matches!(event, TouchEvent::Press(_));
         if is_press && !was_dirty && is_dirty_now {
             self.tap_guard.press_acted();
+        }
+    }
+
+    /// Carry out an action a page returned.
+    async fn perform<SD, DD, TD>(
+        &mut self,
+        action: Action,
+        app_state: &'static AsyncMutex<CriticalSectionRawMutex, AppState<'static, SD, DD, TD>>,
+    ) where
+        SD: embedded_hal::spi::SpiDevice<u8>,
+        DD: embedded_hal::delay::DelayNs,
+        TD: embedded_sdmmc::TimeSource,
+    {
+        match action {
+            Action::NavigateToPage(page_id) => {
+                self.navigate_to(page_id, app_state).await;
+            }
+            Action::GoBack => {
+                let target = back_target(Page::id(&self.current_page));
+                self.navigate_to(target, app_state).await;
+            }
+            Action::SetTrendWindow(window) => {
+                if let PageWrapper::TrendPage(trend) = &self.current_page {
+                    let page = PageWrapper::trend(&self.page_context(), trend.sensor(), window);
+                    self.show(page, app_state).await;
+                }
+            }
+            Action::UpdateTemperatureUnit(unit) => {
+                info!(" Updating temperature unit to {:?}", unit);
+                self.temperature_unit = unit;
+                {
+                    let mut state = app_state.lock().await;
+                    let config = DeviceConfig::new(unit, state.device_config.brightness);
+                    state.set_device_config(config);
+                }
+                // Notify the active page so it redraws with the new unit
+                self.broadcast_config();
+                self.needs_redraw = true;
+            }
+            Action::UpdateBrightness(level) => {
+                info!(" Setting brightness to {:?}", level);
+                self.apply_brightness(level);
+                {
+                    let mut state = app_state.lock().await;
+                    let config = DeviceConfig::new(state.device_config.temperature_unit, level);
+                    state.set_device_config(config);
+                }
+                self.broadcast_config();
+                self.needs_redraw = true;
+            }
+            Action::ScanNetworks => {
+                wifi::request(WifiCommand::Scan);
+            }
+            Action::JoinNetwork(credentials) => {
+                info!(" Joining Wi-Fi network {}", credentials.name.as_str());
+                wifi::request(WifiCommand::Join(credentials));
+            }
+            Action::ForgetNetwork => {
+                wifi::request(WifiCommand::Forget);
+            }
+            Action::ToggleSetting(_) | Action::RefreshData | Action::Custom(_) => {
+                debug!(" Unhandled action: {:?}", action);
+            }
         }
     }
 
@@ -549,7 +647,9 @@ where
         DD: embedded_hal::delay::DelayNs,
         TD: embedded_sdmmc::TimeSource,
     {
-        trace!(" Processing display request: {:?}", request);
+        // A Wi-Fi notification may have been dropped from a full channel;
+        // every request catches the page up.
+        self.refresh_wifi();
         match request {
             DisplayRequest::NavigateToPage(page_id) => {
                 debug!(" -> NavigateToPage: {:?}", page_id);
@@ -560,7 +660,7 @@ where
                 self.needs_redraw = true;
             }
             DisplayRequest::HandleTouch(event) => {
-                debug!(" -> HandleTouch: {:?}", event);
+                debug!(" -> HandleTouch: {:?}", self.logged(event));
                 self.handle_touch(event, app_state).await;
             }
             DisplayRequest::UpdateData(event) => {
@@ -572,7 +672,9 @@ where
                 self.update_battery(status);
             }
             DisplayRequest::RefreshStatus => self.refresh_status(),
+            DisplayRequest::RefreshWifi => self.refresh_wifi(),
         }
+        self.take_page_actions(app_state).await;
 
         // Render if needed
         if self.needs_redraw {
@@ -606,7 +708,6 @@ where
             // Wait for a display request
             trace!(" Display manager: Waiting for request...");
             let request = receiver.receive().await;
-            trace!(" Display manager: Received request: {:?}", request);
 
             // Process the request
             if let Err(e) = self.process_request(request, app_state).await {

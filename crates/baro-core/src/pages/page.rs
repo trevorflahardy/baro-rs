@@ -68,6 +68,12 @@ pub trait Page {
         false
     }
 
+    /// An action the page wants taken without being touched: asked after
+    /// the page is shown and after every event, until it returns `None`.
+    fn take_action(&mut self) -> Option<Action> {
+        None
+    }
+
     /// Render the entire page to the given display target.
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error>;
 
@@ -132,6 +138,10 @@ impl<T: Page> Page for Box<T> {
         (**self).on_event(event)
     }
 
+    fn take_action(&mut self) -> Option<Action> {
+        (**self).take_action()
+    }
+
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         (**self).draw_page(display)
     }
@@ -177,7 +187,8 @@ pub enum PageWrapper {
     Diagnostics(Box<crate::pages::diagnostics::DiagnosticsPage>),
     TestPattern(Box<crate::pages::test_pattern::TestPatternPage>),
     TrendPage(Box<crate::pages::trend::TrendPage>),
-    WifiStatus(Box<crate::pages::wifi_status::WifiStatusPage>),
+    Wifi(Box<crate::pages::wifi::WifiPage>),
+    WifiPassword(Box<crate::pages::wifi::PasswordPage>),
 }
 
 /// Helper macro to delegate a `Page` method call through every `PageWrapper` variant.
@@ -191,7 +202,8 @@ macro_rules! delegate_page {
             PageWrapper::Diagnostics(page) => page.$method($($arg),*),
             PageWrapper::TestPattern(page) => page.$method($($arg),*),
             PageWrapper::TrendPage(page) => page.$method($($arg),*),
-            PageWrapper::WifiStatus(page) => page.$method($($arg),*),
+            PageWrapper::Wifi(page) => page.$method($($arg),*),
+            PageWrapper::WifiPassword(page) => page.$method($($arg),*),
         }
     };
 }
@@ -223,6 +235,10 @@ impl Page for PageWrapper {
 
     fn on_event(&mut self, event: &crate::ui::core::PageEvent) -> bool {
         delegate_page!(self, on_event, event)
+    }
+
+    fn take_action(&mut self) -> Option<Action> {
+        delegate_page!(self, take_action)
     }
 
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {

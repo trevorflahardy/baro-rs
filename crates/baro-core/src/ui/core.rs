@@ -8,6 +8,7 @@ use alloc::boxed::Box;
 use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
 use crate::sensors::SensorType;
 use crate::storage::{RawSample, TimeWindow};
+use crate::wifi::{Credentials, NetworkName};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
@@ -69,6 +70,12 @@ pub enum Action {
     UpdateTemperatureUnit(TemperatureUnit),
     /// Set the panel to a brightness level
     UpdateBrightness(BrightnessLevel),
+    /// Look for Wi-Fi networks in range
+    ScanNetworks,
+    /// Join a Wi-Fi network, saving it once the join works
+    JoinNetwork(Credentials),
+    /// Leave the saved Wi-Fi network and forget it
+    ForgetNetwork,
 }
 
 /// Page identifier for navigation
@@ -87,8 +94,10 @@ pub enum PageId {
     Diagnostics,
     /// Display and touch test pattern
     TestPattern,
-    /// Wi-Fi status (connecting and error states)
-    WifiStatus,
+    /// The link, the networks in range, and the saved network
+    Wifi,
+    /// The keyboard that takes the password of this network
+    WifiPassword(NetworkName),
 }
 
 /// Dirty region tracking for efficient rendering
@@ -201,6 +210,8 @@ pub enum PageEvent {
     BatteryUpdate(Option<crate::power::BatteryStatus>),
     /// A fresh snapshot of the device's own state
     DeviceStatus(Box<crate::diagnostics::DeviceStatus>),
+    /// A fresh snapshot of what the radio is doing
+    Wifi(Box<crate::wifi::WifiState>),
 }
 
 /// Sensor data for event system
