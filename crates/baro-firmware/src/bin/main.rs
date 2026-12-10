@@ -18,8 +18,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use baro_core::audio::{Sound, request_sound};
 use baro_core::diagnostics::{
-    DEVICE_STATUS, HeapUsage, Heartbeat, PanicMessage, PanicText, ResetCause, SdCardState,
-    SensorCount, TimeFix, TimeSource, WifiLink,
+    DEVICE_STATUS, HeapUsage, Heartbeat, MotionReading, PanicMessage, PanicText, ResetCause,
+    SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
 };
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
@@ -31,7 +31,7 @@ use baro_core::ui::{TouchEvent, TouchPoint};
 use baro_firmware::app_state::{
     AppRunState, AppState, GlobalStateType, ROLLUP_CHANNEL, SensorsState,
 };
-use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSpi, Touch};
+use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, Imu, SdCardSpi, Touch};
 use baro_firmware::board_resources;
 use baro_firmware::crash;
 #[cfg(feature = "debug-mailbox")]
@@ -115,6 +115,14 @@ const HEARTBEAT_INTERVAL_SECS: u64 = 60;
 
 /// Period of the touch controller poll.
 const TOUCH_POLL_INTERVAL_MS: u64 = 5;
+
+/// How often the motion sensor is read. A reading is one short transfer on
+/// the shared bus.
+const MOTION_READ_INTERVAL_MS: u64 = 250;
+
+/// Longest a motion reading may take, the bus being shared, before it is
+/// given up and the reading shown as missing.
+const MOTION_READ_TIMEOUT_MS: u64 = 1_000;
 
 /// Minimum idle time (finger fully lifted) required between two distinct
 /// touch interactions. A tap that begins sooner than this after the previous
@@ -568,6 +576,10 @@ async fn main(spawner: Spawner) -> ! {
         spawn_task!(spawner, "battery", battery_task(gauge));
     }
 
+    if let Some(imu) = board.imu {
+        spawn_task!(spawner, "motion", motion_task(imu));
+    }
+
     match board.speaker {
         Some(speaker) => {
             spawn_task!(spawner, "audio", audio_task(speaker));
@@ -791,6 +803,58 @@ async fn battery_task(mut gauge: BatteryGauge) {
         DEVICE_STATUS.update(|device| device.battery = status);
         let _ = display_sender.try_send(DisplayRequest::UpdateBattery(status));
         Timer::after(Duration::from_secs(BATTERY_POLL_INTERVAL_SECS)).await;
+    }
+}
+
+/// Read the motion sensor, bounded by a timeout so that a device that stops
+/// answering cannot stop the task. A failure is logged once, when it starts.
+async fn read_motion(imu: &mut Imu, was_answering: bool) -> Option<MotionReading> {
+    let timeout = Duration::from_millis(MOTION_READ_TIMEOUT_MS);
+    match with_timeout(timeout, imu.read()).await {
+        Ok(Ok(reading)) => {
+            if !was_answering {
+                info!("Motion sensor answers again");
+            }
+            Some(reading)
+        }
+        Ok(Err(e)) => {
+            if was_answering {
+                warn!("Motion sensor read failed: {:?}", e);
+            }
+            None
+        }
+        Err(_) => {
+            if was_answering {
+                warn!(
+                    "Motion sensor gave no answer in {} ms",
+                    MOTION_READ_TIMEOUT_MS
+                );
+            }
+            None
+        }
+    }
+}
+
+/// Keep the device status's motion reading current, for the diagnostics
+/// page. The readings are shown only: they are not stored.
+///
+/// The display is asked to refresh only while nothing else waits for it, so
+/// a page that draws slower than the sensor is read shows the newest reading
+/// each time it is free, and touches are never queued behind refreshes.
+#[embassy_executor::task]
+async fn motion_task(mut imu: Imu) {
+    info!("Motion task started");
+    let display_sender = get_display_sender();
+    let mut answering = true;
+
+    loop {
+        let reading = read_motion(&mut imu, answering).await;
+        answering = reading.is_some();
+        DEVICE_STATUS.update(|status| status.motion = reading);
+        if display_sender.is_empty() {
+            let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
+        }
+        Timer::after(Duration::from_millis(MOTION_READ_INTERVAL_MS)).await;
     }
 }
 

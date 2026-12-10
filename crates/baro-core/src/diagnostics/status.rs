@@ -15,6 +15,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Vec;
 
 use super::frame_stats::FrameReport;
+use super::motion::MotionReading;
 use super::panic_record::PanicMessage;
 use super::reset::ResetCause;
 use crate::power::BatteryStatus;
@@ -119,6 +120,9 @@ pub struct DeviceStatus {
     pub battery: Option<BatteryStatus>,
     pub sensors: Option<SensorCount>,
     pub frames: Option<FrameReport>,
+    /// `None` on a device without a motion sensor, and while it gives no
+    /// reading.
+    pub motion: Option<MotionReading>,
 }
 
 impl Default for DeviceStatus {
@@ -143,6 +147,7 @@ impl DeviceStatus {
             battery: None,
             sensors: None,
             frames: None,
+            motion: None,
         }
     }
 

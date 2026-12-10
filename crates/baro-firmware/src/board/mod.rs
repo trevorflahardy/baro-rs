@@ -5,11 +5,14 @@
 //! touch chip:
 //!
 //! - `DISPLAY_PROFILE`: geometry of the fitted panel
-//! - `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`: concrete driver types
+//! - `Display`, `SdCardSpi`, `Touch`, `Imu`, `BatteryGauge`: concrete driver
+//!   types
 //! - `I2C_DEVICES`: the board's own parts on the shared I2C bus, named and
 //!   expected by the boot-time bus scan
 //! - [`Board::speaker`]: the MAX98357A voice amplifier, `None` on boards
 //!   without one
+//! - [`Board::imu`]: the motion sensor, `None` when the board has none or it
+//!   did not answer
 //! - `Resources` and the `board_resources!` macro: the peripherals the board
 //!   claims from `esp_hal::init`
 //! - `init`: bring-up, returning a [`Board`]
@@ -93,6 +96,8 @@ pub struct Board {
     pub battery: Option<BatteryGauge>,
     /// Voice amplifier, on boards that have one.
     pub speaker: Option<Max98357a>,
+    /// Motion sensor, on boards that have one and where it answered.
+    pub imu: Option<Imu>,
 }
 
 /// Read the card capacity, logging why when it is unavailable.

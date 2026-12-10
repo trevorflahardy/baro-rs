@@ -1,8 +1,8 @@
 //! Diagnostics page: what the device measures and what it knows about itself.
 //!
 //! The page shows one section at a time, each a short table that fits the
-//! glass: the live sensor readings, the device, the I2C bus, storage and
-//! network, performance, and the last panic. Pressing anywhere below the
+//! glass: the live sensor readings, motion, the device, the I2C bus, storage
+//! and network, performance, and the last panic. Pressing anywhere below the
 //! header steps to the next section; dots at the bottom show which one is on
 //! screen. The header goes back.
 
@@ -14,7 +14,8 @@ use embedded_graphics::primitives::Rectangle;
 use heapless::{String, Vec};
 
 use super::rows::{
-    ROWS_PER_SECTION, Rows, Tone, device_rows, links_rows, performance_rows, wrap, write_clock,
+    MotionRow, ROWS_PER_SECTION, Rows, Tone, device_rows, links_rows, motion_rows,
+    performance_rows, wrap, write_clock,
 };
 use super::section::Section;
 use crate::diagnostics::{DeviceStatus, EARLIEST_PLAUSIBLE_UNIX_SECS, I2cDevicePresence};
@@ -59,6 +60,14 @@ const PAGER_MIN_DOT_PX: u32 = 1;
 const BUS_COLUMNS: usize = 2;
 /// Devices the I2C grid has room for.
 const BUS_CAPACITY: usize = BUS_COLUMNS * ROWS_PER_SECTION;
+
+/// Width of each value column of the motion table: what holds the widest
+/// reading the sensor can give.
+const MOTION_COLUMN_REF_PX: u32 = 150;
+/// Row of the motion table's column captions; the axes follow it.
+const MOTION_CAPTION_ROW: usize = 0;
+const MOTION_ACCELERATION_CAPTION: &str = "Accel g";
+const MOTION_ANGULAR_RATE_CAPTION: &str = "Gyro dps";
 
 /// Lines the panic message is wrapped into.
 const PANIC_LINES: usize = 8;
@@ -185,6 +194,68 @@ impl DiagnosticsPage {
         for (index, sensor) in SensorType::ALL.iter().enumerate() {
             self.draw_sensor_row(display, index, *sensor);
         }
+    }
+
+    /// Right edge of the acceleration and of the angular-rate column.
+    fn motion_column_edges(&self) -> [i32; 2] {
+        let (_, right) = self.table_span();
+        [right - self.look.px(MOTION_COLUMN_REF_PX) as i32, right]
+    }
+
+    fn draw_motion_row<D: Canvas>(&self, display: &mut D, index: usize, row: &MotionRow) {
+        let type_scale = self.look.type_scale;
+        let (left, _) = self.table_span();
+        let y = self.row_center_y(index);
+        let color = Self::tone_color(row.tone);
+        type_scale.body.draw(
+            display,
+            row.axis,
+            Point::new(left, y),
+            LEFT_MIDDLE,
+            LIGHT_GRAY,
+        );
+        let values = [&row.acceleration, &row.angular_rate];
+        for (value, right) in values.into_iter().zip(self.motion_column_edges()) {
+            type_scale
+                .gauge
+                .draw(display, value, Point::new(right, y), RIGHT_MIDDLE, color);
+        }
+    }
+
+    /// One row per axis, with the acceleration and the angular rate in two
+    /// columns that share a right edge with their caption.
+    fn draw_motion<D: Canvas>(&self, display: &mut D) {
+        let captions = [MOTION_ACCELERATION_CAPTION, MOTION_ANGULAR_RATE_CAPTION];
+        let caption_y = self.row_center_y(MOTION_CAPTION_ROW);
+        for (caption, right) in captions.into_iter().zip(self.motion_column_edges()) {
+            let at = Point::new(right, caption_y);
+            self.look
+                .type_scale
+                .caption
+                .draw(display, caption, at, RIGHT_MIDDLE, LIGHT_GRAY);
+        }
+        let rows = motion_rows(self.status.motion.as_ref());
+        for (index, row) in rows.iter().enumerate() {
+            self.draw_motion_row(display, MOTION_CAPTION_ROW + 1 + index, row);
+        }
+    }
+
+    /// Whether `status` is a reason to draw the section on screen again.
+    ///
+    /// Motion is reported far more often than the rest, and only its own
+    /// section follows it. Frame timing changes with every frame drawn, so a
+    /// section that followed it would draw without end; the timing shown is
+    /// brought up to date when anything else changes.
+    fn shows_change(&self, status: &DeviceStatus) -> bool {
+        if self.section == Section::Motion {
+            return self.status.motion != status.motion;
+        }
+        let apart_from_motion_and_frames = DeviceStatus {
+            motion: self.status.motion,
+            frames: self.status.frames,
+            ..status.clone()
+        };
+        self.status != apart_from_motion_and_frames
     }
 
     const fn tone_color(tone: Tone) -> Rgb565 {
@@ -380,7 +451,13 @@ impl Page for DiagnosticsPage {
     fn on_event(&mut self, event: &PageEvent) -> bool {
         match event {
             PageEvent::SensorUpdate(data) => self.latest = Some(*data),
-            PageEvent::DeviceStatus(status) => self.status = (**status).clone(),
+            PageEvent::DeviceStatus(status) => {
+                let shows_change = self.shows_change(status);
+                self.status = (**status).clone();
+                if !shows_change {
+                    return false;
+                }
+            }
             _ => return false,
         }
         self.dirty = true;
@@ -392,6 +469,7 @@ impl Page for DiagnosticsPage {
         draw_header(display, &self.look, PAGE_TITLE, true);
         match self.section {
             Section::Sensors => self.draw_sensors(display),
+            Section::Motion => self.draw_motion(display),
             Section::Device => self.draw_rows(display, &device_rows(&self.status)),
             Section::Bus => self.draw_bus(display),
             Section::Links => self.draw_rows(display, &links_rows(&self.status)),
@@ -423,8 +501,8 @@ impl Page for DiagnosticsPage {
 mod tests {
     use super::*;
     use crate::diagnostics::{
-        FrameReport, FrameSample, FrameSummary, HeapUsage, MAX_I2C_DEVICES, PanicMessage,
-        ResetCause, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+        FrameReport, FrameSample, FrameSummary, HeapUsage, MAX_I2C_DEVICES, MotionReading,
+        PanicMessage, ResetCause, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
     };
     use crate::framebuffer::FrameBuffer;
     use crate::power::BatteryStatus;
@@ -493,6 +571,11 @@ mod tests {
             used_bytes: 1_000_000,
             free_bytes: 7_400_000,
             internal_free_bytes: 123_456,
+        });
+        // Both sensors at the negative end of their range.
+        status.motion = Some(MotionReading {
+            acceleration_g: [-8.0; 3],
+            angular_rate_dps: [-1024.0; 3],
         });
         for name in [
             "SHT40", "SCD41", "BH1750", "BMP388", "DS3231", "FT3168", "QMI8658", "PCF85063",
@@ -582,6 +665,96 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_motion_columns_hold_the_widest_reading_and_their_captions() {
+        let status = widest_status();
+        for profile in PROFILES {
+            let page = DiagnosticsPage::new(profile);
+            let type_scale = page.look.type_scale;
+            let (left, _) = page.table_span();
+            let [acceleration_right, angular_rate_right] = page.motion_column_edges();
+            let column_width = (angular_rate_right - acceleration_right) as u32;
+            let axis_width = type_scale.body.text_width("X") as i32;
+            for row in motion_rows(status.motion.as_ref()) {
+                let acceleration = type_scale.gauge.text_width(&row.acceleration);
+                let angular_rate = type_scale.gauge.text_width(&row.angular_rate);
+                assert!(
+                    left + axis_width < acceleration_right - acceleration as i32,
+                    "{profile:?} acceleration runs into the axis name"
+                );
+                assert!(angular_rate < column_width, "{profile:?} angular rate");
+            }
+            let caption = type_scale.caption;
+            assert!(
+                caption.text_width(MOTION_ACCELERATION_CAPTION) as i32 <= acceleration_right - left
+            );
+            assert!(caption.text_width(MOTION_ANGULAR_RATE_CAPTION) < column_width);
+        }
+    }
+
+    #[test]
+    fn a_new_motion_reading_redraws_only_the_motion_section() {
+        let mut page = DiagnosticsPage::new(DisplayProfile::ROUND_466);
+        let mut status = widest_status();
+        page.on_event(&PageEvent::DeviceStatus(Box::new(status.clone())));
+
+        status.motion = Some(MotionReading {
+            acceleration_g: [0.0, 0.0, 1.0],
+            angular_rate_dps: [0.0; 3],
+        });
+        let moved = PageEvent::DeviceStatus(Box::new(status.clone()));
+        for section in Section::ALL {
+            show(&mut page, section);
+            page.mark_clean();
+            page.status.motion = None;
+            let redraws = page.on_event(&moved);
+            assert_eq!(redraws, section == Section::Motion, "{section:?}");
+            assert_eq!(page.is_dirty(), redraws, "{section:?}");
+            assert_eq!(page.status.motion, status.motion);
+        }
+
+        status.uptime_secs = Some(1);
+        let later = PageEvent::DeviceStatus(Box::new(status));
+        show(&mut page, Section::Device);
+        page.mark_clean();
+        assert!(page.on_event(&later));
+        show(&mut page, Section::Motion);
+        page.mark_clean();
+        page.status.uptime_secs = None;
+        assert!(!page.on_event(&later), "motion did not change");
+    }
+
+    #[test]
+    fn the_frame_just_drawn_is_no_reason_to_draw_again() {
+        let mut page = DiagnosticsPage::new(DisplayProfile::ROUND_466);
+        let mut status = widest_status();
+        page.on_event(&PageEvent::DeviceStatus(Box::new(status.clone())));
+
+        let drawn = FrameSample {
+            draw_micros: 1,
+            flush_micros: 1,
+            flushed: None,
+        };
+        status.frames = Some(FrameReport {
+            last: drawn,
+            interval: None,
+        });
+        let after_a_frame = PageEvent::DeviceStatus(Box::new(status.clone()));
+        for section in Section::ALL {
+            show(&mut page, section);
+            page.mark_clean();
+            assert!(!page.on_event(&after_a_frame), "{section:?}");
+            assert!(!page.is_dirty(), "{section:?}");
+        }
+
+        // The next change of anything else shows the newest timing.
+        status.uptime_secs = Some(2);
+        show(&mut page, Section::Performance);
+        page.mark_clean();
+        assert!(page.on_event(&PageEvent::DeviceStatus(Box::new(status.clone()))));
+        assert_eq!(page.status.frames, status.frames);
     }
 
     #[test]

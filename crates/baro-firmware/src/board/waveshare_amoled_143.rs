@@ -128,7 +128,7 @@ pub type SdCardSpi = ExclusiveDevice<Spi<'static, Blocking>, Output<'static>, De
 /// Touch controller type.
 pub type Touch = Ft3168<SharedI2c>;
 
-/// IMU type, kept by the board module until something consumes motion data.
+/// Motion sensor type; `read` gives a `MotionReading`.
 pub type Imu = Qmi8658<SharedI2c>;
 
 /// Peripherals this board claims.
@@ -267,7 +267,7 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
     })
     .await?;
     let touch = init_touch(i2c_bus).await;
-    init_imu(i2c_bus).await;
+    let imu = init_imu(i2c_bus).await;
 
     info!("Configuring SD card...");
     let sd_spi = init_sd_spi(SdPins {
@@ -292,6 +292,7 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
             BATTERY_DIVIDER,
         )),
         speaker,
+        imu,
     })
 }
 
@@ -424,14 +425,13 @@ async fn init_touch(i2c_bus: &'static I2cBus) -> Touch {
     touch
 }
 
-/// Bring the IMU up and log one sample. Nothing consumes motion data yet, so
-/// the driver is parked in a static owned by this module.
-async fn init_imu(i2c_bus: &'static I2cBus) {
+/// Bring the IMU up and log one sample.
+async fn init_imu(i2c_bus: &'static I2cBus) -> Option<Imu> {
     let mut imu = match Qmi8658::init(AsyncI2cDevice::new(i2c_bus)).await {
         Ok(imu) => imu,
         Err(e) => {
             warn!("IMU unavailable: {:?}", e);
-            return;
+            return None;
         }
     };
     match imu.read().await {
@@ -443,8 +443,7 @@ async fn init_imu(i2c_bus: &'static I2cBus) {
         ),
         Err(e) => warn!("IMU read failed: {:?}", e),
     }
-    static IMU: StaticCell<Imu> = StaticCell::new();
-    IMU.init(imu);
+    Some(imu)
 }
 
 fn init_sd_spi(pins: SdPins) -> Result<SdCardSpi, BoardError> {

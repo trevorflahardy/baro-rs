@@ -6,7 +6,8 @@
 
 use baro_core::diagnostics::{
     DeviceStatus, FrameReport, FrameSample, FrameSummary, HeapUsage, I2cDevicePresence,
-    PanicMessage, ResetCause, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+    MotionReading, PanicMessage, ResetCause, SdCardState, SensorCount, TimeFix, TimeSource,
+    WifiLink,
 };
 use baro_core::display_profile::DisplayProfile;
 use baro_core::power::BatteryStatus;
@@ -210,6 +211,12 @@ const MOCK_HEAP: HeapUsage = HeapUsage {
 };
 
 /// Timing of a full-panel frame on the mock device.
+/// A device lying face up and still: gravity on Z, and the zero error an
+/// uncalibrated gyroscope shows at rest.
+const MOCK_MOTION: MotionReading = MotionReading {
+    acceleration_g: [0.02, -0.04, 0.99],
+    angular_rate_dps: [5.6, -6.1, 0.4],
+};
 const MOCK_DRAW_MICROS: u32 = 21_400;
 const MOCK_FLUSH_MICROS: u32 = 38_200;
 const MOCK_INTERVAL_FRAMES: u32 = 12;
@@ -284,6 +291,7 @@ pub fn mock_device_status(
         uptime_secs: 0,
     });
     status.heap = Some(MOCK_HEAP);
+    status.motion = Some(MOCK_MOTION);
     status.battery = mock_battery();
 
     let last = FrameSample {
