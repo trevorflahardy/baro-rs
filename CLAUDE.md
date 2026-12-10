@@ -160,7 +160,7 @@ Sensors → shared [i32; MAX_SENSORS] values array
 - **Rollup tiers:** `RawSample`, `FiveMinute`, `Hourly`, `Daily`.
 - **Time windows:** 1m, 5m, 30m, 1h, 12h, 1d, 1w (`TimeWindow::ALL`).
 - **ROLLUP_CHANNEL** (`PubSubChannel`) fans events out to storage and UI subscribers.
-- **Storage** persists a raw ring buffer plus append-only rollup files. See [STORAGE.md](STORAGE.md).
+- **Storage** appends 5-minute, hourly and daily rollups to files on the card and rewrites `lifetime.bin` with each 5-minute rollup. Raw samples are kept in RAM only (the last `RAW_SAMPLES_CAPACITY`, about an hour) and are gone after a reboot. See [STORAGE.md](STORAGE.md).
 - **No SD card:** the firmware builds no storage manager; sensors are still read and shown, and nothing is persisted.
 - **No time** (no NTP and no valid DS3231 time): sensors are still read and shown, with timestamps counted in seconds from boot (below `diagnostics::EARLIEST_PLAUSIBLE_UNIX_SECS`). Nothing is written to the card (`SdCardState::NoClock`), and the diagnostics page says `No clock`.
 - **Live readings** on pages come from raw samples only (`SensorData::from_raw_sample`); rollup events refresh trend data but never overwrite the live values.
