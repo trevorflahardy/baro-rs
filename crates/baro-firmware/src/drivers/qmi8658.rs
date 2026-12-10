@@ -9,7 +9,7 @@
 
 use embedded_hal_async::i2c::I2c;
 
-/// I2C address with SA0 tied low (as on the Waveshare board), then high.
+/// The two I2C addresses SA0 selects. The Waveshare board answers at 0x6B.
 /// Probed in this order, as `qmi8658_get_id()` does.
 pub(crate) const I2C_ADDRESSES: [u8; 2] = [0x6A, 0x6B];
 
