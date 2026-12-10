@@ -1,5 +1,5 @@
 // cSpell: disable
-use embedded_sdmmc::{Mode, SdCard, TimeSource, VolumeIdx, VolumeManager};
+use embedded_sdmmc::{DirEntry, Mode, SdCard, TimeSource, VolumeIdx, VolumeManager};
 
 use crate::{config::Config, storage::Rollup};
 use log::{debug, error};
@@ -25,6 +25,15 @@ pub enum SdCardManagerError {
 
     #[error("Error when parsing postcard data (configuration): {0}")]
     PostcardParseError(#[from] postcard::Error),
+}
+
+/// A piece of a file, and how long the whole file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileChunk {
+    /// Bytes copied into the caller's buffer.
+    pub bytes_read: usize,
+    /// Length of the whole file.
+    pub file_bytes: u32,
 }
 
 /// For NOW, these SD card operations are blocking (as are also the display operations on the same SPI bus),
@@ -212,6 +221,42 @@ where
             debug!("Flushed data to {}", file_name);
 
             Ok(())
+        })
+    }
+
+    /// Call `visit` for every entry of the card's root directory.
+    pub fn list_root(&self, mut visit: impl FnMut(&DirEntry)) -> Result<(), SdCardManagerError> {
+        let volume = self.volume_mgr.open_volume(VolumeIdx(0))?;
+        let root_dir = volume.open_root_dir()?;
+        root_dir.iterate_dir(|entry| visit(entry))?;
+        Ok(())
+    }
+
+    /// Copy a file's bytes from `offset` on into `buffer`, as many as fit.
+    /// Unlike the storage files' own readers this never creates the file.
+    pub fn read_file_chunk(
+        &self,
+        file_name: &str,
+        offset: u32,
+        buffer: &mut [u8],
+    ) -> Result<FileChunk, SdCardManagerError> {
+        let volume = self.volume_mgr.open_volume(VolumeIdx(0))?;
+        let root_dir = volume.open_root_dir()?;
+        let file = root_dir.open_file_in_dir(file_name, Mode::ReadOnly)?;
+        let file_bytes = file.length();
+        file.seek_from_start(offset.min(file_bytes))?;
+
+        let mut bytes_read = 0;
+        while bytes_read < buffer.len() {
+            let count = file.read(&mut buffer[bytes_read..])?;
+            if count == 0 {
+                break;
+            }
+            bytes_read += count;
+        }
+        Ok(FileChunk {
+            bytes_read,
+            file_bytes,
         })
     }
 

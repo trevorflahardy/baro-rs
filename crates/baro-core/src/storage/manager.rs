@@ -172,6 +172,11 @@ where
         }
     }
 
+    /// The card this manager stores on, for reading its files as they are.
+    pub fn sd_card(&self) -> &SdCardManager<S, D, T> {
+        &self.sd_card_manager
+    }
+
     // Get raw samples for graph rendering (non-consuming, read-only access)
     pub fn get_raw_samples(&self) -> &VecDeque<RawSample> {
         &self.raw_samples

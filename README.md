@@ -488,6 +488,8 @@ make device-goto PAGE=diagnostics         # home, settings, display, diagnostics
 make device-tap X=233 Y=90                # Tap, through the firmware's own touch handling
 make device-swipe X1=340 Y1=233 X2=120 Y2=233
 make device-panic                         # Panic and reboot on purpose, to check panic handling
+make device-ls                            # List the files on the SD card
+make device-pull FILE=roll_5m.bin         # Copy a file off the SD card into target/device-files/
 ```
 
 The screenshot is the frame the firmware last sent to the panel, not a photo

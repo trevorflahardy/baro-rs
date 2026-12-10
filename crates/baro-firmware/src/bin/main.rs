@@ -557,7 +557,7 @@ async fn main(spawner: Spawner) -> ! {
     );
     info!("Display now showing WiFi connecting page");
     #[cfg(feature = "debug-mailbox")]
-    spawn_task!(spawner, "debug mailbox", debug_mailbox_task());
+    spawn_task!(spawner, "debug mailbox", debug_mailbox_task(app_state_ref));
 
     if let Some(gauge) = board.battery {
         spawn_task!(spawner, "battery", battery_task(gauge));
@@ -851,8 +851,8 @@ async fn audio_task(speaker: Max98357a) {
 /// Carries out the commands a host writes through the debug probe.
 #[cfg(feature = "debug-mailbox")]
 #[embassy_executor::task]
-async fn debug_mailbox_task() {
-    debug_mailbox::run(DISPLAY_PROFILE).await
+async fn debug_mailbox_task(app_state: &'static ConcreteGlobalStateType) {
+    debug_mailbox::run(DISPLAY_PROFILE, app_state).await
 }
 
 /// Display manager task for rendering pages
