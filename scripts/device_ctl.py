@@ -110,6 +110,10 @@ DEFAULT_SETTLE_SECS = 1.0
 DEFAULT_READY_TIMEOUT_SECS = 60.0
 READY_POLL_INTERVAL_SECS = 0.5
 READY_RETRY_SECS = 3.0
+# How long `wait-ready` goes on waiting once the firmware answers. The first
+# frame is drawn before any sensor has a reading (the SCD41 takes a little over
+# 10 s), and a page without readings draws faster than the same page with them.
+DEFAULT_READY_SETTLE_SECS = 15.0
 # How the answer to last-frame starts once the display has drawn a frame.
 FRAME_ANSWER_PREFIX = "draw "
 
@@ -191,6 +195,10 @@ def parse_arguments() -> argparse.Namespace:
         "wait-ready", help="wait until a device just flashed or reset answers and has drawn a frame"
     )
     wait_ready.add_argument("--timeout", type=float, default=DEFAULT_READY_TIMEOUT_SECS, metavar="SECS")
+    wait_ready.add_argument(
+        "--settle", type=float, default=DEFAULT_READY_SETTLE_SECS, metavar="SECS",
+        help="seconds to wait after the firmware answers, for the first sensor readings",
+    )
     wait_ready.set_defaults(run_unchecked=wait_ready_command)
 
     raw = commands.add_parser("raw", help="send a command code and argument words as they are")
@@ -413,7 +421,9 @@ def wait_ready_command(arguments: argparse.Namespace) -> None:
         return
     started = time.monotonic()
     answer = wait_until_ready(arguments.chip, arguments.elf, arguments.timeout)
-    print(f"ready after {time.monotonic() - started:.1f} s; last frame: {answer.strip()}")
+    print(f"answered after {time.monotonic() - started:.1f} s; last frame: {answer.strip()}")
+    time.sleep(arguments.settle)
+    print(f"ready: waited {arguments.settle:g} s more for the first sensor readings")
 
 
 def main() -> None:

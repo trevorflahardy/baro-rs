@@ -50,6 +50,9 @@ FRAMES      ?= 16
 DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 # How long `make device-flash` waits for the flashed firmware to answer.
 READY_TIMEOUT_SECS ?= 60
+# And how long it waits after that for the first sensor readings, so a
+# benchmark run straight after it times pages as they normally look.
+READY_SETTLE_SECS ?= 15
 # `make device-bench-pages`: the pages to time and the name the results are
 # saved under (target/device-bench/<LABEL>.json); `make device-bench-compare`
 # prints two saved runs, BEFORE and AFTER, side by side.
@@ -77,7 +80,7 @@ attach: ## Follows the log of the firmware already running, without flashing or 
 device-flash: ## Flashes the built FW_PROFILE ELF (no build), resets the chip and waits until the firmware answers
 	probe-rs download --chip $(PROBE_CHIP) $(FW_ELF)
 	probe-rs reset --chip $(PROBE_CHIP)
-	$(DEVICE_CTL) wait-ready --timeout $(READY_TIMEOUT_SECS)
+	$(DEVICE_CTL) wait-ready --timeout $(READY_TIMEOUT_SECS) --settle $(READY_SETTLE_SECS)
 
 device-shot: ## Saves the frame the running device shows to DEVICE_SHOT (a PNG)
 	python3 scripts/device_shot.py --chip $(PROBE_CHIP) $(FW_ELF) $(DEVICE_SHOT)
