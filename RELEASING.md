@@ -32,7 +32,7 @@ The firmware logs its version at boot (`baro-firmware X.Y.Z`), and the same vers
 3. Wait for **CI passed** and **Hardware passed**, then squash-merge it.
 4. On the merge, the **Release Please** workflow tags `vX.Y.Z` and opens a draft release with the changelog section. Its **Firmware release** job then:
    - checks that the tag matches the version in `Cargo.toml`
-   - builds the firmware with no Wi-Fi credentials and no build cache
+   - builds the firmware with no build cache
    - writes the full-flash image, the application image, the ELF and `SHA256SUMS`
    - attaches them to the draft and publishes it
 5. Check the release page. It should list the three images and `SHA256SUMS`.
@@ -42,7 +42,7 @@ If the firmware job fails, the tag and the draft release already exist:
 - **Transient failure** (network, runner): re-run the failed jobs, or run **Firmware Release** from the Actions tab with the tag as input. It finishes only a release that is still a draft.
 - **Needs a code change**: delete the draft release; the tag stays. Merge the fix, and it ships in the next release pull request.
 
-Published images carry no Wi-Fi credentials. To join a network, build from source with your own `.env`.
+Images carry no Wi-Fi network. One is picked on the device, under Settings, Wi-Fi, and saved on its SD card.
 
 ## Cut a hardware release
 

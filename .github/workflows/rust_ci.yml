@@ -67,9 +67,6 @@ jobs:
       - name: Enable caching
         uses: Swatinem/rust-cache@v2
       - name: ${{ matrix.action.name }}
-        env:
-          WIFI_SSID: ${{ secrets.WIFI_SSID }}
-          WIFI_PASSWORD: ${{ secrets.WIFI_PASSWORD }}
         run: make ${{ matrix.action.target }}
 
   simulator:

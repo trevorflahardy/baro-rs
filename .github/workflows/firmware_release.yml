@@ -5,9 +5,6 @@ name: Firmware Release
 # tagged a release; run it by hand only to finish a draft whose earlier run
 # failed. Releases are immutable once published, so every asset is attached
 # while the release is still a draft.
-#
-# The images are built without Wi-Fi credentials. This workflow must never
-# read the WIFI_* secrets: anything it builds is published.
 on:
   workflow_call:
     inputs:
@@ -85,13 +82,8 @@ jobs:
           echo "$RUNNER_TEMP/espflash" >> "$GITHUB_PATH"
       # No build cache: a fresh build cannot pick up anything an earlier build
       # baked in.
-      - name: Build firmware without Wi-Fi credentials
-        run: |
-          if [ -e .env ]; then
-            echo "::error::A .env file is present; refusing to build a public image."
-            exit 1
-          fi
-          WIFI_SSID='' WIFI_PASSWORD='' make fw-release BOARD="$BOARD"
+      - name: Build firmware
+        run: make fw-release BOARD="$BOARD"
       - name: Package images
         env:
           TAG: ${{ inputs.tag }}
@@ -154,6 +146,6 @@ jobs:
           | `*-app.bin` | Application image alone |
           | `*.elf` | `espflash flash --monitor <file>`; carries debug symbols for backtraces |
 
-          These images are built without Wi-Fi credentials. The device joins no network and keeps time from the DS3231 RTC, which must already hold the time. To join your network, build from source with your own `.env` (see the README).
+          The device joins a Wi-Fi network picked on it, under Settings, Wi-Fi, and keeps it on the SD card. Until it has joined one it keeps time from the DS3231 RTC.
           EOF
           gh release edit "$TAG" --notes-file notes.md --draft=false
