@@ -92,6 +92,15 @@ impl<'a> RollupAccumulator<'a> {
         }
     }
 
+    /// Drop every window still being filled, so the next rollup holds only
+    /// samples added from now on. Used when the clock is set while samples
+    /// are being counted from boot: no rollup may mix the two timescales.
+    pub fn discard_partial_windows(&mut self) {
+        self.raw_buffer.clear();
+        self.rollup_5m_buffer.clear();
+        self.rollup_1h_buffer.clear();
+    }
+
     /// Add a new raw sample to the accumulator
     ///
     /// This should be called every 10 seconds with fresh sensor readings.

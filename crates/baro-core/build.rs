@@ -20,8 +20,11 @@ use fontdue::{Font, FontSettings};
 const COVERAGE_LEVELS: f32 = 15.0;
 const FULL_COVERAGE: f32 = 255.0;
 
-/// Printable ASCII plus the degree sign: everything the UI writes.
-const TEXT_CHARSET: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°";
+/// Printable ASCII, the degree sign and the replacement character (drawn
+/// for any other character, such as one in a network's name): everything
+/// the UI writes. Figtree has no replacement character, so it is drawn as
+/// the face's missing-glyph box.
+const TEXT_CHARSET: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°\u{FFFD}";
 
 /// What a reading needs: digits, sign, separator and the missing marker.
 const NUMERAL_CHARSET: &str = " %-.0123456789:°";

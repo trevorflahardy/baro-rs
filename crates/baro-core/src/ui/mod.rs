@@ -12,7 +12,9 @@
 
 pub mod core;
 pub mod gfx;
+pub mod keyboard;
 pub mod kit;
+pub mod list;
 pub mod reading;
 pub mod styling;
 

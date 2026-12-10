@@ -17,6 +17,7 @@ use crate::storage::{
     },
     manager::StorageManager,
 };
+use crate::wifi::Credentials;
 
 /// Global pub-sub channel for rollup events
 /// This allows the accumulator to publish events that multiple subscribers can listen to
@@ -115,9 +116,9 @@ where
         }
     }
 
-    /// Change the device configuration and save it on the SD card. Without
-    /// a card, or while the time is unknown and nothing is written to the
-    /// card, the change lasts until the next boot.
+    /// Change the device configuration and save it on the SD card. The
+    /// configuration file is written with or without the time; without a
+    /// card the change lasts until the next boot.
     pub fn set_device_config(&mut self, config: DeviceConfig) {
         if config == self.device_config {
             return;
@@ -126,13 +127,52 @@ where
         let Some(storage) = self.storage_manager.as_ref() else {
             return;
         };
-        if !self.time_known {
-            info!("Settings not saved: nothing is written to the SD card without the time");
-            return;
-        }
         match storage.sd_card().save_device_config(config) {
             Ok(()) => info!("Saved settings to the SD card: {:?}", config),
             Err(error) => warn!("Could not save settings to the SD card: {:?}", error),
+        }
+    }
+
+    /// The Wi-Fi network saved on the SD card, if there is a card and it
+    /// holds one.
+    pub fn load_saved_network(&self) -> Option<Credentials> {
+        let storage = self.storage_manager.as_ref()?;
+        match storage.sd_card().load_network() {
+            Ok(Some(network)) => {
+                info!("Saved Wi-Fi network: {}", network.name.as_str());
+                Some(network)
+            }
+            Ok(None) => {
+                info!("No Wi-Fi network saved on the SD card");
+                None
+            }
+            Err(error) => {
+                warn!("Could not read the saved Wi-Fi network: {:?}", error);
+                None
+            }
+        }
+    }
+
+    /// Save `network` on the SD card as the one to join by itself, or
+    /// forget the saved one when `None`. Written with or without the time.
+    /// Returns whether the card now holds it.
+    pub fn save_network(&self, network: Option<&Credentials>) -> bool {
+        let Some(storage) = self.storage_manager.as_ref() else {
+            warn!("No SD card: the Wi-Fi network is kept until the next boot only");
+            return false;
+        };
+        match storage.sd_card().save_network(network) {
+            Ok(()) => {
+                match network {
+                    Some(network) => info!("Saved Wi-Fi network {}", network.name.as_str()),
+                    None => info!("Forgot the saved Wi-Fi network"),
+                }
+                true
+            }
+            Err(error) => {
+                warn!("Could not save the Wi-Fi network: {:?}", error);
+                false
+            }
         }
     }
 
