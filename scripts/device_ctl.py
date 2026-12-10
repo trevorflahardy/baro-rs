@@ -406,6 +406,11 @@ def wait_until_ready(chip: str, elf: Path, timeout_secs: float) -> str:
 
 
 def wait_ready_command(arguments: argparse.Namespace) -> None:
+    if symbol_address(arguments.elf, MAILBOX_SYMBOL) is None:
+        # A release image cannot be asked anything, and nothing else in its
+        # RAM tells this boot from the last one.
+        print(f"{arguments.elf} has no debug mailbox (a release build): not waiting for it to answer")
+        return
     started = time.monotonic()
     answer = wait_until_ready(arguments.chip, arguments.elf, arguments.timeout)
     print(f"ready after {time.monotonic() - started:.1f} s; last frame: {answer.strip()}")

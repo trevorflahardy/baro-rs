@@ -183,8 +183,6 @@ def benchmark_page(chip: str, elf: Path, address: int, page: str, frames: int) -
 
 
 def run(arguments: argparse.Namespace) -> None:
-    for page in arguments.pages:
-        device_ctl.page_code(page)
     address = device_ctl.checked_mailbox(arguments.chip, arguments.elf)
     results = {
         "label": arguments.label,
@@ -219,6 +217,12 @@ def frame_count(text: str) -> int:
     return frames
 
 
+def page_name(text: str) -> str:
+    """A page the mailbox can show; argparse reports an unknown one."""
+    device_ctl.page_code(text)
+    return text
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     actions = parser.add_subparsers(dest="action", required=True)
@@ -229,7 +233,7 @@ def parse_arguments() -> argparse.Namespace:
     run_parser.add_argument("--label", required=True, help=f"saved as {BENCH_DIR}/<label>.json")
     run_parser.add_argument("--profile", default="unknown", help="build profile of the ELF, for the record")
     run_parser.add_argument("--frames", type=frame_count, default=DEFAULT_FRAMES)
-    run_parser.add_argument("--pages", nargs="+", default=DEFAULT_PAGES, metavar="PAGE")
+    run_parser.add_argument("--pages", nargs="+", type=page_name, default=DEFAULT_PAGES, metavar="PAGE")
     run_parser.set_defaults(run=run)
 
     compare_parser = actions.add_parser("compare", help="print two saved runs side by side")
