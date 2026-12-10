@@ -16,6 +16,9 @@ else
 $(error Unknown BOARD "$(BOARD)"; use amoled-143)
 endif
 FW_ARGS     := --target $(ESP_TARGET) $(BUILD_STD) $(FW_FEATURES)
+# Debug builds also carry the debug mailbox, which `make device-goto`,
+# `device-tap` and `device-swipe` drive. Release builds never do.
+FW_DEV_ARGS := $(FW_ARGS) --features debug-mailbox
 
 # Simulated panel for `make sim` / `make sim-shots`: round-<N> or <W>x<H>.
 PROFILE     ?= round-240
@@ -26,21 +29,22 @@ SIM_ARGS    ?=
 # Directory where `make run` / `make run-release` / `make attach` tee their output.
 LOG_DIR     := .logs
 
-# Build that is running on the device, for `make attach` / `make device-shot`:
-# debug (what `make run` flashes) or release.
+# Build that is running on the device, for `make attach` and the `device-*`
+# targets: debug (what `make run` flashes) or release.
 FW_PROFILE  ?= debug
 FW_ELF      := target/$(ESP_TARGET)/$(FW_PROFILE)/baro-firmware
 PROBE_CHIP  := esp32s3
 DEVICE_SHOT ?= target/device-shots/device.png
+DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release attach device-shot
+.PHONY: run run-release attach device-shot device-goto device-tap device-swipe
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
-	bash -c 'set -o pipefail; cargo run $(FW_ARGS) 2>&1 | tee $(LOG_DIR)/firmware-$(shell date +%Y%m%d-%H%M%S).log'
+	bash -c 'set -o pipefail; cargo run $(FW_DEV_ARGS) 2>&1 | tee $(LOG_DIR)/firmware-$(shell date +%Y%m%d-%H%M%S).log'
 
 run-release: ## Runs the firmware on the ESP32-S3, teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -53,21 +57,32 @@ attach: ## Follows the log of the firmware already running, without flashing or 
 device-shot: ## Saves the frame the running device shows to DEVICE_SHOT (a PNG)
 	python3 scripts/device_shot.py --chip $(PROBE_CHIP) $(FW_ELF) $(DEVICE_SHOT)
 
+device-goto: ## Shows a page on the running device: PAGE=home|settings|display|diagnostics|pattern|wifi|dial-<sensor>|trend-<sensor>
+	$(DEVICE_CTL) goto $(PAGE)
+
+device-tap: ## Taps the running device's panel at X=<px> Y=<px>
+	$(DEVICE_CTL) tap $(X) $(Y)
+
+device-swipe: ## Swipes on the running device's panel from X1=<px> Y1=<px> to X2=<px> Y2=<px>
+	$(DEVICE_CTL) swipe $(X1) $(Y1) $(X2) $(Y2)
+
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)
 # ---------------------------------------------------------------------------
 .PHONY: fw fw-check fw-release fw-clippy fw-check-boards fw-clippy-boards
 
-fw:           ## Build firmware (debug)
-	cargo build $(FW_ARGS)
+fw:           ## Build firmware (debug, with the debug mailbox)
+	cargo build $(FW_DEV_ARGS)
 
-fw-check:     ## Type-check firmware
+fw-check:     ## Type-check firmware, with and without the debug mailbox
+	cargo check $(FW_DEV_ARGS)
 	cargo check $(FW_ARGS)
 
 fw-release:   ## Build firmware (release, LTO)
 	cargo build $(FW_ARGS) --release
 
-fw-clippy:    ## Lint firmware
+fw-clippy:    ## Lint firmware, with and without the debug mailbox
+	cargo clippy $(FW_DEV_ARGS) -- -D warnings
 	cargo clippy $(FW_ARGS) -- -D warnings
 
 fw-check-boards:  ## Type-check firmware for every board

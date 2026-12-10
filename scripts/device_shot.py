@@ -11,61 +11,16 @@ the glass: brightness and panel faults do not show.
 
 import argparse
 import struct
-import subprocess
 import sys
-import tempfile
 import zlib
 from pathlib import Path
+
+from device_probe import BYTES_PER_WORD, probe_read, symbol_address
 
 FRAME_SYMBOL = b"BARO_FRAME_DUMP"
 FRAME_DESCRIPTOR_WORDS = 3
 BYTES_PER_PIXEL = 2
-BYTES_PER_WORD = 4
 MAX_SIDE_PX = 2048
-
-ELF_MAGIC = b"\x7fELF"
-ELF32_HEADER = "<16sHHIIIIIHHHHHH"
-ELF32_SECTION = "<IIIIIIIIII"
-ELF32_SYMBOL = "<IIIBBH"
-SECTION_TYPE_SYMTAB = 2
-
-
-def symbol_address(elf: bytes, name: bytes) -> int:
-    """Address of `name` in a 32-bit little-endian ELF."""
-    if elf[:4] != ELF_MAGIC:
-        raise SystemExit("not an ELF file")
-    header = struct.unpack_from(ELF32_HEADER, elf)
-    section_offset, section_size, section_count = header[6], header[11], header[12]
-    sections = [
-        struct.unpack_from(ELF32_SECTION, elf, section_offset + index * section_size)
-        for index in range(section_count)
-    ]
-    for section in sections:
-        if section[1] != SECTION_TYPE_SYMTAB:
-            continue
-        offset, size, strings_index, entry_size = section[4], section[5], section[6], section[9]
-        strings_offset = sections[strings_index][4]
-        for position in range(offset, offset + size, entry_size):
-            name_offset, value, *_ = struct.unpack_from(ELF32_SYMBOL, elf, position)
-            start = strings_offset + name_offset
-            if elf[start : elf.index(b"\0", start)] == name:
-                return value
-    raise SystemExit(f"{name.decode()} is not in this ELF; build the firmware first")
-
-
-def probe_read(chip: str, address: int, words: int) -> bytes:
-    """Read `words` 32-bit words from the device as little-endian bytes."""
-    with tempfile.TemporaryDirectory() as scratch:
-        dump = Path(scratch) / "dump.bin"
-        command = [
-            "probe-rs", "read", "--chip", chip, "--format", "binary",
-            "--output", str(dump), "b32", hex(address), str(words),
-        ]  # fmt: skip
-        result = subprocess.run(command, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise SystemExit(f"probe-rs read failed:\n{result.stderr.strip()}")
-        return dump.read_bytes()
-
 
 def png_chunk(kind: bytes, payload: bytes) -> bytes:
     checksum = zlib.crc32(kind + payload)
@@ -96,7 +51,9 @@ def main() -> None:
     parser.add_argument("--chip", default="esp32s3")
     arguments = parser.parse_args()
 
-    descriptor_address = symbol_address(arguments.elf.read_bytes(), FRAME_SYMBOL)
+    descriptor_address = symbol_address(arguments.elf, FRAME_SYMBOL)
+    if descriptor_address is None:
+        raise SystemExit(f"{FRAME_SYMBOL.decode()} is not in {arguments.elf}; build the firmware first")
     descriptor = probe_read(arguments.chip, descriptor_address, FRAME_DESCRIPTOR_WORDS)
     address, width, height = struct.unpack("<III", descriptor)
     if address == 0 or not (0 < width <= MAX_SIDE_PX and 0 < height <= MAX_SIDE_PX):

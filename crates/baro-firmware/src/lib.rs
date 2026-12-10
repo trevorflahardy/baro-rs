@@ -11,6 +11,8 @@ extern crate alloc;
 pub mod app_state;
 pub mod board;
 pub mod crash;
+#[cfg(feature = "debug-mailbox")]
+pub mod debug_mailbox;
 pub mod drivers;
 pub mod frame_dump;
 pub mod i2c_scan;

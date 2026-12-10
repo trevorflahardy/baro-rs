@@ -29,7 +29,7 @@ impl TouchPoint {
 }
 
 /// Touch events that can occur on the UI
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TouchEvent {
     /// Initial touch press at a point
     Press(TouchPoint),
