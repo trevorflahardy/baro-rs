@@ -29,17 +29,6 @@ pub static ROLLUP_CHANNEL: PubSubChannel<
     EVENT_PUBLISHERS,
 > = PubSubChannel::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppRunState {
-    Uninitialized,
-    WifiConnecting,
-    WifiConnected,
-    TimeSyncing,
-    TimeKnown,
-    SensorsRunning,
-    Error,
-}
-
 /// Main application state container
 ///
 /// This struct holds all the major components and state of the application.
@@ -50,9 +39,8 @@ where
     D: embedded_hal::delay::DelayNs,
     T: embedded_sdmmc::TimeSource,
 {
-    pub run_state: AppRunState,
+    /// Whether the clock is set, so readings may be stored.
     pub time_known: bool,
-    pub wifi_connected: bool,
     pub device_config: DeviceConfig,
     pub accumulator: Option<RollupAccumulator<'a>>,
     pub storage_manager: Option<StorageManager<S, D, T>>,
@@ -78,9 +66,7 @@ where
     /// Create a new uninitialized app state
     pub fn new() -> Self {
         Self {
-            run_state: AppRunState::Uninitialized,
             time_known: false,
-            wifi_connected: false,
             device_config: DeviceConfig::default(),
             accumulator: None,
             storage_manager: None,

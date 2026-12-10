@@ -47,9 +47,9 @@ pub enum SdCardState {
 /// State of the Wi-Fi link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WifiLink {
-    /// The firmware was built without a network name.
+    /// No network is saved.
     NotConfigured,
-    /// A network is configured but the device is not on it.
+    /// A network is saved but the device is not on it.
     Offline,
     /// Joined; the address is known once DHCP has answered.
     Connected { ipv4: Option<[u8; 4]> },

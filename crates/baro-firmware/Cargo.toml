@@ -109,5 +109,3 @@ debug-mailbox = []
 # Target board: exactly one must be enabled (the Makefile's BOARD picks it).
 board-amoled-143 = []
 
-[build-dependencies]
-dotenvy = "0.15"
