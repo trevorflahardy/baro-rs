@@ -43,6 +43,36 @@ const FRAME_LOG_INTERVAL_SECS: u64 = 30;
 pub type MicrosClock = fn() -> u64;
 
 /// Microseconds from `start` to `end`, saturating at what a sample holds.
+/// Drops the drags and the release of a tap whose press already changed what
+/// is shown, so one physical tap never acts twice.
+///
+/// A new press always gets through and ends the guard, so a release that
+/// never arrives cannot swallow the next tap.
+#[derive(Debug, Default)]
+struct TapGuard {
+    press_acted: bool,
+}
+
+impl TapGuard {
+    /// The press of the tap in progress changed what is shown.
+    fn press_acted(&mut self) {
+        self.press_acted = true;
+    }
+
+    /// Whether `event` belongs to a tap that has already acted and must not
+    /// reach the page.
+    fn swallows(&mut self, event: &TouchEvent) -> bool {
+        match event {
+            TouchEvent::Press(_) => {
+                self.press_acted = false;
+                false
+            }
+            TouchEvent::Drag(_) => self.press_acted,
+            TouchEvent::Release(_) => core::mem::take(&mut self.press_acted),
+        }
+    }
+}
+
 fn elapsed_micros(start: u64, end: u64) -> u32 {
     u32::try_from(end.saturating_sub(start)).unwrap_or(u32::MAX)
 }
@@ -86,14 +116,8 @@ where
     /// Last reported battery state (`None` until the board reports one,
     /// or when running without a battery)
     battery: Option<BatteryStatus>,
-    /// Touch debounce: skip the next Press or Release event when true.
-    ///
-    /// Set after a press that caused a page state change (dirty transition)
-    /// to prevent a single physical press from triggering two logical actions
-    /// (e.g. dismiss alert → tap underlying element): the release of that
-    /// same tap is dropped. A release never sets it, because it ends the tap;
-    /// the next press is a new tap (the touch task debounces rapid re-taps).
-    skip_next_press: bool,
+    /// Keeps the rest of a tap away from the page once its press has acted.
+    tap_guard: TapGuard,
     clock: MicrosClock,
     /// Frames drawn since the last timing line was logged
     frame_window: FrameWindow,
@@ -129,7 +153,7 @@ where
             temperature_unit: TemperatureUnit::default(),
             sensor_store: SensorDataStore::new(),
             battery: None,
-            skip_next_press: false,
+            tap_guard: TapGuard::default(),
             clock,
             frame_window: FrameWindow::new(),
             frame_window_started_micros: clock(),
@@ -281,11 +305,8 @@ where
     {
         debug!(" Received touch event: {:?}", event);
 
-        // Touch debounce: skip this Press if the previous touch caused a
-        // page state change (prevents dismiss-then-tap-through on alerts).
-        if matches!(event, TouchEvent::Press(_) | TouchEvent::Release(_)) && self.skip_next_press {
-            debug!(" Skipping press/release (debounce)");
-            self.skip_next_press = false;
+        if self.tap_guard.swallows(&event) {
+            debug!(" Skipping the rest of a tap whose press already acted");
             return;
         }
 
@@ -339,15 +360,13 @@ where
             self.needs_redraw = true;
         }
 
-        // If this press caused the page to change state (became dirty when it
-        // wasn't before, or triggered navigation), arm the debounce so the
-        // release of the same tap is ignored. This prevents a single physical
-        // tap from triggering two separate logical actions. Releases do not
-        // arm it: taps completed on release (option cards, list rows) would
-        // otherwise swallow the next, separate tap.
+        // A press that changed what is shown (the page became dirty, or
+        // another page took its place) has done its work: the drags and the
+        // release of the same tap must not act a second time, for instance on
+        // the page it navigated to.
         let is_press = matches!(event, TouchEvent::Press(_));
         if is_press && !was_dirty && is_dirty_now {
-            self.skip_next_press = true;
+            self.tap_guard.press_acted();
         }
     }
 
@@ -437,6 +456,7 @@ where
 
             // Draw the current page into the RAM framebuffer (infallible)
             let _ = self.current_page.draw_page(&mut self.framebuffer);
+            Page::mark_clean(&mut self.current_page);
 
             // Flush only the changed region to the hardware display
             let flush_started = (self.clock)();
@@ -579,6 +599,7 @@ mod tests {
     use embedded_graphics::primitives::Rectangle;
 
     use super::*;
+    use crate::ui::core::TouchPoint;
 
     const PANEL: DisplayProfile = DisplayProfile::round(240);
 
@@ -649,6 +670,42 @@ mod tests {
             manager.frame_window.summary().map(|summary| summary.frames),
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_drawn_page_is_clean_so_an_idle_touch_draws_nothing() {
+        let mut manager = DisplayManager::new(Panel, PANEL, stopped_clock);
+        assert!(Page::is_dirty(&manager.current_page));
+        assert_eq!(manager.render(), Ok(()));
+        assert!(!Page::is_dirty(&manager.current_page));
+    }
+
+    const SOMEWHERE: TouchPoint = TouchPoint { x: 10, y: 10 };
+
+    #[test]
+    fn a_tap_whose_press_did_nothing_reaches_the_page_whole() {
+        let mut guard = TapGuard::default();
+        assert!(!guard.swallows(&TouchEvent::Press(SOMEWHERE)));
+        assert!(!guard.swallows(&TouchEvent::Drag(SOMEWHERE)));
+        assert!(!guard.swallows(&TouchEvent::Release(SOMEWHERE)));
+    }
+
+    #[test]
+    fn the_rest_of_a_tap_is_dropped_once_its_press_acted() {
+        let mut guard = TapGuard::default();
+        assert!(!guard.swallows(&TouchEvent::Press(SOMEWHERE)));
+        guard.press_acted();
+        assert!(guard.swallows(&TouchEvent::Drag(SOMEWHERE)));
+        assert!(guard.swallows(&TouchEvent::Release(SOMEWHERE)));
+        assert!(!guard.swallows(&TouchEvent::Release(SOMEWHERE)));
+    }
+
+    #[test]
+    fn a_new_press_gets_through_when_the_release_never_came() {
+        let mut guard = TapGuard::default();
+        guard.press_acted();
+        assert!(!guard.swallows(&TouchEvent::Press(SOMEWHERE)));
+        assert!(!guard.swallows(&TouchEvent::Release(SOMEWHERE)));
     }
 
     #[test]
