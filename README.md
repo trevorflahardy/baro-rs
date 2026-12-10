@@ -167,8 +167,10 @@ Baro is in active development. **Working today:**
 - A main board in progress as code in [`hardware/`](hardware/): power,
   sensors, IMU, voice amplifier and microSD are drawn; it is not orderable
   until its display connector is added
-- Firmware for the Waveshare ESP32-S3-Touch-AMOLED-1.43 bench board (466 px
-  round AMOLED)
+- Firmware running on the Waveshare ESP32-S3-Touch-AMOLED-1.43 bench board
+  (466 px round AMOLED) with all five sensors, the clock and microSD wired
+- Tools to watch and drive a running device from the host: live logs,
+  screenshots, page navigation and touches over the board's USB-C
 
 **Ahead:** everything in the [roadmap](#roadmap), starting with the hardware.
 
@@ -230,6 +232,25 @@ they are simply wired in parallel:
 | GND | GND |
 | SDA (GPIO47) | SDA |
 | SCL (GPIO48) | SCL |
+
+The board's 4-pin I²C connector carries the same bus (SDA GPIO47, SCL GPIO48).
+Follow the labels printed beside it, not the colours of the cable.
+
+Some breakouts label their pins for SPI or have an address pin:
+
+| Breakout | Pin | Connect to |
+|---|---|---|
+| BMP388 | SCK | SCL |
+| BMP388 | SDI | SDA |
+| BMP388 | SDO | GND (address 0x76; high gives 0x77, which the firmware does not read) |
+| BMP388 | CS | 3V3 or left open (high selects I²C) |
+| BH1750 | ADDR | GND (address 0x23; high gives 0x5C, which the firmware does not read) |
+
+On a breadboard, the five holes of a row are joined only on their own side of
+the centre gap, and the long power rails are often split halfway along. A
+sensor that never answers is usually on the far side of one of those breaks.
+Pin order differs between breakouts (several have SCL before SDA), so match
+labels, not positions.
 
 The amplifier's wiring is listed under
 [Voice wiring](#voice-wiring-waveshare-board).
@@ -390,7 +411,8 @@ profiles the area hidden by the bezel is hatched and ignores clicks.
 ### Prerequisites
 
 1. **Rust toolchain** (1.95+) with `xtensa` target support (ESP channel, Xtensa Rust 1.98.1.0: `espup install --toolchain-version 1.98.1.0`)
-2. **espflash** for flashing firmware
+2. **probe-rs** to flash, run and read logs (`make run`); **espflash** also
+   flashes, but shows no logs
 3. **SDL2** for the desktop simulator (`brew install sdl2`)
 4. A **Waveshare ESP32-S3-Touch-AMOLED-1.43** (for firmware deployment)
 5. MicroSD card (16GB recommended, FAT32 formatted)
@@ -420,9 +442,13 @@ make clippy-all        # Lint everything
 make fmt               # Format all code
 make fmt-check         # Check formatting (CI)
 
-# --- Flash to device ---
-espflash flash --monitor target/xtensa-esp32s3-none-elf/release/baro-firmware
+# --- Flash and run on the device (USB-C, no external probe) ---
+make run               # Debug build, logs in the terminal and in .logs/
+make run-release       # Release build
 ```
+
+Logs go out over RTT through the board's built-in USB JTAG, so they show up
+under `make run` (probe-rs) and not in a serial monitor.
 
 Without `make`, use the underlying Cargo commands directly:
 
@@ -442,6 +468,30 @@ Every boot logs an I²C bus scan before the sensors are first read: one line
 per address that answered (`0x44 SHT40`, or `unknown device`), a summary, and
 a warning for each expected device that did not answer. Expected devices follow
 the enabled sensor features plus the board's own touch controller, IMU and RTC.
+The same list is on the device under Settings → Diagnostics → I2C bus.
+
+A sensor that is wired in later starts reading within ten seconds, without a
+reboot; the scan itself runs only at boot. An `unknown device` at 0x77 or 0x5C
+is a BMP388 or BH1750 whose address pin is not grounded.
+
+### Looking at a running device
+
+With the board on USB, a debug build (`make run`) can be watched and driven
+from the host. Only one of these can use the probe at a time, so stop
+`make run` first.
+
+```bash
+make attach                               # Follow the log without flashing or resetting
+make device-shot                          # Save the screen to target/device-shots/device.png
+make device-goto PAGE=diagnostics         # home, settings, display, diagnostics, pattern,
+                                          # wifi, dial-<sensor>, trend-<sensor>
+make device-tap X=233 Y=90                # Tap, through the firmware's own touch handling
+make device-swipe X1=340 Y1=233 X2=120 Y2=233
+```
+
+The screenshot is the frame the firmware last sent to the panel, not a photo
+of the glass. Navigation and touches need the `debug-mailbox` feature, which
+debug builds have and release builds leave out.
 
 ### Voice wiring (Waveshare board)
 
