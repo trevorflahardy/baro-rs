@@ -91,9 +91,13 @@ const AMOLED_ID_READ_FREQUENCY_KHZ: u32 = 1_000;
 /// Panel brightness after init (Waveshare's sequences end at full, 0xFF).
 const AMOLED_BRIGHTNESS: u8 = u8::MAX;
 
-/// Pixel bytes per DMA transfer. Lives in internal RAM, so kept modest:
-/// a full 466x466 frame takes 54 transfers.
-const AMOLED_DMA_TX_BYTES: usize = 8_192;
+/// Pixel bytes per DMA transfer. There are two such buffers in internal
+/// RAM (one on the wire, one being filled), so kept modest: a full 466x466
+/// frame takes 54 transfers.
+const AMOLED_PIXEL_BUFFER_BYTES: usize = 8_192;
+
+/// DMA TX buffer for register writes, which carry a few parameter bytes.
+const AMOLED_REGISTER_TX_BYTES: usize = 32;
 
 /// DMA RX buffer; the panel is never read through DMA, but the driver needs one.
 const AMOLED_DMA_RX_BYTES: usize = 32;
@@ -365,17 +369,17 @@ async fn init_display(pins: AmoledPins) -> Result<Display, BoardError> {
 
     let rx_buffer = dma_rx_buffer!(AMOLED_DMA_RX_BYTES)
         .map_err(|_| BoardError::DmaBuffer { device: "display" })?;
-    let tx_buffer = dma_tx_buffer!(AMOLED_DMA_TX_BYTES)
+    let tx_buffer = dma_tx_buffer!(AMOLED_REGISTER_TX_BYTES)
         .map_err(|_| BoardError::DmaBuffer { device: "display" })?;
+    let pixel_buffers = [
+        dma_tx_buffer!(AMOLED_PIXEL_BUFFER_BYTES)
+            .map_err(|_| BoardError::DmaBuffer { device: "display" })?,
+        dma_tx_buffer!(AMOLED_PIXEL_BUFFER_BYTES)
+            .map_err(|_| BoardError::DmaBuffer { device: "display" })?,
+    ];
     let spi = spi.with_dma(pins.dma).with_buffers(rx_buffer, tx_buffer);
 
-    let mut display = QspiAmoled::new(
-        spi,
-        cs,
-        controller,
-        DISPLAY_PROFILE.size(),
-        AMOLED_DMA_TX_BYTES,
-    );
+    let mut display = QspiAmoled::new(spi, cs, controller, DISPLAY_PROFILE.size(), pixel_buffers);
     display
         .init(AMOLED_BRIGHTNESS)
         .await

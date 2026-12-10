@@ -21,6 +21,7 @@ use baro_core::diagnostics::debug_command::{
     DATA_INFO_WORDS, DebugCommand, FileName, MAILBOX_MAGIC, MAILBOX_WORDS, RESULT_DONE, Rejection,
     WORD_ACK_ID, WORD_COMMAND, WORD_FIRST_ARG, WORD_REQUEST_ID, WORD_RESULT, decode,
 };
+use baro_core::diagnostics::{DEVICE_STATUS, FrameSample, RENDER_BENCH_REPORT};
 use baro_core::display_manager::{DisplayRequest, get_display_sender};
 use baro_core::display_profile::DisplayProfile;
 use baro_core::storage::sd_card::{SdCardManager, SdCardManagerError};
@@ -178,6 +179,17 @@ where
             let storage = state.storage_manager_mut().ok_or(Rejection::NoCard)?;
             read_file(storage.sd_card(), name, offset).map_err(file_error)?;
         }
+        DebugCommand::RenderBench { frames } => {
+            RENDER_BENCH_REPORT.reset();
+            display_sender
+                .send(DisplayRequest::Benchmark { frames })
+                .await;
+            publish_text(format_args!("{}", RENDER_BENCH_REPORT.wait().await));
+        }
+        DebugCommand::LastFrame => match DEVICE_STATUS.snapshot().frames {
+            Some(report) => publish_text(format_args!("{}\n", LastFrame(report.last))),
+            None => publish_text(format_args!("no frame drawn yet\n")),
+        },
         DebugCommand::Touch(gesture) => {
             for event in gesture.events() {
                 let request = DisplayRequest::HandleTouch(event);
@@ -229,6 +241,31 @@ where
     let chunk = card.read_file_chunk(name.as_str(), offset, &mut piece)?;
     publish(&piece[..chunk.bytes_read], chunk.file_bytes as usize);
     Ok(())
+}
+
+/// The last frame's timing as the host prints it, in microseconds.
+struct LastFrame(FrameSample);
+
+impl fmt::Display for LastFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(frame) = self;
+        write!(
+            f,
+            "draw {} us, flush {} us, sent ",
+            frame.draw_micros, frame.flush_micros
+        )?;
+        match frame.flushed {
+            Some(size) => write!(f, "{}x{}", size.width, size.height),
+            None => f.write_str("nothing"),
+        }
+    }
+}
+
+/// Publish text for the host; what does not fit the buffer is cut off.
+fn publish_text(text: fmt::Arguments<'_>) {
+    let mut line: String<DATA_BYTES> = String::new();
+    let _ = line.write_fmt(text);
+    publish(line.as_bytes(), line.len());
 }
 
 /// Put `bytes` in the data buffer for the host, with the length of the

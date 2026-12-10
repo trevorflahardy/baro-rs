@@ -15,9 +15,12 @@ use log::{debug, error, info, trace};
 
 use crate::app_state::AppState;
 use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
-use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow};
+use crate::diagnostics::{
+    DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow, MAX_BENCH_FRAMES,
+    RENDER_BENCH_REPORT, RenderBenchReport, StageTiming,
+};
 use crate::display_profile::DisplayProfile;
-use crate::framebuffer::{FrameBuffer, FrameLocation};
+use crate::framebuffer::{FrameBuffer, FrameLocation, PanelRows};
 use crate::pages::factory::{PageContext, back_target};
 use crate::pages::home::FacePage;
 use crate::pages::page::{Page, PageWrapper};
@@ -127,6 +130,10 @@ pub enum DisplayRequest {
     RefreshStatus,
     /// The Wi-Fi state changed; pages that show it take a new snapshot
     RefreshWifi,
+    /// Draw the page on screen `frames` times (at most
+    /// [`MAX_BENCH_FRAMES`]), time every stage and signal
+    /// [`RENDER_BENCH_REPORT`]. Nothing else runs meanwhile.
+    Benchmark { frames: u8 },
 }
 
 /// Global channel for display requests
@@ -136,7 +143,7 @@ pub static DISPLAY_CHANNEL: Channel<CriticalSectionRawMutex, DisplayRequest, PAG
 /// Display manager that owns the display and manages page rendering
 pub struct DisplayManager<D>
 where
-    D: DrawTarget<Color = Rgb565> + PanelBrightness,
+    D: DrawTarget<Color = Rgb565> + PanelBrightness + PanelRows<Error = <D as DrawTarget>::Error>,
 {
     display: D,
     framebuffer: FrameBuffer,
@@ -168,7 +175,7 @@ where
 
 impl<D> DisplayManager<D>
 where
-    D: DrawTarget<Color = Rgb565> + PanelBrightness,
+    D: DrawTarget<Color = Rgb565> + PanelBrightness + PanelRows<Error = <D as DrawTarget>::Error>,
 {
     /// Where the frame on the panel is stored, for a screenshot taken
     /// through a debug probe.
@@ -584,7 +591,7 @@ where
     /// only the bounding rectangle of pixels that actually changed is flushed
     /// to the hardware display over SPI — eliminating the black-flash flicker
     /// that previously occurred when the full screen was cleared each frame.
-    fn render(&mut self) -> Result<(), D::Error> {
+    fn render(&mut self) -> Result<(), <D as DrawTarget>::Error> {
         if self.needs_redraw {
             debug!(" Rendering page to framebuffer");
             let draw_started = (self.clock)();
@@ -609,6 +616,52 @@ where
             });
         }
         self.log_frame_timing_when_due();
+        Ok(())
+    }
+
+    /// Draw the page on screen `frames` times, sending the whole frame each
+    /// time, and report how long each stage took.
+    fn benchmark(&mut self, frames: usize) -> Result<(), <D as DrawTarget>::Error> {
+        let frames = frames.min(MAX_BENCH_FRAMES);
+        let mut clear = [0; MAX_BENCH_FRAMES];
+        let mut page_draw = [0; MAX_BENCH_FRAMES];
+        let mut compare = [0; MAX_BENCH_FRAMES];
+        let mut send_whole = [0; MAX_BENCH_FRAMES];
+
+        // Start from a panel that shows this page, so every comparison is
+        // the one a redraw that changes nothing makes.
+        let _ = self.framebuffer.clear(Rgb565::BLACK);
+        let _ = self.current_page.draw_page(&mut self.framebuffer);
+        self.framebuffer.flush_all(&mut self.display)?;
+
+        for frame in 0..frames {
+            let started = (self.clock)();
+            let _ = self.framebuffer.clear(Rgb565::BLACK);
+            let cleared = (self.clock)();
+            let _ = self.current_page.draw_page(&mut self.framebuffer);
+            let drawn = (self.clock)();
+            let _ = core::hint::black_box(self.framebuffer.differs_from_panel());
+            let compared = (self.clock)();
+            self.framebuffer.flush_all(&mut self.display)?;
+            let sent = (self.clock)();
+
+            clear[frame] = elapsed_micros(started, cleared);
+            page_draw[frame] = elapsed_micros(cleared, drawn);
+            compare[frame] = elapsed_micros(drawn, compared);
+            send_whole[frame] = elapsed_micros(compared, sent);
+        }
+        Page::mark_clean(&mut self.current_page);
+        self.needs_redraw = false;
+
+        let report = RenderBenchReport {
+            frames: u32::try_from(frames).unwrap_or(u32::MAX),
+            clear: StageTiming::of(&mut clear[..frames]),
+            page_draw: StageTiming::of(&mut page_draw[..frames]),
+            compare: StageTiming::of(&mut compare[..frames]),
+            send_whole: StageTiming::of(&mut send_whole[..frames]),
+        };
+        info!("Render benchmark:\n{}", report);
+        RENDER_BENCH_REPORT.signal(report);
         Ok(())
     }
 
@@ -643,7 +696,7 @@ where
         &mut self,
         request: DisplayRequest,
         app_state: &'static AsyncMutex<CriticalSectionRawMutex, AppState<'static, SD, DD, TD>>,
-    ) -> Result<(), D::Error>
+    ) -> Result<(), <D as DrawTarget>::Error>
     where
         SD: embedded_hal::spi::SpiDevice<u8>,
         DD: embedded_hal::delay::DelayNs,
@@ -675,6 +728,7 @@ where
             }
             DisplayRequest::RefreshStatus => self.refresh_status(),
             DisplayRequest::RefreshWifi => self.refresh_wifi(),
+            DisplayRequest::Benchmark { frames } => self.benchmark(usize::from(frames))?,
         }
         self.take_page_actions(app_state).await;
 
@@ -764,6 +818,17 @@ mod tests {
     impl OriginDimensions for Panel {
         fn size(&self) -> Size {
             PANEL.size()
+        }
+    }
+
+    impl PanelRows for Panel {
+        type Error = Infallible;
+
+        fn write_rows<'a, I>(&mut self, _area: &Rectangle, _rows: I) -> Result<(), Self::Error>
+        where
+            I: Iterator<Item = &'a [u16]>,
+        {
+            Ok(())
         }
     }
 

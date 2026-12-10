@@ -42,6 +42,8 @@ COMMAND_SWIPE = 3
 COMMAND_PANIC = 4
 COMMAND_LIST_FILES = 5
 COMMAND_READ_FILE = 6
+COMMAND_RENDER_BENCH = 7
+COMMAND_LAST_FRAME = 8
 
 # What the file commands answer in.
 DATA_SYMBOL = b"BARO_DEBUG_DATA"
@@ -49,6 +51,14 @@ DATA_INFO_SYMBOL = b"BARO_DEBUG_DATA_INFO"
 DATA_BYTES = 2048
 DATA_INFO_WORDS = 2
 FILE_NAME_BYTES = 12
+
+# A benchmark draws at most this many frames.
+MAX_BENCH_FRAMES = 32
+DEFAULT_BENCH_FRAMES = 16
+# Reading the mailbox halts the chip for a moment, which would land in the
+# frames being timed. So the first look for a benchmark's answer waits this
+# long per frame, more than a debug build takes to draw and send one.
+BENCH_QUIET_SECS_PER_FRAME = 0.6
 
 RESULT_DONE = 1
 REJECTIONS = {
@@ -58,6 +68,7 @@ REJECTIONS = {
     5: "the file name is empty or not plain text",
     6: "the device has no SD card",
     7: "the SD card could not be read, or has no file of that name",
+    8: f"a benchmark draws 1 to {MAX_BENCH_FRAMES} frames",
 }
 
 # Position of each sensor in `SensorType::ALL`.
@@ -152,6 +163,13 @@ def parse_arguments() -> argparse.Namespace:
     pull.add_argument("out", type=Path, help="where to write it on this computer")
     pull.set_defaults(run=pull_file)
 
+    bench = commands.add_parser("bench", help="time the stages of drawing the page on screen")
+    bench.add_argument("frames", type=word, nargs="?", default=DEFAULT_BENCH_FRAMES)
+    bench.set_defaults(run=render_bench)
+
+    last_frame = commands.add_parser("last-frame", help="print the timing of the frame last drawn")
+    last_frame.set_defaults(run=last_frame_timing)
+
     raw = commands.add_parser("raw", help="send a command code and argument words as they are")
     raw.add_argument("code", type=word)
     raw.add_argument("args", type=word, nargs="*")
@@ -170,9 +188,13 @@ def mailbox_address(elf: Path) -> int:
     return address
 
 
-def wait_for_ack(chip: str, address: int, request_id: int) -> int:
-    """Result of the request, once the firmware reports it finished."""
+def wait_for_ack(chip: str, address: int, request_id: int, quiet_secs: float = 0.0) -> int:
+    """Result of the request, once the firmware reports it finished.
+
+    The device is left alone for `quiet_secs` first.
+    """
     first = address + WORD_COMMAND * BYTES_PER_WORD
+    time.sleep(quiet_secs)
     deadline = time.monotonic() + ACK_TIMEOUT_SECS
     while True:
         command, ack_id, result = probe_read_words(chip, first, MAILBOX_WORDS - WORD_COMMAND)
@@ -200,8 +222,12 @@ def checked_mailbox(arguments: argparse.Namespace) -> int:
     return address
 
 
-def send(chip: str, address: int, command: int, args: list[int], sent: str) -> None:
-    """Have the firmware carry out one command; exit with its reason if it refuses."""
+def send(chip: str, address: int, command: int, args: list[int], sent: str, quiet_secs: float = 0.0) -> None:
+    """Have the firmware carry out one command; exit with its reason if it refuses.
+
+    `quiet_secs` is how long the device is left alone before its answer is
+    looked for.
+    """
     if len(args) > ARG_WORDS:
         raise SystemExit(f"a command takes at most {ARG_WORDS} argument words")
     args = args + [0] * (ARG_WORDS - len(args))
@@ -219,7 +245,7 @@ def send(chip: str, address: int, command: int, args: list[int], sent: str) -> N
     # One write, lowest address first: the command word lands last.
     probe_write_words(chip, address + WORD_REQUEST_ID * BYTES_PER_WORD, [request_id, *args, command])
 
-    result = wait_for_ack(chip, address, request_id)
+    result = wait_for_ack(chip, address, request_id, quiet_secs)
     if result != RESULT_DONE:
         reason = REJECTIONS.get(result, f"result code {result}")
         raise SystemExit(f"the device rejected `{sent}`: {reason}")
@@ -260,6 +286,20 @@ def pull_file(arguments: argparse.Namespace, address: int) -> None:
     arguments.out.parent.mkdir(parents=True, exist_ok=True)
     arguments.out.write_bytes(contents)
     print(f"{arguments.out}: {len(contents)} bytes of {arguments.name}")
+
+
+def render_bench(arguments: argparse.Namespace, address: int) -> None:
+    quiet_secs = arguments.frames * BENCH_QUIET_SECS_PER_FRAME
+    args = [arguments.frames]
+    send(arguments.chip, address, COMMAND_RENDER_BENCH, args, f"bench {arguments.frames}", quiet_secs)
+    report, _ = read_answer(arguments)
+    sys.stdout.write(report.decode("ascii", errors="replace"))
+
+
+def last_frame_timing(arguments: argparse.Namespace, address: int) -> None:
+    send(arguments.chip, address, COMMAND_LAST_FRAME, [], "last-frame")
+    report, _ = read_answer(arguments)
+    sys.stdout.write(report.decode("ascii", errors="replace"))
 
 
 def main() -> None:

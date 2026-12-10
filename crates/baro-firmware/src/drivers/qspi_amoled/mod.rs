@@ -8,13 +8,16 @@
 //! - pixel writes: opcode 0x32 and `0x00 2C 00` on one line, then RGB565
 //!   big-endian pixel data on four lines.
 //!
-//! Pixels are staged into a heap buffer one DMA transfer at a time (the
-//! framebuffer lives in PSRAM; the DMA buffer is internal RAM), so a flush of
-//! any size costs one transfer per [`QspiAmoled::chunk_bytes`] bytes.
+//! Pixels are staged into DMA buffers in internal RAM (the framebuffer lives
+//! in PSRAM, which this DMA path does not read), one transfer per
+//! [`QspiAmoled::chunk_bytes`] bytes. There are two buffers: while one is on
+//! the wire the next chunk is byte-swapped into the other, so a flush takes
+//! about as long as the slower of the wire and the staging, not their sum.
 //!
-//! The driver implements `DrawTarget` through `fill_contiguous` only. Drawing
-//! single pixels is refused: every caller goes through the PSRAM framebuffer,
-//! and the CO5300 cannot address a one-pixel window anyway.
+//! The framebuffer writes whole rows through [`PanelRows`]. `DrawTarget` is
+//! implemented through `fill_contiguous` only. Drawing single pixels is
+//! refused: every caller goes through the PSRAM framebuffer, and the CO5300
+//! cannot address a one-pixel window anyway.
 //!
 //! # Use on the main board (`hardware/`)
 //!
@@ -35,17 +38,18 @@ mod controller;
 mod identify;
 
 use alloc::vec;
-use alloc::vec::Vec;
 use core::iter::repeat_n;
 
 use baro_core::display_manager::PanelBrightness;
+use baro_core::framebuffer::PanelRows;
 use embassy_time::Timer;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use esp_hal::Blocking;
+use esp_hal::dma::DmaTxBuf;
 use esp_hal::gpio::Output;
-use esp_hal::spi::master::{Address, Command, DataMode, SpiDma};
+use esp_hal::spi::master::{Address, Command, DataMode, SpiDma, SpiDmaTransfer};
 use thiserror_no_std::Error;
 
 use commands::{
@@ -78,36 +82,53 @@ pub enum AmoledError {
 
     #[error("drawing single pixels is not supported; draw through a framebuffer")]
     PixelDrawUnsupported,
+
+    #[error("the bus or a pixel buffer was lost by an earlier failed transfer")]
+    BusUnavailable,
 }
+
+/// A pixel transfer on the wire; it owns the bus and its buffer until done.
+type PixelTransfer = SpiDmaTransfer<'static, Blocking, DmaTxBuf>;
 
 /// A QSPI AMOLED panel on a DMA-capable SPI bus.
 pub struct QspiAmoled {
-    spi: SpiDma<'static, Blocking>,
+    /// The bus; taken out while a pixel transfer owns it.
+    spi: Option<SpiDma<'static, Blocking>>,
     cs: Output<'static>,
     controller: PanelController,
     size: Size,
-    staging: Vec<u8>,
+    /// The two pixel buffers; each is taken out while it is being filled or
+    /// is on the wire.
+    pixel_buffers: [Option<DmaTxBuf>; 2],
+    /// Pixel bytes per transfer: what both buffers hold, in whole pixels.
+    chunk_bytes: usize,
 }
 
 impl QspiAmoled {
     /// Wrap an already reset panel.
     ///
-    /// `chunk_bytes` must not exceed the DMA TX buffer given to `spi`; it is
-    /// rounded down to whole pixels.
+    /// `spi` needs its own buffers for register writes, which carry a few
+    /// parameter bytes. Pixels go through `pixel_buffers`, in transfers of
+    /// the smaller one's size rounded down to whole pixels.
     pub fn new(
         spi: SpiDma<'static, Blocking>,
         cs: Output<'static>,
         controller: PanelController,
         size: Size,
-        chunk_bytes: usize,
+        pixel_buffers: [DmaTxBuf; 2],
     ) -> Self {
-        let whole_pixel_bytes = chunk_bytes / BYTES_PER_PIXEL * BYTES_PER_PIXEL;
+        let capacity = pixel_buffers
+            .iter()
+            .map(DmaTxBuf::capacity)
+            .min()
+            .unwrap_or_default();
         Self {
-            spi,
+            spi: Some(spi),
             cs,
             controller,
             size,
-            staging: vec![0; whole_pixel_bytes],
+            pixel_buffers: pixel_buffers.map(Some),
+            chunk_bytes: capacity / BYTES_PER_PIXEL * BYTES_PER_PIXEL,
         }
     }
 
@@ -134,8 +155,11 @@ impl QspiAmoled {
     /// Fill the whole panel with black.
     fn clear_to_black(&mut self) -> Result<(), AmoledError> {
         let whole_panel = Rectangle::new(Point::zero(), self.size);
-        let pixel_count = self.size.width as usize * self.size.height as usize;
-        self.write_region(&whole_panel, repeat_n(Rgb565::BLACK, pixel_count))
+        let black_row = vec![Rgb565::BLACK.into_storage(); self.size.width as usize];
+        self.write_rows(
+            &whole_panel,
+            repeat_n(black_row.as_slice(), self.size.height as usize),
+        )
     }
 
     /// Controller this panel was initialized as.
@@ -145,7 +169,7 @@ impl QspiAmoled {
 
     /// Largest pixel payload sent in one DMA transfer.
     pub fn chunk_bytes(&self) -> usize {
-        self.staging.len()
+        self.chunk_bytes
     }
 
     /// Set the panel brightness, from 0 (off) to 255 (full).
@@ -153,22 +177,26 @@ impl QspiAmoled {
         self.write_register(WDBRIGHTNESSVALNOR, &[level])
     }
 
-    /// Write `pixels`, row by row, into `area` of the panel.
+    /// Open the window for `area` and stream into it the pixel bytes `stage`
+    /// produces.
     ///
     /// `area` must lie on the panel and respect the controller's window
-    /// alignment (2 px for the CO5300). Fewer pixels than the area holds
-    /// leave the rest of the window untouched.
-    pub fn write_region<I>(&mut self, area: &Rectangle, pixels: I) -> Result<(), AmoledError>
-    where
-        I: IntoIterator<Item = Rgb565>,
-    {
+    /// alignment (2 px for the CO5300). `stage` fills the slice it is given
+    /// with big-endian RGB565 pixels and returns how many bytes it wrote;
+    /// zero ends the stream. Fewer pixels than the area holds leave the rest
+    /// of the window untouched.
+    fn write_window(
+        &mut self,
+        area: &Rectangle,
+        stage: impl FnMut(&mut [u8]) -> usize,
+    ) -> Result<(), AmoledError> {
         let Some(window) = self.window_for(area)? else {
             return Ok(());
         };
         self.set_address_window(&window)?;
 
         self.cs.set_low();
-        let result = self.stream_pixels(pixels.into_iter());
+        let result = self.stream_pixels(stage);
         self.cs.set_high();
         result
     }
@@ -209,41 +237,84 @@ impl QspiAmoled {
         self.write_register(PASET, &address_range(window.first_row, window.last_row))
     }
 
-    /// Send pixels in staging-buffer sized transfers while CS is held low.
-    /// Only the first transfer carries the memory-write command; the rest
-    /// continue the same frame.
+    /// Send what `stage` produces in buffer-sized transfers while CS is held
+    /// low. Only the first transfer carries the memory-write command; the
+    /// rest continue the same frame.
+    ///
+    /// The next chunk is staged while the one before is on the wire.
     fn stream_pixels(
         &mut self,
-        mut pixels: impl Iterator<Item = Rgb565>,
+        mut stage: impl FnMut(&mut [u8]) -> usize,
     ) -> Result<(), AmoledError> {
-        let mut first_transfer = true;
-        loop {
-            let filled = stage_pixels(&mut self.staging, &mut pixels);
-            if filled == 0 {
-                return Ok(());
-            }
-            let (command, address) = if first_transfer {
-                memory_write_header()
-            } else {
-                (Command::None, Address::None)
+        let mut in_flight: Option<PixelTransfer> = None;
+        let mut header = Some(memory_write_header());
+
+        let result = loop {
+            let Some(mut staging) = self.idle_buffer() else {
+                break Err(AmoledError::BusUnavailable);
             };
-            self.spi
-                .half_duplex_write(
-                    DataMode::Quad,
-                    command,
-                    address,
-                    NO_DUMMY_CYCLES,
-                    &self.staging[..filled],
-                )
-                .map_err(AmoledError::Spi)?;
-            first_transfer = false;
+            let filled = stage(&mut staging.as_mut_slice()[..self.chunk_bytes]);
+            // The transfer before used the bus while this chunk was staged;
+            // it has to be off the wire before the next one starts.
+            self.finish(in_flight.take());
+            if filled == 0 {
+                self.return_buffer(staging);
+                break Ok(());
+            }
+            let Some(spi) = self.spi.take() else {
+                self.return_buffer(staging);
+                break Err(AmoledError::BusUnavailable);
+            };
+            staging.set_length(filled);
+            let (command, address) = header.take().unwrap_or((Command::None, Address::None));
+            match spi.half_duplex_write_buffer(
+                DataMode::Quad,
+                command,
+                address,
+                NO_DUMMY_CYCLES,
+                filled,
+                staging,
+            ) {
+                Ok(transfer) => in_flight = Some(transfer),
+                Err((error, spi, unsent)) => {
+                    self.spi = Some(spi);
+                    self.return_buffer(unsent);
+                    break Err(AmoledError::Spi(error));
+                }
+            }
+        };
+        self.finish(in_flight);
+        result
+    }
+
+    /// Wait for a pixel transfer to leave the wire and take back the bus
+    /// and the buffer it held.
+    fn finish(&mut self, transfer: Option<PixelTransfer>) {
+        if let Some(transfer) = transfer {
+            let (spi, sent) = transfer.wait();
+            self.spi = Some(spi);
+            self.return_buffer(sent);
+        }
+    }
+
+    /// A pixel buffer that is not on the wire.
+    fn idle_buffer(&mut self) -> Option<DmaTxBuf> {
+        self.pixel_buffers.iter_mut().find_map(Option::take)
+    }
+
+    fn return_buffer(&mut self, buffer: DmaTxBuf) {
+        if let Some(slot) = self.pixel_buffers.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(buffer);
         }
     }
 
     /// Write one register with its parameters in its own CS frame.
     fn write_register(&mut self, register: u8, params: &[u8]) -> Result<(), AmoledError> {
+        let Some(spi) = self.spi.as_mut() else {
+            return Err(AmoledError::BusUnavailable);
+        };
         self.cs.set_low();
-        let result = self.spi.half_duplex_write(
+        let result = spi.half_duplex_write(
             DataMode::SingleTwoDataLines,
             Command::_8Bit(
                 u16::from(OPCODE_WRITE_COMMAND),
@@ -310,6 +381,62 @@ fn stage_pixels(staging: &mut [u8], pixels: &mut impl Iterator<Item = Rgb565>) -
     filled
 }
 
+/// Rows of native RGB565 words on their way into transfer buffers: a row
+/// may end in one buffer and go on in the next.
+struct RowStager<'a, I> {
+    rows: I,
+    /// What is left of the row being staged.
+    rest: &'a [u16],
+}
+
+impl<'a, I> RowStager<'a, I>
+where
+    I: Iterator<Item = &'a [u16]>,
+{
+    fn new(rows: I) -> Self {
+        Self { rows, rest: &[] }
+    }
+
+    /// Copy as many pixels as fit into `staging`, big-endian; returns the
+    /// number of bytes filled.
+    fn stage(&mut self, staging: &mut [u8]) -> usize {
+        let (slots, _) = staging.as_chunks_mut::<BYTES_PER_PIXEL>();
+        let mut filled_pixels = 0;
+        while filled_pixels < slots.len() {
+            if self.rest.is_empty() {
+                match self.rows.next() {
+                    Some(row) => self.rest = row,
+                    None => break,
+                }
+                continue;
+            }
+            let count = self.rest.len().min(slots.len() - filled_pixels);
+            let (now, later) = self.rest.split_at(count);
+            for (slot, pixel) in slots[filled_pixels..filled_pixels + count]
+                .iter_mut()
+                .zip(now)
+            {
+                *slot = pixel.to_be_bytes();
+            }
+            filled_pixels += count;
+            self.rest = later;
+        }
+        filled_pixels * BYTES_PER_PIXEL
+    }
+}
+
+impl PanelRows for QspiAmoled {
+    type Error = AmoledError;
+
+    fn write_rows<'a, I>(&mut self, area: &Rectangle, rows: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = &'a [u16]>,
+    {
+        let mut stager = RowStager::new(rows);
+        self.write_window(area, |staging| stager.stage(staging))
+    }
+}
+
 impl PanelBrightness for QspiAmoled {
     fn set_panel_brightness(&mut self, value: u8) -> Result<(), Self::Error> {
         self.set_brightness(value)
@@ -339,14 +466,15 @@ impl DrawTarget for QspiAmoled {
     {
         let visible = area.intersection(&self.bounding_box());
         if visible == *area {
-            return self.write_region(area, colors);
+            let mut colors = colors.into_iter();
+            return self.write_window(area, |staging| stage_pixels(staging, &mut colors));
         }
         // Partly off the panel: keep only the colours that land on it.
-        let on_panel = area
+        let mut on_panel = area
             .points()
             .zip(colors)
             .filter(|(point, _)| visible.contains(*point))
             .map(|(_, color)| color);
-        self.write_region(&visible, on_panel)
+        self.write_window(&visible, |staging| stage_pixels(staging, &mut on_panel))
     }
 }

@@ -15,7 +15,7 @@ use log::info;
 use baro_core::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
 use baro_core::diagnostics::DeviceStatus;
 use baro_core::display_profile::DisplayProfile;
-use baro_core::framebuffer::FrameBuffer;
+use baro_core::framebuffer::{ByPixel, FrameBuffer};
 use baro_core::pages::{Page, PageContext, PageWrapper, back_target};
 use baro_core::power::BatteryStatus;
 use baro_core::sensor_store::SensorDataStore;
@@ -266,7 +266,7 @@ impl Simulator {
         let _ = self.framebuffer.clear(Rgb565::BLACK);
         let _ = self.page.draw_page(&mut self.framebuffer);
         self.page.mark_clean();
-        let _ = self.framebuffer.flush_all(display);
+        let _ = self.framebuffer.flush_all(&mut ByPixel(display));
         apply_bezel_mask(display, &self.profile);
     }
 
