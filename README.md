@@ -190,7 +190,7 @@ One board, one enclosure, everything on it.
 | Light | BH1750 | Sleep and wake, light exposure |
 | Air quality | VOC/NOx sensor; particulates as an option | Cooking, fumes, smoke |
 | Motion | QMI8658 accelerometer + gyroscope | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
-| Heading | Magnetometer | Compass, "look toward home" |
+| Heading | QMC5883P magnetometer (I²C 0x2C) | Compass, "look toward home" |
 | Position | u-blox MAX-M10S GNSS receiver (I²C 0x42) + passive ceramic patch antenna | Tracks, distance, speed, sunrise and sunset |
 | Clock | DS3231 with backup cell | Correct time with no network |
 | Voice | MAX98357A amplifier, small 8 Ω speaker | Character sounds; a rare happy chime |
