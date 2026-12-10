@@ -195,7 +195,7 @@ One board, one enclosure, everything on it.
 | Clock | DS3231 with backup cell | Correct time with no network |
 | Voice | MAX98357A amplifier, small 8 Ω speaker | Character sounds; a rare happy chime |
 | Alarm | Piezo sounder | Piercing alarm for dangerous air and trail SOS |
-| Haptics | Vibration motor + driver | Long-press feedback, silent alerts |
+| Haptics | DRV2605L driver (I²C 0x5A) + vibration motor | Long-press feedback, silent alerts |
 | Storage | microSD | Years of history and every track |
 | Power | LiPo, USB-C charging, fuel gauge, switchable sensor rails | Days to weeks per charge and an honest battery percentage |
 | Enclosure | 3D-printed, water resistant, rugged, clip or lanyard loop | Lives on a backpack |
