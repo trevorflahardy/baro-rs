@@ -11,7 +11,7 @@ use embassy_sync::channel::{Channel, Receiver, Sender};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use log::{debug, error, info};
+use log::{debug, error, info, trace};
 
 use crate::app_state::AppState;
 use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
@@ -549,7 +549,7 @@ where
         DD: embedded_hal::delay::DelayNs,
         TD: embedded_sdmmc::TimeSource,
     {
-        debug!(" Processing display request: {:?}", request);
+        trace!(" Processing display request: {:?}", request);
         match request {
             DisplayRequest::NavigateToPage(page_id) => {
                 debug!(" -> NavigateToPage: {:?}", page_id);
@@ -604,9 +604,9 @@ where
 
         loop {
             // Wait for a display request
-            debug!(" Display manager: Waiting for request...");
+            trace!(" Display manager: Waiting for request...");
             let request = receiver.receive().await;
-            debug!(" Display manager: Received request: {:?}", request);
+            trace!(" Display manager: Received request: {:?}", request);
 
             // Process the request
             if let Err(e) = self.process_request(request, app_state).await {
