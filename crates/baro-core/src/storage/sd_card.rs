@@ -1,16 +1,10 @@
 // cSpell: disable
 use embedded_sdmmc::{DirEntry, Mode, SdCard, TimeSource, VolumeIdx, VolumeManager};
 
-use crate::{config::Config, storage::Rollup};
+use crate::config::{CONFIG_FILE_MAX_BYTES, DeviceConfig, saved_device_config, with_device_config};
+use crate::storage::Rollup;
 use log::{debug, error};
 use thiserror_no_std::Error;
-
-/// Buffer size for serialized config data.
-/// Must be large enough to hold the postcard-serialized `Config` struct.
-/// We use a generous fixed size since `size_of::<Config>()` measures the
-/// in-memory representation (with references), not the serialized form.
-const CONFIG_BUFFER_SIZE: usize = 128;
-type ConfigBuffer = [u8; CONFIG_BUFFER_SIZE];
 
 pub const CONFIG_FILE: &str = "config.bin";
 pub const ROLLUP_FILE_1H: &str = "roll_1h.bin";
@@ -63,62 +57,41 @@ where
         Self { volume_mgr }
     }
 
-    #[allow(dead_code)]
-    fn read_config(&self) -> Result<ConfigBuffer, SdCardManagerError> {
-        self.file_operation(CONFIG_FILE, Mode::ReadOnly, move |file| {
-            let mut buffer = [0u8; CONFIG_BUFFER_SIZE];
-            file.read(&mut buffer)
-                .map_err(SdCardManagerError::SdmmcError)?;
-
-            Ok(buffer)
-        })
+    /// The device configuration saved on the card, or `None` when the card
+    /// holds none that can be read. Never creates or changes a file.
+    pub fn load_device_config(&self) -> Result<Option<DeviceConfig>, SdCardManagerError> {
+        let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
+        let length = self.read_saved_config(&mut buffer)?;
+        Ok(saved_device_config(&buffer[..length]))
     }
 
-    /// Allows you to read the config and perform an operation based on it.
-    #[allow(dead_code)]
-    fn config_op_once<Outpt>(
-        &self,
-        operation: impl FnOnce(&Config<'_>) -> Outpt,
-    ) -> Result<Outpt, SdCardManagerError> {
-        let raw_bytes = self.read_config()?;
-        let config: Config =
-            postcard::from_bytes(&raw_bytes).map_err(SdCardManagerError::PostcardParseError)?;
-
-        Ok(operation(&config))
-    }
-
-    /// Allows you to read the config, mutate it, and save it back to the SD card.
-    /// Will always read the latest config from the SD card before performing the operation, and always
-    /// saves it back after the operation.
-    #[allow(dead_code)]
-    fn config_op_once_mut(
-        &self,
-        operation: impl FnOnce(&mut Config<'_>),
-    ) -> Result<(), SdCardManagerError> {
-        let raw_bytes = self.read_config()?;
-        let mut config: Config =
-            postcard::from_bytes(&raw_bytes).map_err(SdCardManagerError::PostcardParseError)?;
-
-        operation(&mut config);
-
-        // We need to save this back to the SD card.
-        let mut buffer = [0u8; CONFIG_BUFFER_SIZE];
-        let serialized = postcard::to_slice(&config, &mut buffer)
-            .map_err(SdCardManagerError::PostcardParseError)?;
+    /// Save `device` in the configuration file, keeping whatever else the
+    /// file holds.
+    pub fn save_device_config(&self, device: DeviceConfig) -> Result<(), SdCardManagerError> {
+        let mut saved = [0u8; CONFIG_FILE_MAX_BYTES];
+        let saved_length = self.read_saved_config(&mut saved)?;
+        let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
+        let contents = with_device_config(&saved[..saved_length], device, &mut buffer)?;
 
         self.file_operation(CONFIG_FILE, Mode::ReadWriteCreateOrTruncate, move |file| {
-            debug!("Writing {} bytes of config data", serialized.len());
-
-            file.write(serialized)
-                .map_err(SdCardManagerError::SdmmcError)?;
-
-            // Explicitly flush to ensure data is written to the SD card
-            file.flush().map_err(SdCardManagerError::SdmmcError)?;
-
-            debug!("Flushed config data");
-
+            file.write(contents)?;
+            file.flush()?;
+            debug!("Wrote {} bytes of configuration", contents.len());
             Ok(())
         })
+    }
+
+    /// Copy the configuration file into `buffer` and give its length; a
+    /// card without the file gives 0.
+    fn read_saved_config(
+        &self,
+        buffer: &mut [u8; CONFIG_FILE_MAX_BYTES],
+    ) -> Result<usize, SdCardManagerError> {
+        match self.read_file_chunk(CONFIG_FILE, 0, buffer) {
+            Ok(chunk) => Ok(chunk.bytes_read),
+            Err(SdCardManagerError::SdmmcError(embedded_sdmmc::Error::NotFound)) => Ok(0),
+            Err(error) => Err(error),
+        }
     }
 
     /// Performs a generic file operation on the SD card, opening the file, passing the file handle to the operation, and then closing the file when the operation is completed.

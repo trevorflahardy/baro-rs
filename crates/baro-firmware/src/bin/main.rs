@@ -349,6 +349,7 @@ fn setup_app_state(
     if let Some(sd_card) = sd_card {
         let sd_card_manager = SdCardManager::new(sd_card, SimpleTimeSource::new(0));
         app_state.set_storage_manager(StorageManager::new(sd_card_manager));
+        app_state.load_device_config();
     }
 
     APP_STATE.init(AsyncMutex::new(app_state))

@@ -131,6 +131,31 @@ pub struct DeviceConfig {
     pub brightness: BrightnessLevel,
 }
 
+/// Most bytes a saved [`Config`] may take in its file.
+pub const CONFIG_FILE_MAX_BYTES: usize = 128;
+
+/// The device configuration in the bytes of a saved [`Config`] file, or
+/// `None` when they are not one (an empty, cut-off or damaged file).
+pub fn saved_device_config(saved: &[u8]) -> Option<DeviceConfig> {
+    postcard::from_bytes::<Config>(saved)
+        .ok()
+        .map(|config| config.device)
+}
+
+/// The bytes of a [`Config`] file that holds `device`, written into
+/// `buffer`. Everything else `saved` holds is kept; when `saved` is not a
+/// configuration the rest takes its defaults.
+pub fn with_device_config<'b>(
+    saved: &[u8],
+    device: DeviceConfig,
+    buffer: &'b mut [u8; CONFIG_FILE_MAX_BYTES],
+) -> Result<&'b [u8], postcard::Error> {
+    let mut config: Config = postcard::from_bytes(saved).unwrap_or_default();
+    config.device = device;
+    let written = postcard::to_slice(&config, buffer)?;
+    Ok(written)
+}
+
 impl DeviceConfig {
     pub const fn new(temperature_unit: TemperatureUnit, brightness: BrightnessLevel) -> Self {
         Self {
@@ -181,6 +206,63 @@ mod tests {
             let written = postcard::to_slice(&config, &mut buffer).expect("fits");
             assert_eq!(postcard::from_bytes::<DeviceConfig>(written), Ok(config));
         }
+    }
+
+    /// A configuration file holding `device` and nothing else.
+    fn file_with(device: DeviceConfig) -> ([u8; CONFIG_FILE_MAX_BYTES], usize) {
+        let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
+        let length = with_device_config(&[], device, &mut buffer)
+            .expect("fits")
+            .len();
+        (buffer, length)
+    }
+
+    #[test]
+    fn a_saved_file_gives_back_the_device_configuration() {
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Low);
+        let (file, length) = file_with(device);
+        assert_eq!(saved_device_config(&file[..length]), Some(device));
+    }
+
+    #[test]
+    fn a_file_that_is_empty_or_damaged_holds_no_configuration() {
+        assert_eq!(saved_device_config(&[]), None);
+        let (mut file, length) = file_with(DeviceConfig::default());
+        let temperature_unit_at = length - 2;
+        file[temperature_unit_at] = u8::MAX;
+        assert_eq!(saved_device_config(&file[..length]), None);
+    }
+
+    #[test]
+    fn a_file_saved_before_brightness_existed_loads_at_full_brightness() {
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Lowest);
+        let (file, length) = file_with(device);
+        let without_brightness = &file[..length - 1];
+        let loaded = saved_device_config(without_brightness).expect("still a configuration");
+        assert_eq!(loaded.temperature_unit, TemperatureUnit::Fahrenheit);
+        assert_eq!(loaded.brightness, BrightnessLevel::Full);
+    }
+
+    #[test]
+    fn saving_keeps_the_rest_of_the_file() {
+        let saved = Config {
+            internet: InternetConfig {
+                ssid: "network",
+                password: "secret",
+            },
+            device: DeviceConfig::default(),
+        };
+        let mut before = [0u8; CONFIG_FILE_MAX_BYTES];
+        let before = postcard::to_slice(&saved, &mut before).expect("fits");
+
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Medium);
+        let mut after = [0u8; CONFIG_FILE_MAX_BYTES];
+        let after = with_device_config(before, device, &mut after).expect("fits");
+
+        let loaded: Config = postcard::from_bytes(after).expect("a configuration");
+        assert_eq!(loaded.internet.ssid, "network");
+        assert_eq!(loaded.internet.password, "secret");
+        assert_eq!(loaded.device, device);
     }
 
     #[test]
