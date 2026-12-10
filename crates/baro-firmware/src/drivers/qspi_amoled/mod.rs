@@ -36,6 +36,7 @@ mod identify;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::iter::repeat_n;
 
 use embassy_time::Timer;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -55,6 +56,9 @@ pub use identify::{hardware_reset, identify_controller};
 
 /// RGB565 pixels take two bytes on the wire.
 const BYTES_PER_PIXEL: usize = 2;
+
+/// Brightness level at which the panel emits no light.
+const BRIGHTNESS_OFF: u8 = 0;
 
 /// Neither frame kind uses dummy cycles.
 const NO_DUMMY_CYCLES: u8 = 0;
@@ -106,8 +110,11 @@ impl QspiAmoled {
         }
     }
 
-    /// Run the pixel-format setup and the controller's init sequence, then
-    /// set `brightness`.
+    /// Run the pixel-format setup and the controller's init sequence, blank
+    /// the panel, then set `brightness`.
+    ///
+    /// Panel memory holds arbitrary pixels after power-up, so it is cleared
+    /// with the brightness at zero rather than shown until the first frame.
     pub async fn init(&mut self, brightness: u8) -> Result<(), AmoledError> {
         // Sent ahead of the vendor table by `panel_sh8601_init()` in
         // Waveshare's `esp_lcd_sh8601.c`.
@@ -118,7 +125,16 @@ impl QspiAmoled {
             self.write_register(step.command, step.params)?;
             Timer::after_millis(step.delay_ms).await;
         }
+        self.set_brightness(BRIGHTNESS_OFF)?;
+        self.clear_to_black()?;
         self.set_brightness(brightness)
+    }
+
+    /// Fill the whole panel with black.
+    fn clear_to_black(&mut self) -> Result<(), AmoledError> {
+        let whole_panel = Rectangle::new(Point::zero(), self.size);
+        let pixel_count = self.size.width as usize * self.size.height as usize;
+        self.write_region(&whole_panel, repeat_n(Rgb565::BLACK, pixel_count))
     }
 
     /// Controller this panel was initialized as.

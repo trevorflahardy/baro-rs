@@ -178,14 +178,15 @@ impl FrameBuffer {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        self.dirty = None;
-        self.shown.copy_from_slice(&self.pixels);
-        self.panel_synced = true;
         let area = Rectangle::new(
             Point::zero(),
             Size::new(self.width as u32, self.height as u32),
         );
-        display.fill_contiguous(&area, self.pixels.iter().copied())
+        display.fill_contiguous(&area, self.pixels.iter().copied())?;
+        self.dirty = None;
+        self.shown.copy_from_slice(&self.pixels);
+        self.panel_synced = true;
+        Ok(())
     }
 
     /// Bounding box of the pixels inside `touched` that differ from what the
