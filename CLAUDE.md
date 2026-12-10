@@ -13,6 +13,9 @@ make fw-release      # Release build (LTO "fat", opt-level "s", single codegen u
 make fw-check        # Type-check
 make fw-clippy       # Lint (-D warnings)
 make run / run-release  # cargo run on device
+make attach          # Follow the log of the firmware already running (no flash, no reset)
+make device-shot     # Save the frame the running device shows to target/device-shots/device.png
+                     # attach / device-shot read FW_PROFILE=debug (default) | release: the build on the device
 make fw BOARD=amoled-143  # BOARD picks the board feature; amoled-143 is the default and the only board
 
 # Simulator (desktop, SDL2)
@@ -123,6 +126,7 @@ crates/baro-firmware/src/
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
 ├── crash.rs              # Panic record kept in RTC memory across a reboot; reset cause
+├── frame_dump.rs         # Where the shown frame is stored, for `make device-shot`
 ├── i2c_scan.rs           # Boot-time I2C bus scan (probing + logging)
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
@@ -242,6 +246,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 - **Reset reason**: at boot the firmware logs `Reset reason: <cause> (<SocResetReason>)` from `esp_hal::system::reset_reason()` and, after a panic, `Last panic: <text>`. A software reset with a stored panic record is reported as `panic`.
 - **Frame timing**: `DisplayManager` takes a microsecond clock (`MicrosClock`) from the platform, times page drawing and the flush of every frame, logs `Frame timing: frames N, draw avg A ms max B ms, flush avg C ms max D ms, largest box WxH` every `FRAME_LOG_INTERVAL_SECS` in which a frame was drawn, and publishes the last frame and interval in `DeviceStatus::frames`. `FrameBuffer::flush` returns the size of the box it sent.
 - **Heartbeat**: `status_task` logs `Heartbeat: up N s, heap U KiB used F KiB free, internal I KiB free, sensors A/T, Wi-Fi <state>, SD <state>` every `HEARTBEAT_INTERVAL_SECS` (`diagnostics/heartbeat.rs` formats it). A heartbeat that stops means the device hung.
+- **Looking at a running device** (board on USB, through its built-in JTAG; only one probe-rs process can hold it, so stop `make run` first): `make attach` follows the RTT log without restarting the firmware, and prints what is still in the log buffer first. `make device-shot` (`scripts/device_shot.py`) reads `BARO_FRAME_DUMP` (`frame_dump.rs`: address, width and height of `FrameBuffer`'s shown frame) from the device, then the pixels, and writes a PNG. It shows what the firmware last sent to the panel, not the glass, and the ELF must be the build on the device.
 - `BOOT_PAGE` in `bin/main.rs` opens a chosen page after boot (for example `Some(PageId::TestPattern)`) in place of home or the Wi-Fi error, for a board whose touch does not work yet.
 - No watchdog is armed: SD card access is blocking SPI under the app-state lock and its worst-case stall is not known.
 

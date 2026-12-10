@@ -23,13 +23,20 @@ SHOTS_DIR   := target/sim-shots
 # Extra simulator flags, e.g. SIM_ARGS="--missing co2 --intermittent temperature".
 SIM_ARGS    ?=
 
-# Directory where `make run` / `make run-release` tee their output.
+# Directory where `make run` / `make run-release` / `make attach` tee their output.
 LOG_DIR     := .logs
+
+# Build that is running on the device, for `make attach` / `make device-shot`:
+# debug (what `make run` flashes) or release.
+FW_PROFILE  ?= debug
+FW_ELF      := target/$(ESP_TARGET)/$(FW_PROFILE)/baro-firmware
+PROBE_CHIP  := esp32s3
+DEVICE_SHOT ?= target/device-shots/device.png
 
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release
+.PHONY: run run-release attach device-shot
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -38,6 +45,13 @@ run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 run-release: ## Runs the firmware on the ESP32-S3, teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
 	bash -c 'set -o pipefail; cargo run $(FW_ARGS) --release 2>&1 | tee $(LOG_DIR)/firmware-release-$(shell date +%Y%m%d-%H%M%S).log'
+
+attach: ## Follows the log of the firmware already running, without flashing or resetting it
+	@mkdir -p $(LOG_DIR)
+	bash -c 'set -o pipefail; probe-rs attach --chip $(PROBE_CHIP) $(FW_ELF) 2>&1 | tee $(LOG_DIR)/attach-$(shell date +%Y%m%d-%H%M%S).log'
+
+device-shot: ## Saves the frame the running device shows to DEVICE_SHOT (a PNG)
+	python3 scripts/device_shot.py --chip $(PROBE_CHIP) $(FW_ELF) $(DEVICE_SHOT)
 
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)

@@ -35,6 +35,7 @@ use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSp
 use baro_firmware::board_resources;
 use baro_firmware::crash;
 use baro_firmware::drivers::max98357a::Max98357a;
+use baro_firmware::frame_dump;
 use baro_firmware::i2c_scan;
 use baro_firmware::ntp::udp_time_sync;
 use baro_firmware::time_source::SimpleTimeSource;
@@ -517,6 +518,7 @@ async fn main(spawner: Spawner) -> ! {
     spawn_task!(spawner, "touch polling", touch_polling_task(board.touch));
 
     let display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
+    frame_dump::publish(display_manager.frame_location());
     spawn_task!(
         spawner,
         "display manager",
