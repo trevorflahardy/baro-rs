@@ -7,15 +7,28 @@ use scd41_embedded::r#async::Scd41Async;
 
 const CO2_MEASUREMENT_INTERVAL_MS: u32 = 5000;
 
+/// Stored fixed-point steps per ppm: like every reading but pressure, CO2 is
+/// stored in milli-units.
+const MILLI_PPM_PER_PPM: i32 = 1_000;
+
 /// Typed readings from the SCD41 sensor.
 /// This provides named access to sensor values and ensures type safety.
 pub struct SCD41Readings {
-    pub co2_ppm: i32,
+    pub co2_milli_ppm: i32,
+}
+
+impl SCD41Readings {
+    /// The sensor reports whole ppm.
+    fn from_ppm(co2_ppm: u16) -> Self {
+        Self {
+            co2_milli_ppm: i32::from(co2_ppm) * MILLI_PPM_PER_PPM,
+        }
+    }
 }
 
 impl SensorReadings<1> for SCD41Readings {
     fn to_array(self) -> [i32; 1] {
-        [self.co2_ppm]
+        [self.co2_milli_ppm]
     }
 }
 
@@ -97,8 +110,19 @@ impl<I: I2c> Sensor<1> for SCD41Sensor<I> {
             SensorError::read("SCD41", "measurement", &e)
         })?;
 
-        let co2_ppm = measurement.co2_ppm as i32;
+        Ok(SCD41Readings::from_ppm(measurement.co2_ppm))
+    }
+}
 
-        Ok(SCD41Readings { co2_ppm })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensors::SensorType;
+
+    #[test]
+    fn a_reading_is_stored_in_the_scale_the_display_converts_from() {
+        let [stored] = SCD41Readings::from_ppm(764).to_array();
+        assert_eq!(stored, 764_000);
+        assert_eq!(SensorType::Co2.display_value_from_stored(stored), 764.0);
     }
 }
