@@ -2,9 +2,16 @@
 //!
 //! Until a time source answers, the clock is not set and readings are
 //! stamped with seconds since boot. The DS3231 at boot, or NTP after a
-//! Wi-Fi join, sets it. Once set it only moves forward: rollups are
-//! appended to files in time order, and a step back would write a window
-//! before one already stored.
+//! Wi-Fi join, sets it. Only plausible times reach it
+//! (`diagnostics::is_plausible_unix_time`), so one wrong answer far in the
+//! future cannot set it.
+//!
+//! Once set it only moves forward, so stored timestamps never go backwards:
+//! rollups are appended to files in time order, and a step back would write
+//! a window before one already stored. A later NTP answer behind the clock
+//! (the DS3231 ran a little fast) leaves the clock as it is; the clock then
+//! runs ahead by that much until the next boot, when the DS3231, which was
+//! given the NTP time, is read again.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 

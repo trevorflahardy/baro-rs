@@ -7,7 +7,7 @@
 //! is not in the past relative to when this firmware could have been built.
 
 use baro_core::app_state::{AppError, TimeSyncError};
-use baro_core::diagnostics::EARLIEST_PLAUSIBLE_UNIX_SECS;
+use baro_core::diagnostics::is_plausible_unix_time;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, IpListenEndpoint};
 use embassy_time::{Duration, with_timeout};
@@ -89,7 +89,9 @@ fn parse_reply(reply: &[u8], nonce: &[u8]) -> Option<u32> {
 
     let seconds: [u8; 4] = reply[NTP_TRANSMIT_SECONDS_OFFSET..][..4].try_into().ok()?;
     let unix_time = u32::from_be_bytes(seconds).wrapping_sub(NTP_UNIX_EPOCH_OFFSET_SECS);
-    if unix_time < EARLIEST_PLAUSIBLE_UNIX_SECS {
+    // A time outside the plausible span is a faulty server, not the time:
+    // taken up, it would be written to the DS3231 and stamp every reading.
+    if !is_plausible_unix_time(unix_time) {
         warn!("NTP reply carries an implausible time: {}", unix_time);
         return None;
     }

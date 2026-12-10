@@ -8,10 +8,12 @@
 
 #[cfg(feature = "rtc-ds3231")]
 use baro_core::async_i2c_bus::AsyncI2cDevice;
-use baro_core::diagnostics::{DEVICE_STATUS, SdCardState, TimeFix, TimeSource};
+use baro_core::diagnostics::{
+    DEVICE_STATUS, SdCardState, TimeFix, TimeSource, is_plausible_unix_time,
+};
 #[cfg(feature = "rtc-ds3231")]
 use baro_core::sensors::Ds3231Rtc;
-use log::{error, info};
+use log::{error, info, warn};
 
 use crate::app_state::FirmwareState;
 use crate::board::I2cBus;
@@ -52,9 +54,13 @@ impl TimeKeeper {
             }
         };
         match rtc.read_unix().await {
-            Ok(Some(unix_secs)) => {
+            Ok(Some(unix_secs)) if is_plausible_unix_time(unix_secs) => {
                 info!("RTC holds a valid time: {}", unix_secs);
                 Some(unix_secs)
+            }
+            Ok(Some(unix_secs)) => {
+                warn!("RTC holds an implausible time, ignored: {}", unix_secs);
+                None
             }
             Ok(None) => {
                 info!("RTC has no valid time yet (never synced)");
@@ -131,9 +137,15 @@ impl TimeKeeper {
     }
 
     /// Take up every time NTP gives, writing it to the DS3231 as well.
+    /// `ntp` hands over only plausible times; the check is repeated here so
+    /// nothing else can put a wrong time in the DS3231.
     pub async fn run(self) -> ! {
         loop {
             let unix_secs = clock::next_network_time().await;
+            if !is_plausible_unix_time(unix_secs) {
+                warn!("Implausible network time ignored: {}", unix_secs);
+                continue;
+            }
             self.write_rtc(unix_secs).await;
             self.adopt(unix_secs, TimeSource::Ntp).await;
         }
