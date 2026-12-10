@@ -19,6 +19,24 @@ export const BOARD_HEIGHT_MM = 55
 /** Board cutout under the module PCB antenna (top strip of the ESP32-S3-WROOM-1). */
 export const ANTENNA_CUTOUT = { pcbX: 0, pcbY: 24.05, width: 20, height: 6.9 } as const
 
+/** Width of the keep-out strips beside the cutout: no trace or via this close to its left and right sides. */
+export const ANTENNA_SIDE_KEEPOUT_MM = 0.8
+
+const SIDE_STRIP_X_MM = (ANTENNA_CUTOUT.width + ANTENNA_SIDE_KEEPOUT_MM) / 2
+const SIDE_STRIP = {
+  pcbY: ANTENNA_CUTOUT.pcbY - ANTENNA_SIDE_KEEPOUT_MM / 2,
+  width: ANTENNA_SIDE_KEEPOUT_MM,
+  height: ANTENNA_CUTOUT.height + ANTENNA_SIDE_KEEPOUT_MM,
+} as const
+
+/**
+ * Keep-out strips beside the antenna cutout, on both layers: the router otherwise drops a via closer to
+ * the cutout's lower corners than the board-edge clearance allows. Each runs from the board's top edge to
+ * below the corner. Under the cutout there is none: the module's courtyard and its top pads fill that side.
+ */
+export const ANTENNA_KEEPOUT_LEFT = { pcbX: ANTENNA_CUTOUT.pcbX - SIDE_STRIP_X_MM, ...SIDE_STRIP } as const
+export const ANTENNA_KEEPOUT_RIGHT = { pcbX: ANTENNA_CUTOUT.pcbX + SIDE_STRIP_X_MM, ...SIDE_STRIP } as const
+
 export const P = {
   // MCU
   U1: { pcbX: 0, pcbY: 10.6 },
