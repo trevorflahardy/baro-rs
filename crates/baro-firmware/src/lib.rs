@@ -12,6 +12,7 @@ pub mod app_state;
 pub mod board;
 pub mod crash;
 pub mod drivers;
+pub mod frame_dump;
 pub mod i2c_scan;
 pub mod ntp;
 pub mod time_source;

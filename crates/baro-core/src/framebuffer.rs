@@ -69,6 +69,18 @@ impl DirtyRect {
     }
 }
 
+/// Where the frame the panel shows sits in memory.
+///
+/// A debug probe reads these bytes off a running device to make a screenshot:
+/// `width_px * height_px` pixels in row order, each a native-endian RGB565
+/// word. The address stays valid for as long as the [`FrameBuffer`] lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameLocation {
+    pub address: usize,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
 /// PSRAM-backed framebuffer implementing `DrawTarget<Color = Rgb565>`.
 ///
 /// Heap-allocates two buffers of two bytes per pixel of the given
@@ -213,6 +225,15 @@ impl FrameBuffer {
             }
         }
         changed
+    }
+
+    /// Where the frame as of the last flush is stored.
+    pub fn shown_location(&self) -> FrameLocation {
+        FrameLocation {
+            address: self.shown.as_ptr() as usize,
+            width_px: self.width as u32,
+            height_px: self.height as u32,
+        }
     }
 
     /// Colour currently drawn at `point`; black outside the surface.
@@ -431,6 +452,22 @@ mod tests {
             panel.writes.last(),
             Some(&Rectangle::new(Point::new(300, 300), Size::new(14, 10)))
         );
+    }
+
+    #[test]
+    fn shown_location_points_at_the_flushed_frame() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.fill_solid(&square(Point::zero()), Rgb565::WHITE);
+        let location = frame.shown_location();
+        assert_eq!((location.width_px, location.height_px), (466, 466));
+
+        // SAFETY: the address is the start of `shown`, which holds at least
+        // one pixel and outlives this read.
+        let first_pixel = || unsafe { (location.address as *const Rgb565).read() };
+        assert_eq!(first_pixel(), Rgb565::BLACK);
+        let _ = frame.flush(&mut panel);
+        assert_eq!(first_pixel(), Rgb565::WHITE);
     }
 
     #[test]

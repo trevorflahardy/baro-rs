@@ -17,7 +17,7 @@ use crate::app_state::AppState;
 use crate::config::{DeviceConfig, TemperatureUnit};
 use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow};
 use crate::display_profile::DisplayProfile;
-use crate::framebuffer::FrameBuffer;
+use crate::framebuffer::{FrameBuffer, FrameLocation};
 use crate::pages::factory::{PageContext, back_target};
 use crate::pages::page::{Page, PageWrapper};
 use crate::pages::wifi_status::{WifiState, WifiStatusPage};
@@ -107,6 +107,12 @@ impl<D> DisplayManager<D>
 where
     D: DrawTarget<Color = Rgb565>,
 {
+    /// Where the frame on the panel is stored, for a screenshot taken
+    /// through a debug probe.
+    pub fn frame_location(&self) -> FrameLocation {
+        self.framebuffer.shown_location()
+    }
+
     /// Create a display manager driving `display`, a panel described by
     /// `profile`, timing its frames with `clock`
     pub fn new(display: D, profile: DisplayProfile, clock: MicrosClock) -> Self {
