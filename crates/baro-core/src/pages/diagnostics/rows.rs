@@ -177,6 +177,7 @@ pub(super) fn links_rows(status: &DeviceStatus) -> Rows {
                 SdCardState::Missing => out.write_str("No card"),
                 SdCardState::Ready { size_bytes } => write_bytes(out, *size_bytes),
                 SdCardState::StorageFailed => out.write_str("Storage failed"),
+                SdCardState::NoClock => out.write_str("No clock"),
             },
         ),
         row("Wi-Fi", status.wifi, never, |out, wifi| {

@@ -52,6 +52,7 @@ impl fmt::Display for Heartbeat<'_> {
             Some(SdCardState::Ready { .. }) => f.write_str("ready"),
             Some(SdCardState::Missing) => f.write_str("missing"),
             Some(SdCardState::StorageFailed) => f.write_str("storage failed"),
+            Some(SdCardState::NoClock) => f.write_str("idle, no clock"),
             None => f.write_str(UNKNOWN_TEXT),
         }
     }

@@ -7,6 +7,7 @@
 //! is not in the past relative to when this firmware could have been built.
 
 use baro_core::app_state::{AppError, TimeSyncError};
+use baro_core::diagnostics::EARLIEST_PLAUSIBLE_UNIX_SECS;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, IpListenEndpoint};
 use embassy_time::{Duration, with_timeout};
@@ -50,9 +51,6 @@ const NTP_TRANSMIT_SECONDS_OFFSET: usize = 40;
 /// Seconds between the NTP epoch (1900) and the Unix epoch (1970).
 const NTP_UNIX_EPOCH_OFFSET_SECS: u32 = 2_208_988_800;
 
-/// 2025-01-01T00:00:00Z. No genuine reply can be earlier than this.
-const MIN_PLAUSIBLE_UNIX_TIME: u32 = 1_735_689_600;
-
 /// How long to wait for a server's reply.
 const NTP_REPLY_TIMEOUT_SECS: u64 = 5;
 
@@ -91,7 +89,7 @@ fn parse_reply(reply: &[u8], nonce: &[u8]) -> Option<u32> {
 
     let seconds: [u8; 4] = reply[NTP_TRANSMIT_SECONDS_OFFSET..][..4].try_into().ok()?;
     let unix_time = u32::from_be_bytes(seconds).wrapping_sub(NTP_UNIX_EPOCH_OFFSET_SECS);
-    if unix_time < MIN_PLAUSIBLE_UNIX_TIME {
+    if unix_time < EARLIEST_PLAUSIBLE_UNIX_SECS {
         warn!("NTP reply carries an implausible time: {}", unix_time);
         return None;
     }

@@ -17,7 +17,7 @@ use super::rows::{
     ROWS_PER_SECTION, Rows, Tone, device_rows, links_rows, performance_rows, wrap, write_clock,
 };
 use super::section::Section;
-use crate::diagnostics::{DeviceStatus, I2cDevicePresence};
+use crate::diagnostics::{DeviceStatus, EARLIEST_PLAUSIBLE_UNIX_SECS, I2cDevicePresence};
 use crate::display_profile::DisplayProfile;
 use crate::metrics::QualityLevel;
 use crate::pages::page::Page;
@@ -302,6 +302,17 @@ impl DiagnosticsPage {
     fn footer_text(&self) -> FooterText {
         let mut text = FooterText::new();
         match (self.section, self.latest.as_ref()) {
+            (Section::Sensors, Some(data))
+                if data.timestamp < u64::from(EARLIEST_PLAUSIBLE_UNIX_SECS) =>
+            {
+                // No clock: the sample's time is seconds since boot.
+                let _ = write!(
+                    text,
+                    "{} at {} s, no clock",
+                    Section::Sensors.title(),
+                    data.timestamp
+                );
+            }
             (Section::Sensors, Some(data)) => {
                 let _ = write!(text, "{} at ", Section::Sensors.title());
                 let _ = write_clock(&mut text, data.timestamp);
@@ -598,9 +609,17 @@ mod tests {
         let afternoon = 16 * SECS_PER_HOUR + 4 * 60 + 31;
         let mut page = DiagnosticsPage::new(DisplayProfile::ROUND_466);
         assert_eq!(page.footer_text().as_str(), SENSORS_WAITING);
-        let data = sample(Some(600.0), 3 * SECS_PER_DAY + afternoon);
+        let midnight = u64::from(EARLIEST_PLAUSIBLE_UNIX_SECS);
+        let data = sample(Some(600.0), midnight + 3 * SECS_PER_DAY + afternoon);
         page.on_event(&PageEvent::SensorUpdate(data));
         assert_eq!(page.footer_text().as_str(), "Sensors at 16:04:31 UTC");
+    }
+
+    #[test]
+    fn the_sensor_footer_counts_from_boot_when_the_time_is_unknown() {
+        let mut page = DiagnosticsPage::new(DisplayProfile::ROUND_466);
+        page.on_event(&PageEvent::SensorUpdate(sample(Some(600.0), 270)));
+        assert_eq!(page.footer_text().as_str(), "Sensors at 270 s, no clock");
     }
 
     #[test]
