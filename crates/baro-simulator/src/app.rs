@@ -11,7 +11,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics_simulator::SimulatorDisplay;
 use log::info;
 
-use baro_core::config::{DeviceConfig, TemperatureUnit};
+use baro_core::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
 use baro_core::diagnostics::DeviceStatus;
 use baro_core::display_profile::DisplayProfile;
 use baro_core::framebuffer::FrameBuffer;
@@ -51,6 +51,8 @@ impl fmt::Display for SimulatorError {
 pub struct Simulator {
     profile: DisplayProfile,
     temperature_unit: TemperatureUnit,
+    /// Level the brightness setting shows. The window is not dimmed.
+    brightness: BrightnessLevel,
     sensor_store: SensorDataStore,
     sensor_gen: MockSensorGenerator,
     faults: SensorFaults,
@@ -79,9 +81,11 @@ impl Simulator {
         }
 
         let temperature_unit = TemperatureUnit::Celsius;
+        let brightness = BrightnessLevel::default();
         let context = PageContext {
             profile,
             temperature_unit,
+            brightness,
             sensor_store: &sensor_store,
         };
         let page = PageWrapper::create(PageId::Home, &context);
@@ -89,6 +93,7 @@ impl Simulator {
         let mut simulator = Self {
             profile,
             temperature_unit,
+            brightness,
             sensor_store,
             sensor_gen,
             faults,
@@ -114,6 +119,7 @@ impl Simulator {
         PageContext {
             profile: self.profile,
             temperature_unit: self.temperature_unit,
+            brightness: self.brightness,
             sensor_store: &self.sensor_store,
         }
     }
@@ -173,6 +179,12 @@ impl Simulator {
                 self.deliver_state_to_page();
                 self.page.mark_dirty();
             }
+            Action::UpdateBrightness(level) => {
+                info!("Brightness -> {level:?}");
+                self.brightness = level;
+                self.deliver_state_to_page();
+                self.page.mark_dirty();
+            }
             other => info!("Unhandled action {other:?}"),
         }
     }
@@ -184,6 +196,11 @@ impl Simulator {
         self.page.on_event(&PageEvent::SensorUpdate(data));
         let status = self.device_status();
         self.page.on_event(&PageEvent::DeviceStatus(status));
+    }
+
+    /// Set the level the brightness setting shows on pages built from now on.
+    pub fn set_brightness(&mut self, level: BrightnessLevel) {
+        self.brightness = level;
     }
 
     /// Make the mock device report `message` as the panic behind its last
@@ -232,7 +249,7 @@ impl Simulator {
     }
 
     fn device_config(&self) -> DeviceConfig {
-        DeviceConfig::new(self.temperature_unit)
+        DeviceConfig::new(self.temperature_unit, self.brightness)
     }
 }
 

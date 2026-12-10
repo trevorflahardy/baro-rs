@@ -230,7 +230,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 | `DiagnosticsPage`      | `pages/diagnostics/page.rs`  | Live readings and the device's own state, in sections |
 | `TestPatternPage`      | `pages/test_pattern.rs`      | Display geometry, colour and touch check          |
 | `SettingsPage`         | `pages/settings/list.rs`     | Settings index                                    |
-| `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit                                  |
+| `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit and panel brightness             |
 | `WifiStatusPage`       | `pages/wifi_status.rs`       | Connecting / Connected / Error                    |
 
 **Home and navigation.** There is one home page on every panel, `FacePage`. On a round panel it is a honeycomb of seven equal circles that fills the glass (`face_layout.rs`): the five sensors as complications (reading, unit, short name, a 270° ring filled to the reading's place in its range and coloured by its quality), a device complication at the bottom (menu, battery) and a hub disc in the centre with the verdict for the room. On a rectangular panel the same six complications sit in two rows of three with the verdict as a chip between them. A missing sensor's complication is grey and reads `--`, and the hub then says how many sensors are missing instead of giving a verdict.
@@ -239,10 +239,21 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 - Dial: swipe or tap the left/right edge → previous/next sensor (pager dots sit in the gauge's opening); tap the middle → `TrendPage`; tap the top → home.
 - Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
 - Settings → Display, Diagnostics, Pattern; the header goes back.
+- Display: tap a half of the temperature control → that unit (`Action::UpdateTemperatureUnit`); tap the minus or plus half of the brightness control → one level dimmer or brighter (`Action::UpdateBrightness`), with a pip lit per level; the header goes back. Each half's touch target reaches up over its caption.
 - Diagnostics: tap below the header → next section (Sensors, Device, I2C bus, Storage and network, Performance, Last panic); the header goes back.
 - Test pattern: touching it moves the marker; the Exit button goes back. `pages::back_target` is the one definition of where back leads.
 
 `PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
+
+### Brightness
+
+The panel brightness is set by hand on the Display settings page; nothing changes it on its own, and the light sensor plays no part.
+
+- `config::BrightnessLevel` has five levels (`Lowest`, `Low`, `Medium`, `High`, `Full`; the default is `Full`) and lives in `DeviceConfig` next to the temperature unit. `BrightnessLevel::panel_value` maps a level to what the panel is set to, on a scale of 0 (off) to 255 (full): 32, 64, 112, 176, 255. No level turns the panel off.
+- `display_manager::PanelBrightness` (`set_panel_brightness(u8)`) is the trait a board's `Display` implements. `DisplayManager` calls it when a page returns `Action::UpdateBrightness`, and stores the level in `app_state.device_config`. A panel that refuses logs an error.
+- At boot `bin/main.rs` hands `app_state.device_config` to `DisplayManager::apply_config`, which sets the panel to the configured level. Nothing loads or saves `DeviceConfig` on the SD card, so that level, like the temperature unit, is the default after every boot.
+- `DeviceConfig` is encoded positionally (postcard). A new field goes at the end with `#[serde(deserialize_with = "or_default")]`, so a shorter saved configuration still loads.
+- The simulator shows the level on the page and does not dim its window.
 
 ### Diagnostics
 
@@ -274,7 +285,7 @@ The device is silent unless something matters; the voice is for rare character s
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
 ### Boards
-Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `I2C_DEVICES`, `Resources`, `board_resources!`, `init`). Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
+Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `I2C_DEVICES`, `Resources`, `board_resources!`, `init`). `Display` is a `DrawTarget` that also implements `baro_core::display_manager::PanelBrightness`. Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
 
 Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it. There is one board today.
 
@@ -289,4 +300,4 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data and device status, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` diagnostics, `P` the test pattern, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG. `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data and device status, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` diagnostics, `P` the test pattern, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG (the display settings twice: at full brightness and dimmed). `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.

@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(bound(deserialize = "'de: 'a"))]
@@ -47,23 +47,96 @@ impl TemperatureUnit {
     }
 }
 
+const LOWEST_PANEL_VALUE: u8 = 32;
+const LOW_PANEL_VALUE: u8 = 64;
+const MEDIUM_PANEL_VALUE: u8 = 112;
+const HIGH_PANEL_VALUE: u8 = 176;
+const FULL_PANEL_VALUE: u8 = u8::MAX;
+
+/// How bright the panel is. The user picks a level by hand; nothing changes
+/// it on its own.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum BrightnessLevel {
+    Lowest,
+    Low,
+    Medium,
+    High,
+    #[default]
+    Full,
+}
+
+impl BrightnessLevel {
+    /// Every level, dimmest first.
+    pub const ALL: [Self; 5] = [
+        Self::Lowest,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Full,
+    ];
+
+    /// What the panel is set to for this level, on a scale where 0 is off
+    /// and `u8::MAX` is full brightness. No level turns the panel off. The
+    /// steps widen towards the top because the eye tells dim levels apart
+    /// more easily than bright ones.
+    pub const fn panel_value(self) -> u8 {
+        match self {
+            Self::Lowest => LOWEST_PANEL_VALUE,
+            Self::Low => LOW_PANEL_VALUE,
+            Self::Medium => MEDIUM_PANEL_VALUE,
+            Self::High => HIGH_PANEL_VALUE,
+            Self::Full => FULL_PANEL_VALUE,
+        }
+    }
+
+    /// Position in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The next brighter level, or `None` at full brightness.
+    pub fn brighter(self) -> Option<Self> {
+        Self::ALL.get(self.index() + 1).copied()
+    }
+
+    /// The next dimmer level, or `None` at the lowest.
+    pub fn dimmer(self) -> Option<Self> {
+        Self::ALL.get(self.index().checked_sub(1)?).copied()
+    }
+}
+
+/// Reads a field that configurations saved before it existed do not have:
+/// when it cannot be read, it takes its default.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(T::deserialize(deserializer).unwrap_or_default())
+}
+
 /// Device-level configuration that persists to SD card.
 ///
 /// The encoding is positional (postcard), so a field can never simply be
-/// removed: its bytes would be read as the next field.
+/// removed: its bytes would be read as the next field. New fields go at the
+/// end and are read with [`or_default`], so shorter saved configurations
+/// still load.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DeviceConfig {
     /// One byte kept so configurations saved with an earlier layout still
     /// load. Its value is ignored.
     reserved: u8,
     pub temperature_unit: TemperatureUnit,
+    #[serde(deserialize_with = "or_default")]
+    pub brightness: BrightnessLevel,
 }
 
 impl DeviceConfig {
-    pub const fn new(temperature_unit: TemperatureUnit) -> Self {
+    pub const fn new(temperature_unit: TemperatureUnit, brightness: BrightnessLevel) -> Self {
         Self {
             reserved: 0,
             temperature_unit,
+            brightness,
         }
     }
 }
@@ -76,20 +149,64 @@ mod tests {
     /// page style (here its second option), followed by Fahrenheit.
     const SAVED_WITH_HOME_STYLE: [u8; 2] = [1, 1];
 
+    /// Dimmest panel value a level may use: a tenth of full brightness,
+    /// below which the panel is hard to read in a lit room.
+    const MIN_VISIBLE_PANEL_VALUE: u8 = u8::MAX / 10;
+
+    /// Bytes of a saved device configuration: one per field.
+    const SAVED_LENGTH_BYTES: usize = 3;
+
     #[test]
     fn configurations_saved_with_the_earlier_layout_still_load() {
         let config: DeviceConfig =
             postcard::from_bytes(&SAVED_WITH_HOME_STYLE).expect("old layout decodes");
         assert_eq!(config.temperature_unit, TemperatureUnit::Fahrenheit);
+        assert_eq!(config.brightness, BrightnessLevel::Full);
     }
 
     #[test]
-    fn a_saved_configuration_keeps_its_length() {
+    fn a_saved_configuration_starts_with_the_earlier_layout() {
         let mut buffer = [0u8; 8];
-        let written =
-            postcard::to_slice(&DeviceConfig::new(TemperatureUnit::Fahrenheit), &mut buffer)
-                .expect("fits");
-        assert_eq!(written.len(), SAVED_WITH_HOME_STYLE.len());
+        let config = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Low);
+        let written = postcard::to_slice(&config, &mut buffer).expect("fits");
+        assert_eq!(written.len(), SAVED_LENGTH_BYTES);
         assert_eq!(written[1], SAVED_WITH_HOME_STYLE[1]);
+    }
+
+    #[test]
+    fn a_saved_configuration_loads_as_it_was_saved() {
+        let mut buffer = [0u8; 8];
+        for brightness in BrightnessLevel::ALL {
+            let config = DeviceConfig::new(TemperatureUnit::Fahrenheit, brightness);
+            let written = postcard::to_slice(&config, &mut buffer).expect("fits");
+            assert_eq!(postcard::from_bytes::<DeviceConfig>(written), Ok(config));
+        }
+    }
+
+    #[test]
+    fn the_panel_is_at_full_brightness_by_default() {
+        assert_eq!(DeviceConfig::default().brightness, BrightnessLevel::Full);
+        assert_eq!(BrightnessLevel::Full.panel_value(), u8::MAX);
+    }
+
+    #[test]
+    fn every_level_is_brighter_than_the_one_before_and_none_is_off() {
+        let values = BrightnessLevel::ALL.map(BrightnessLevel::panel_value);
+        assert!(values.is_sorted_by(|dimmer, brighter| dimmer < brighter));
+        assert!(values[0] >= MIN_VISIBLE_PANEL_VALUE);
+    }
+
+    #[test]
+    fn levels_step_one_at_a_time_and_stop_at_both_ends() {
+        assert_eq!(BrightnessLevel::Lowest.dimmer(), None);
+        assert_eq!(BrightnessLevel::Full.brighter(), None);
+        assert_eq!(
+            BrightnessLevel::Medium.brighter(),
+            Some(BrightnessLevel::High)
+        );
+        assert_eq!(BrightnessLevel::Medium.dimmer(), Some(BrightnessLevel::Low));
+        for (index, level) in BrightnessLevel::ALL.iter().enumerate() {
+            assert_eq!(level.index(), index);
+        }
     }
 }
