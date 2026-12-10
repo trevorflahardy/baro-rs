@@ -40,10 +40,13 @@
 //! | 8   | Display settings                        |
 //! | 9   | Diagnostics                             |
 //! | P   | Display and touch test pattern          |
-//! | 0   | WiFi status                             |
+//! | 0   | Wi-Fi panel                             |
+//! | K   | Password keyboard (mock "Greenhouse")   |
 //! | Q   | Quit                                    |
 //!
-//! Mouse clicks are forwarded as touch events.
+//! Mouse clicks are forwarded as touch events; dragging scrolls lists. The
+//! Wi-Fi panel scans a made-up set of networks; every secured one takes the
+//! password `baro-sim-pass`, and any other password fails as wrong.
 
 mod app;
 mod bezel;
@@ -51,6 +54,7 @@ mod cli;
 mod interactive;
 mod mock;
 mod screenshots;
+mod wifi_mock;
 
 use std::process::ExitCode;
 

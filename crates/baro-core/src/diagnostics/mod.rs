@@ -20,5 +20,6 @@ pub use panic_record::{PANIC_MESSAGE_CAPACITY, PANIC_RECORD_MAGIC, PanicMessage,
 pub use reset::ResetCause;
 pub use status::{
     DEVICE_STATUS, DeviceStatus, DeviceStatusStore, EARLIEST_PLAUSIBLE_UNIX_SECS, HeapUsage,
-    I2cDevicePresence, MAX_I2C_DEVICES, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+    I2cDevicePresence, LATEST_PLAUSIBLE_UNIX_SECS, MAX_I2C_DEVICES, SdCardState, SensorCount,
+    TimeFix, TimeSource, WifiLink, is_plausible_unix_time,
 };

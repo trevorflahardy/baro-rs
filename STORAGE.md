@@ -198,10 +198,12 @@ One binary file per stored tier, in the card's root directory:
 ├── roll_5m.bin          (append-only)
 ├── roll_1h.bin          (append-only)
 ├── roll_day.bin         (append-only)
-└── lifetime.bin         (single record, overwritten)
+├── lifetime.bin         (single record, overwritten)
+└── config.bin           (settings and the saved Wi-Fi network, overwritten)
 ```
 
-Raw samples have no file. `make device-ls` lists the card of a running device
+Raw samples have no file. `config.bin` is written whether or not the time is
+known; the other files are written only once it is. `make device-ls` lists the card of a running device
 and `make device-history` prints a rollup file's records as readings.
 
 ### Why This Structure?

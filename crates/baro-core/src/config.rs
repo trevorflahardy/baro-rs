@@ -1,5 +1,10 @@
+use core::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::wifi::{Credentials, NetworkName, Passphrase};
+
+/// Everything saved in the configuration file on the card.
 #[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(bound(deserialize = "'de: 'a"))]
 pub struct Config<'a> {
@@ -7,10 +12,34 @@ pub struct Config<'a> {
     pub device: DeviceConfig,
 }
 
-#[derive(Serialize, Deserialize, Debug, Default)]
+/// The Wi-Fi network the device joins by itself; both fields are empty when
+/// none is saved. Its `Debug` leaves the password out.
+#[derive(Serialize, Deserialize, Default)]
 pub struct InternetConfig<'a> {
     pub ssid: &'a str,
     pub password: &'a str,
+}
+
+impl fmt::Debug for InternetConfig<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InternetConfig")
+            .field("ssid", &self.ssid)
+            .finish_non_exhaustive()
+    }
+}
+
+impl InternetConfig<'_> {
+    /// The saved network, or `None` when there is none or what is saved
+    /// cannot be a network.
+    fn credentials(&self) -> Option<Credentials> {
+        if self.ssid.is_empty() {
+            return None;
+        }
+        Some(Credentials {
+            name: NetworkName::from_text(self.ssid)?,
+            passphrase: Passphrase::from_text(self.password)?,
+        })
+    }
 }
 
 /// Temperature display unit
@@ -156,6 +185,34 @@ pub fn with_device_config<'b>(
     Ok(written)
 }
 
+/// The Wi-Fi network saved in the bytes of a [`Config`] file, or `None`
+/// when they hold none (or are not a configuration).
+pub fn saved_network(saved: &[u8]) -> Option<Credentials> {
+    postcard::from_bytes::<Config>(saved)
+        .ok()
+        .and_then(|config| config.internet.credentials())
+}
+
+/// The bytes of a [`Config`] file that holds `network` (none when `None`),
+/// written into `buffer`. The device configuration `saved` holds is kept;
+/// when `saved` is not a configuration it takes its defaults.
+pub fn with_network<'b>(
+    saved: &[u8],
+    network: Option<&Credentials>,
+    buffer: &'b mut [u8; CONFIG_FILE_MAX_BYTES],
+) -> Result<&'b [u8], postcard::Error> {
+    let device = saved_device_config(saved).unwrap_or_default();
+    let internet = match network {
+        Some(network) => InternetConfig {
+            ssid: network.name.as_str(),
+            password: network.passphrase.expose(),
+        },
+        None => InternetConfig::default(),
+    };
+    let written = postcard::to_slice(&Config { internet, device }, buffer)?;
+    Ok(written)
+}
+
 impl DeviceConfig {
     pub const fn new(temperature_unit: TemperatureUnit, brightness: BrightnessLevel) -> Self {
         Self {
@@ -263,6 +320,72 @@ mod tests {
         assert_eq!(loaded.internet.ssid, "network");
         assert_eq!(loaded.internet.password, "secret");
         assert_eq!(loaded.device, device);
+    }
+
+    fn longest_network() -> Credentials {
+        let name = "n".repeat(crate::wifi::NETWORK_NAME_MAX_BYTES);
+        let passphrase = "p".repeat(crate::wifi::PASSPHRASE_MAX_CHARS);
+        Credentials {
+            name: NetworkName::from_text(&name).expect("fits"),
+            passphrase: Passphrase::from_text(&passphrase).expect("fits"),
+        }
+    }
+
+    #[test]
+    fn the_longest_network_and_the_device_configuration_fit_the_file() {
+        let network = longest_network();
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Low);
+        let mut first = [0u8; CONFIG_FILE_MAX_BYTES];
+        let with_device = with_device_config(&[], device, &mut first).expect("fits");
+        let mut second = [0u8; CONFIG_FILE_MAX_BYTES];
+        let file = with_network(with_device, Some(&network), &mut second).expect("fits");
+
+        assert_eq!(saved_network(file), Some(network));
+        assert_eq!(saved_device_config(file), Some(device));
+    }
+
+    #[test]
+    fn saving_the_device_configuration_keeps_the_network() {
+        let network = longest_network();
+        let mut first = [0u8; CONFIG_FILE_MAX_BYTES];
+        let joined = with_network(&[], Some(&network), &mut first).expect("fits");
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Medium);
+        let mut second = [0u8; CONFIG_FILE_MAX_BYTES];
+        let file = with_device_config(joined, device, &mut second).expect("fits");
+
+        assert_eq!(saved_network(file), Some(network));
+        assert_eq!(saved_device_config(file), Some(device));
+    }
+
+    #[test]
+    fn forgetting_the_network_leaves_none_and_keeps_the_device_configuration() {
+        let device = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::High);
+        let mut first = [0u8; CONFIG_FILE_MAX_BYTES];
+        let with_device = with_device_config(&[], device, &mut first).expect("fits");
+        let mut second = [0u8; CONFIG_FILE_MAX_BYTES];
+        let joined = with_network(with_device, Some(&longest_network()), &mut second)
+            .expect("fits")
+            .to_vec();
+        let mut third = [0u8; CONFIG_FILE_MAX_BYTES];
+        let forgotten = with_network(&joined, None, &mut third).expect("fits");
+
+        assert_eq!(saved_network(forgotten), None);
+        assert_eq!(saved_device_config(forgotten), Some(device));
+        assert_eq!(saved_network(&[]), None);
+    }
+
+    #[test]
+    fn the_saved_password_never_shows_in_debug_output() {
+        let config = Config {
+            internet: InternetConfig {
+                ssid: "network",
+                password: "secret-words",
+            },
+            device: DeviceConfig::default(),
+        };
+        let shown = alloc::format!("{config:?}");
+        assert!(!shown.contains("secret-words"), "{shown}");
+        assert!(shown.contains("network"), "{shown}");
     }
 
     #[test]

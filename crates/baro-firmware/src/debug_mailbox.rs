@@ -7,10 +7,13 @@
 //! result for the host to read back. The word layout and the codes are in
 //! `baro_core::diagnostics::debug_command`.
 //!
+//! Touch commands are logged without their coordinates: taps on the Wi-Fi
+//! keyboard would spell out the password.
+//!
 //! Only built with the `debug-mailbox` feature, which release images leave
 //! off.
 
-use core::fmt::Write;
+use core::fmt::{self, Debug, Write};
 
 use baro_core::app_state::GlobalStateType;
 use baro_core::diagnostics::debug_command::{
@@ -70,6 +73,18 @@ static BARO_DEBUG_DATA: [AtomicU8; DATA_BYTES] = [const { AtomicU8::new(0) }; DA
 #[unsafe(no_mangle)]
 static BARO_DEBUG_DATA_INFO: [AtomicU32; DATA_INFO_WORDS] = [AtomicU32::new(0), AtomicU32::new(0)];
 
+/// A command as the log shows it: a touch without its coordinates.
+struct Logged(DebugCommand);
+
+impl Debug for Logged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            DebugCommand::Touch(_) => f.write_str("Touch"),
+            command => command.fmt(f),
+        }
+    }
+}
+
 /// The shared state the file commands reach the SD card through.
 type AppStateRef<S, D, T> = &'static GlobalStateType<'static, S, D, T>;
 
@@ -104,11 +119,15 @@ where
                 panic!("{}", REQUESTED_PANIC_MESSAGE);
             }
             Ok(command) => {
-                info!("Debug mailbox: {:?}", command);
+                info!("Debug mailbox: {:?}", Logged(command));
                 match carry_out(command, app_state).await {
                     Ok(()) => RESULT_DONE,
                     Err(rejection) => {
-                        warn!("Debug mailbox: {:?} failed: {:?}", command, rejection);
+                        warn!(
+                            "Debug mailbox: {:?} failed: {:?}",
+                            Logged(command),
+                            rejection
+                        );
                         rejection.code()
                     }
                 }

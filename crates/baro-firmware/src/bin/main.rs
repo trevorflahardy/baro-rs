@@ -18,53 +18,41 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use baro_core::audio::{Sound, request_sound};
 use baro_core::diagnostics::{
-    DEVICE_STATUS, HeapUsage, Heartbeat, MotionReading, PanicMessage, PanicText, ResetCause,
-    SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+    DEVICE_STATUS, EARLIEST_PLAUSIBLE_UNIX_SECS, HeapUsage, Heartbeat, MotionReading, PanicMessage,
+    PanicText, ResetCause, SdCardState, SensorCount, TimeSource, WifiLink,
 };
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
 };
 use baro_core::sensors::SensorType;
+use baro_core::storage::accumulator::RollupEvent;
 use baro_core::storage::{MAX_SENSORS, RawSample, manager::StorageManager, sd_card::SdCardManager};
 use baro_core::ui::core::PageId;
 use baro_core::ui::{TouchEvent, TouchPoint};
-use baro_firmware::app_state::{
-    AppRunState, AppState, GlobalStateType, ROLLUP_CHANNEL, SensorsState,
-};
-use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, Imu, SdCardSpi, Touch};
+use baro_firmware::app_state::{AppState, FirmwareState, ROLLUP_CHANNEL, SensorsState};
+use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, Imu, SdCardSpi, Touch};
 use baro_firmware::board_resources;
+use baro_firmware::clock;
 use baro_firmware::crash;
 #[cfg(feature = "debug-mailbox")]
 use baro_firmware::debug_mailbox;
 use baro_firmware::drivers::max98357a::Max98357a;
 use baro_firmware::frame_dump;
 use baro_firmware::i2c_scan;
-use baro_firmware::ntp::udp_time_sync;
 use baro_firmware::time_source::SimpleTimeSource;
+use baro_firmware::timekeeping::TimeKeeper;
 use baro_firmware::touch::TouchInput;
 use baro_firmware::voice;
-use baro_firmware::wifi_secrets;
+use baro_firmware::wifi::Radio;
 use embassy_executor::Spawner;
-use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
+use embassy_net::{Config as EmbassyNetConfig, Runner, Stack, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::system::{reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
-use esp_radio::wifi::sta::StationConfig;
-use esp_radio::wifi::{
-    AuthenticationMethodConfig, Config as WifiConfig, Interface, Password, Ssid, WifiController,
-};
+use esp_radio::wifi::{Interface, WifiController};
 use log::{debug, error, info, warn};
 use static_cell::StaticCell;
-
-// ====== Concrete Type Definitions for App State ======
-// These concrete types are required because embassy tasks cannot use generics or `impl Trait`
-
-/// Type alias for the delay implementation used throughout the app
-type DelayImpl = esp_hal::delay::Delay;
-
-/// Type alias for the concrete global state type
-type ConcreteGlobalStateType = GlobalStateType<'static, SdCardSpi, DelayImpl, SimpleTimeSource>;
 
 /// Firmware version: the workspace version in the root `Cargo.toml`. The same
 /// value is in the image's app descriptor (`esp_app_desc!`).
@@ -82,10 +70,6 @@ const INTERNAL_HEAP_BYTES: usize = 74_000;
 /// claims after boot (73 744 bytes on the ESP32-S3).
 const RECLAIMED_HEAP_BYTES: usize = 72_000;
 
-/// Timestamp of the first reading when the time is unknown: readings are
-/// then counted in seconds from boot.
-const BOOT_TIME_SECS: u32 = 0;
-
 /// Internal RAM that should stay free: room for the radio and DMA buffers,
 /// which cannot live in PSRAM. The heartbeat warns below it.
 const INTERNAL_FREE_MINIMUM_BYTES: u32 = 24 * 1024;
@@ -93,20 +77,13 @@ const INTERNAL_FREE_MINIMUM_BYTES: u32 = 24 * 1024;
 /// Sockets available to the network stack.
 const NET_SOCKET_COUNT: usize = 8;
 
-/// How often the link state is checked while waiting for it to come up.
-const LINK_POLL_INTERVAL_MS: u64 = 1000;
-
-/// Settling time after DHCP completes before the stack is used.
-const NETWORK_SETTLE_MS: u64 = 500;
-
 /// Period of the sensor read cycle; also the timestamp step per sample.
 const SENSOR_READ_INTERVAL_SECS: u32 = 10;
 
 /// Period of the battery measurement.
 const BATTERY_POLL_INTERVAL_SECS: u64 = 30;
 
-/// How often uptime, heap and link state are refreshed for the diagnostics
-/// page.
+/// How often uptime and heap are refreshed for the diagnostics page.
 const STATUS_REFRESH_INTERVAL_SECS: u64 = 5;
 
 /// How often the heartbeat line is logged. A heartbeat that stops arriving
@@ -146,13 +123,11 @@ const MAIN_LOOP_IDLE_SECS: u64 = 10;
 const PLAY_BOOT_CHIME: bool = true;
 
 /// Bring-up aid: a page to open once boot has finished, in place of the home
-/// page or the Wi-Fi error. `Some(PageId::TestPattern)` or
-/// `Some(PageId::Diagnostics)` reaches those pages on a board whose touch
-/// does not work yet or that has neither Wi-Fi nor a clock.
+/// page. `Some(PageId::TestPattern)` or `Some(PageId::Diagnostics)` reaches
+/// those pages on a board whose touch does not work yet.
 const BOOT_PAGE: Option<PageId> = None;
 
 static NET_RESOURCES: StaticCell<StackResources<NET_SOCKET_COUNT>> = StaticCell::new();
-static WIFI_CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
 
 /// Set once a panic is being handled, so a panic inside the handler resets
 /// at once instead of recursing.
@@ -183,7 +158,7 @@ fn report_panic_and_reset(info: &PanicInfo) -> ! {
 
     error!("PANIC at {}", text.as_str());
     error!("Rebooting in {} ms", PANIC_REBOOT_DELAY_MS);
-    DelayImpl::new().delay_millis(PANIC_REBOOT_DELAY_MS);
+    esp_hal::delay::Delay::new().delay_millis(PANIC_REBOOT_DELAY_MS);
     software_reset()
 }
 
@@ -224,37 +199,14 @@ macro_rules! spawn_task {
     };
 }
 
-/// Build the station configuration from the compiled-in credentials.
-fn station_config() -> Option<WifiConfig> {
-    let ssid = Ssid::try_from(wifi_secrets::WIFI_SSID).ok()?;
-    let authentication = if wifi_secrets::WIFI_PASSWORD.is_empty() {
-        AuthenticationMethodConfig::Open
-    } else {
-        AuthenticationMethodConfig::Wpa2Personal(
-            Password::try_from(wifi_secrets::WIFI_PASSWORD).ok()?,
-        )
-    };
-    Some(WifiConfig::Station(
-        StationConfig::default()
-            .with_ssid(ssid)
-            .with_authentication(authentication),
-    ))
-}
-
-/// Bring the radio up and join the configured network.
-///
-/// Returns the station interface when the connection succeeded. Every failure
-/// is logged and reported as `None`: the device then runs offline from the RTC.
-#[allow(clippy::large_stack_frames)]
-async fn setup_wifi(wifi_peripheral: esp_hal::peripherals::WIFI<'static>) -> Option<Interface> {
-    if wifi_secrets::WIFI_SSID.is_empty() {
-        info!("No WiFi network configured at build time; running offline");
-        return None;
-    }
-
+/// Start the radio in station mode, on no network yet: the Wi-Fi task joins
+/// one. `None` when the radio does not start; the device then runs offline.
+fn start_radio(
+    wifi_peripheral: esp_hal::peripherals::WIFI<'static>,
+) -> Option<(WifiController<'static>, Interface)> {
     info!("Configuring radio...");
     let controller = match WifiController::new(wifi_peripheral, Default::default()) {
-        Ok(controller) => WIFI_CONTROLLER.init(controller),
+        Ok(controller) => controller,
         Err(e) => {
             error!("WiFi init failed: {:?}", e);
             return None;
@@ -265,98 +217,33 @@ async fn setup_wifi(wifi_peripheral: esp_hal::peripherals::WIFI<'static>) -> Opt
         return None;
     };
     info!("Radio ready");
-
-    let Some(config) = station_config() else {
-        error!("WiFi SSID or password is not valid for a station configuration");
-        return None;
-    };
-
-    info!("Connecting to WiFi SSID: {}", wifi_secrets::WIFI_SSID);
-    if let Err(e) = controller.set_config(&config) {
-        error!("WiFi configuration failed: {:?}", e);
-        return None;
-    }
-    match controller.connect_async().await {
-        Ok(_) => {
-            info!("WiFi connected");
-            Some(interface)
-        }
-        Err(e) => {
-            error!("WiFi connection failed: {:?}", e);
-            None
-        }
-    }
+    Some((controller, interface))
 }
 
-/// Setup network stack and wait for configuration
-///
-/// Initializes the embassy-net stack with DHCP, spawns the network runner
-/// task, then waits for link up and DHCP configuration.
-async fn setup_network_stack(
-    interface: Interface,
-    spawner: &Spawner,
-) -> &'static embassy_net::Stack<'static> {
+/// Build the network stack on the station interface and spawn its runner.
+/// DHCP runs whenever the station is on a network.
+fn start_network_stack(interface: Interface, spawner: &Spawner) -> Stack<'static> {
     let resources = NET_RESOURCES.init(StackResources::new());
     let net_config = EmbassyNetConfig::dhcpv4(Default::default());
     // Local ports and sequence numbers must not be predictable.
     let rng = Rng::new();
     let seed = u64::from(rng.random()) << u32::BITS | u64::from(rng.random());
     let (stack, runner) = embassy_net::new(interface, net_config, resources, seed);
-
-    static STACK: StaticCell<embassy_net::Stack<'static>> = StaticCell::new();
-    let stack_ref = STACK.init(stack);
-    spawn_task!(spawner, "wifi link status", wifi_link_task(stack_ref));
-
     spawn_task!(spawner, "WiFi runner", task_wifi_runner(runner));
-
-    while !stack_ref.is_link_up() {
-        info!("Waiting for network link...");
-        Timer::after(Duration::from_millis(LINK_POLL_INTERVAL_MS)).await;
-    }
-
-    info!("Network link is up!");
-    info!("Waiting for network configuration (DHCP)...");
-    stack_ref.wait_config_up().await;
-
-    // Give the network stack a moment to stabilize
-    Timer::after(Duration::from_millis(NETWORK_SETTLE_MS)).await;
-    info!("Network fully configured and ready");
-
-    stack_ref
+    stack
 }
 
-/// Perform time synchronization via NTP
-#[allow(clippy::large_stack_frames)]
-async fn sync_time(stack: &embassy_net::Stack<'static>) -> Option<u32> {
-    info!("Performing time sync...");
-    match udp_time_sync(stack).await {
-        Ok(timestamp) => {
-            info!("Time sync successful: {}", timestamp);
-            Some(timestamp)
-        }
-        Err(e) => {
-            error!("Time sync failed: {:?}", e);
-            None
-        }
-    }
-}
-
-/// Create the application state around the SD card.
-///
-/// Runs before any time source is known, so the display has a state to
-/// reference straight away. Storage is initialized later, once time resolves.
 /// Build the shared application state.
 ///
-/// Without a card there is no storage manager, so nothing ever waits on the
-/// SD bus; sensors are still read and shown.
+/// Runs before any time source is known, so the display has a state to
+/// reference straight away; storage starts once the time is known. Without a
+/// card there is no storage manager, so nothing ever waits on the SD bus;
+/// sensors are still read and shown.
 fn setup_app_state(
-    sd_card: Option<embedded_sdmmc::SdCard<SdCardSpi, DelayImpl>>,
-) -> &'static ConcreteGlobalStateType {
-    static APP_STATE: StaticCell<ConcreteGlobalStateType> = StaticCell::new();
+    sd_card: Option<embedded_sdmmc::SdCard<SdCardSpi, esp_hal::delay::Delay>>,
+) -> &'static FirmwareState {
+    static APP_STATE: StaticCell<FirmwareState> = StaticCell::new();
     let mut app_state = AppState::new();
-    app_state.wifi_connected = false;
-    app_state.time_known = false;
-    app_state.run_state = AppRunState::Error;
     app_state.init_accumulator();
     if let Some(sd_card) = sd_card {
         let sd_card_manager = SdCardManager::new(sd_card, SimpleTimeSource::new(0));
@@ -367,69 +254,6 @@ fn setup_app_state(
     APP_STATE.init(AsyncMutex::new(app_state))
 }
 
-/// Work out the current Unix time.
-///
-///   * WiFi up  -> NTP-sync, and persist the result to the DS3231 RTC.
-///   * No WiFi  -> fall back to the time the RTC kept across power cycles.
-///
-/// The RTC sits on the shared I2C bus next to the sensors.
-#[allow(clippy::large_stack_frames)]
-async fn resolve_time(
-    i2c_bus: &'static I2cBus,
-    interface: Option<Interface>,
-    spawner: &Spawner,
-) -> Option<(u32, TimeSource)> {
-    let mut time: Option<(u32, TimeSource)> = None;
-
-    #[cfg(feature = "rtc-ds3231")]
-    let mut rtc = {
-        use baro_core::async_i2c_bus::AsyncI2cDevice;
-        use baro_core::sensors::Ds3231Rtc;
-        match Ds3231Rtc::new(AsyncI2cDevice::new(i2c_bus)).await {
-            Ok(rtc) => Some(rtc),
-            Err(e) => {
-                error!("DS3231 RTC init failed: {:?}", e);
-                None
-            }
-        }
-    };
-    #[cfg(not(feature = "rtc-ds3231"))]
-    let _ = i2c_bus;
-
-    // Whatever the RTC kept across the last power cycle is our default time.
-    #[cfg(feature = "rtc-ds3231")]
-    if let Some(rtc) = rtc.as_mut() {
-        match rtc.read_unix().await {
-            Ok(Some(t)) => {
-                info!("RTC holds a valid time: {}", t);
-                time = Some((t, TimeSource::Rtc));
-            }
-            Ok(None) => info!("RTC has no valid time yet (never synced)"),
-            Err(e) => error!("Failed to read RTC: {:?}", e),
-        }
-    }
-
-    // When WiFi is up, NTP is authoritative: sync and write it back to the RTC.
-    if let Some(interface) = interface {
-        let stack_ref = setup_network_stack(interface, spawner).await;
-        if let Some(ntp_time) = sync_time(stack_ref).await {
-            time = Some((ntp_time, TimeSource::Ntp));
-            #[cfg(feature = "rtc-ds3231")]
-            if let Some(rtc) = rtc.as_mut() {
-                match rtc.set_unix(ntp_time).await {
-                    Ok(()) => info!("RTC updated from NTP: {}", ntp_time),
-                    Err(e) => error!("Failed to set RTC from NTP: {:?}", e),
-                }
-            }
-        }
-    }
-
-    time
-}
-
-/// The network stack, once there is a Wi-Fi interface.
-type NetStack = &'static embassy_net::Stack<'static>;
-
 /// Microseconds since boot; the clock frames are timed with.
 fn uptime_micros() -> u64 {
     Instant::now().as_micros()
@@ -438,21 +262,6 @@ fn uptime_micros() -> u64 {
 /// Seconds since boot.
 fn uptime_secs() -> u64 {
     Instant::now().as_secs()
-}
-
-/// State of the Wi-Fi link as the network stack sees it.
-fn wifi_link(stack: Option<NetStack>) -> WifiLink {
-    if wifi_secrets::WIFI_SSID.is_empty() {
-        return WifiLink::NotConfigured;
-    }
-    match stack {
-        Some(stack) if stack.is_link_up() => WifiLink::Connected {
-            ipv4: stack
-                .config_v4()
-                .map(|config| config.address.address().octets()),
-        },
-        _ => WifiLink::Offline,
-    }
 }
 
 /// Heap occupancy, saturating at the largest value the status can hold.
@@ -513,14 +322,9 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timer_group.timer0, peripherals.FROM_CPU_INTR0);
     info!("Core system initialized");
 
-    // === Concurrent Initialization: WiFi + Board ===
-    // Run WiFi setup and board bring-up in parallel to speed up boot.
-    info!("Starting concurrent WiFi and board initialization...");
+    let radio = start_radio(peripherals.WIFI);
     let resources = board_resources!(peripherals);
-    let (interface, board_result) =
-        embassy_futures::join::join(setup_wifi(peripherals.WIFI), board::init(resources)).await;
-
-    let board = match board_result {
+    let board = match board::init(resources).await {
         Ok(board) => board,
         Err(e) => {
             // Nothing can be shown without the buses or the display.
@@ -530,12 +334,11 @@ async fn main(spawner: Spawner) -> ! {
             }
         }
     };
-    info!("=== Concurrent initialization complete ===\n");
+    info!("=== Board initialized ===\n");
 
     // Before any task shares the bus, so the log shows the wiring as it is.
     let i2c_devices = i2c_scan::log_bus_scan(board.i2c_bus).await;
 
-    let wifi_connected = interface.is_some();
     let sd_card_present = board.sd_card_size_bytes > 0;
     let sd_card = if sd_card_present {
         SdCardState::Ready {
@@ -548,16 +351,16 @@ async fn main(spawner: Spawner) -> ! {
         status.i2c_devices = i2c_devices;
         status.sd_card = Some(sd_card);
     });
-    DEVICE_STATUS.update(|status| status.wifi = Some(wifi_link(None)));
+    DEVICE_STATUS.update(|status| status.wifi = Some(WifiLink::NotConfigured));
     spawn_task!(spawner, "status", status_task());
 
-    // === Application State Setup (does NOT require WiFi) ===
-    // WiFi status and time are filled in once connectivity is resolved.
+    // === Application State Setup ===
+    // Storage starts once the time is known, at once from the RTC or later
+    // from NTP.
     let app_state_ref = setup_app_state(sd_card_present.then_some(board.sd_card));
 
-    // === Spawn Display + Touch IMMEDIATELY ===
-    // The display starts on WifiStatus(Connecting) so the user sees
-    // feedback right away, regardless of WiFi outcome.
+    // === Display + Touch ===
+    // The display starts on the home page and never waits for the network.
     spawn_task!(spawner, "touch polling", touch_polling_task(board.touch));
 
     let mut display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
@@ -568,7 +371,7 @@ async fn main(spawner: Spawner) -> ! {
         "display manager",
         display_manager_task(display_manager, app_state_ref)
     );
-    info!("Display now showing WiFi connecting page");
+    info!("Display now showing the home page");
     #[cfg(feature = "debug-mailbox")]
     spawn_task!(spawner, "debug mailbox", debug_mailbox_task(app_state_ref));
 
@@ -590,68 +393,50 @@ async fn main(spawner: Spawner) -> ! {
         None => info!("No speaker on this board; sound requests are ignored"),
     }
 
-    // === Resolve a usable time source ===
-    let display_sender = get_display_sender();
-    let resolved = resolve_time(board.i2c_bus, interface, &spawner).await;
-    let time = resolved.map(|(unix_secs, _)| unix_secs);
-    let time_fix = resolved.map(|(unix_secs, source)| TimeFix {
-        source,
-        unix_secs,
-        uptime_secs: uptime_secs(),
-    });
-    DEVICE_STATUS.update(|status| status.time = time_fix);
-
-    // Readings are always taken and shown. Without a time they are counted
-    // from boot and not stored: a reading written under a made-up time could
-    // never be placed.
-    let time_known = time.is_some();
-    {
-        let mut state = app_state_ref.lock().await;
-        state.wifi_connected = wifi_connected;
-        state.time_known = time_known;
-        state.run_state = AppRunState::WifiConnected;
-
-        if let Some(t) = time
-            && let Some(storage) = state.storage_manager_mut()
-        {
-            match storage.init(t).await {
-                Ok(_) => info!("Storage initialized with time: {}", t),
-                Err(e) => {
-                    error!("Storage init failed: {:?}", e);
-                    if sd_card_present {
-                        DEVICE_STATUS.update(|status| {
-                            status.sd_card = Some(SdCardState::StorageFailed);
-                        });
-                    }
-                }
-            }
+    // === Time and network ===
+    let time_keeper = TimeKeeper::new(app_state_ref, board.i2c_bus, board.sd_card_size_bytes);
+    match time_keeper.read_rtc().await {
+        Some(unix_secs) => time_keeper.adopt(unix_secs, TimeSource::Rtc).await,
+        None if sd_card_present => {
+            // Readings are always taken and shown. Without a time they are
+            // counted from boot and not stored: a reading written under a
+            // made-up time could never be placed.
+            warn!("No valid RTC time -- readings are shown but not stored until NTP answers");
+            DEVICE_STATUS.update(|status| status.sd_card = Some(SdCardState::NoClock));
         }
+        None => {}
     }
-
     if !sd_card_present {
         warn!("SD card unavailable -- readings are shown but not stored");
-    } else if !time_known {
-        warn!("No Wi-Fi time and no valid RTC time -- readings are shown but not stored");
-        DEVICE_STATUS.update(|status| status.sd_card = Some(SdCardState::NoClock));
+    }
+    spawn_task!(spawner, "time keeping", time_task(time_keeper));
+
+    match radio {
+        Some((controller, interface)) => {
+            let stack = start_network_stack(interface, &spawner);
+            let radio = Radio::new(controller, stack, app_state_ref);
+            spawn_task!(spawner, "WiFi", wifi_task(radio));
+        }
+        None => warn!("No radio -- running offline"),
     }
 
-    display_sender
-        .send(DisplayRequest::NavigateToPage(
-            BOOT_PAGE.unwrap_or(PageId::Home),
-        ))
-        .await;
+    if let Some(page) = BOOT_PAGE {
+        get_display_sender()
+            .send(DisplayRequest::NavigateToPage(page))
+            .await;
+    }
 
     info!("Starting sensor and storage tasks...");
     let sensors = SensorsState::new(board.i2c_bus);
     spawn_task!(
         spawner,
         "sensor reading",
-        background_sensor_reading_task(sensors, app_state_ref, time.unwrap_or(BOOT_TIME_SECS))
+        background_sensor_reading_task(sensors, app_state_ref)
     );
     spawn_task!(
         spawner,
         "storage event processing",
-        storage_event_processing_task(app_state_ref, time_known)
+        storage_event_processing_task(app_state_ref)
     );
     info!("Sensor and storage tasks started");
 
@@ -671,30 +456,27 @@ async fn task_wifi_runner(mut runner: Runner<'static, Interface>) {
 
 /// Background task for reading sensors and publishing rollup events
 ///
-/// Reads all sensors on a fixed period, stamps the sample and hands it to the
-/// accumulator via the app state.
+/// Reads all sensors on a fixed period, stamps the sample from the clock (in
+/// seconds from boot while it is not set) and hands it to the accumulator
+/// via the app state.
 #[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
 async fn background_sensor_reading_task(
     mut sensors: SensorsState,
-    app_state: &'static ConcreteGlobalStateType,
-    initial_unix_time: u32,
+    app_state: &'static FirmwareState,
 ) {
-    info!(
-        "Sensor reading task started with initial time: {}",
-        initial_unix_time
-    );
+    info!("Sensor reading task started");
 
-    let started = Instant::now();
     let interval = Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS));
-    let mut next_start = started + interval;
+    let mut next_start = Instant::now() + interval;
+    let mut clock_was_set = clock::unix_now().is_some();
 
     loop {
         let values = sensors.read_all().await;
         // From the clock, not a count of cycles: a cycle lasts as long as
         // the slowest sensor takes, which can be more than the interval.
-        let elapsed_secs = u32::try_from(started.elapsed().as_secs()).unwrap_or(u32::MAX);
-        let timestamp = initial_unix_time.wrapping_add(elapsed_secs);
+        let unix_now = clock::unix_now();
+        let timestamp = unix_now.unwrap_or_else(clock::uptime_secs);
         debug!(
             "Sensor readings at {} (unix time): {:?}",
             timestamp,
@@ -706,9 +488,15 @@ async fn background_sensor_reading_task(
         {
             let mut state = app_state.lock().await;
             if let Some(accumulator) = state.accumulator_mut() {
+                // Windows begun under seconds from boot cannot be continued
+                // in Unix time.
+                if unix_now.is_some() && !clock_was_set {
+                    accumulator.discard_partial_windows();
+                }
                 accumulator.add_sample(timestamp, &values).await;
             }
         }
+        clock_was_set = unix_now.is_some();
 
         // A cycle that overran starts the next one at once and owes nothing:
         // missed starts are dropped, never made up by reading back to back.
@@ -746,23 +534,23 @@ async fn status_task() {
     }
 }
 
-/// Keep the Wi-Fi link state current from the moment the network stack
-/// exists, so a join or DHCP that never finishes is visible.
+/// Owns the radio: joins the saved network and carries out the pages'
+/// Wi-Fi requests.
+#[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
-async fn wifi_link_task(stack: NetStack) {
-    loop {
-        let wifi = wifi_link(Some(stack));
-        DEVICE_STATUS.update(|status| status.wifi = Some(wifi));
-        Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;
-    }
+async fn wifi_task(radio: Radio) {
+    radio.run().await
+}
+
+/// Takes up the time NTP gives after a join.
+#[embassy_executor::task]
+async fn time_task(time_keeper: TimeKeeper) {
+    time_keeper.run().await
 }
 
 #[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
-async fn storage_event_processing_task(
-    app_state: &'static ConcreteGlobalStateType,
-    store_readings: bool,
-) {
+async fn storage_event_processing_task(app_state: &'static FirmwareState) {
     info!("Storage event processing task started");
 
     let mut subscriber = match ROLLUP_CHANNEL.subscriber() {
@@ -778,9 +566,11 @@ async fn storage_event_processing_task(
         let event = subscriber.next_message_pure().await;
         debug!("Storage task: Received rollup event");
 
-        if store_readings {
+        {
             let mut state = app_state.lock().await;
-            if let Some(storage) = state.storage_manager_mut()
+            if state.time_known
+                && is_dated(&event)
+                && let Some(storage) = state.storage_manager_mut()
                 && let Err(e) = storage.process_event(event).await
             {
                 error!("Storage write failed: {:?}", e);
@@ -790,6 +580,18 @@ async fn storage_event_processing_task(
         // Forward to display
         let _ = display_sender.try_send(DisplayRequest::UpdateData(Box::new(event)));
     }
+}
+
+/// Whether `event` carries a Unix time rather than seconds from boot. An
+/// event made just before the clock was set is not stored.
+fn is_dated(event: &RollupEvent) -> bool {
+    let timestamp = match event {
+        RollupEvent::RawSample(sample) => sample.timestamp,
+        RollupEvent::Rollup5m(rollup)
+        | RollupEvent::Rollup1h(rollup)
+        | RollupEvent::RollupDaily(rollup) => rollup.start_ts,
+    };
+    timestamp >= EARLIEST_PLAUSIBLE_UNIX_SECS
 }
 
 /// Periodically measure the battery and tell the display.
@@ -862,7 +664,8 @@ async fn motion_task(mut imu: Imu) {
 ///
 /// Turns the controller's "finger is at (x, y)" reports into Press / Drag /
 /// Release events: the first contact is a press, further contacts are drags,
-/// and the lift releases at the last known position.
+/// and the lift releases at the last known position. A press or a release
+/// waits for room in the display channel; a drag is dropped when it is full.
 #[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
 async fn touch_polling_task(mut touch: Touch) {
@@ -901,12 +704,16 @@ async fn touch_polling_task(mut touch: Touch) {
 
                 if !ignoring_touch {
                     last_point = point;
-                    let event = if first_contact {
-                        TouchEvent::Press(point)
+                    if first_contact {
+                        // A key acts on its press: wait for room rather than
+                        // lose one.
+                        display_sender
+                            .send(DisplayRequest::HandleTouch(TouchEvent::Press(point)))
+                            .await;
                     } else {
-                        TouchEvent::Drag(point)
-                    };
-                    let _ = display_sender.try_send(DisplayRequest::HandleTouch(event));
+                        let event = TouchEvent::Drag(point);
+                        let _ = display_sender.try_send(DisplayRequest::HandleTouch(event));
+                    }
                 }
             }
             Ok(None) if was_touching => {
@@ -915,8 +722,9 @@ async fn touch_polling_task(mut touch: Touch) {
                 was_touching = false;
                 last_release = Some(Instant::now());
                 if !ignoring_touch {
-                    let _ = display_sender
-                        .try_send(DisplayRequest::HandleTouch(TouchEvent::Release(last_point)));
+                    display_sender
+                        .send(DisplayRequest::HandleTouch(TouchEvent::Release(last_point)))
+                        .await;
                 }
                 ignoring_touch = false;
             }
@@ -937,7 +745,7 @@ async fn audio_task(speaker: Max98357a) {
 /// Carries out the commands a host writes through the debug probe.
 #[cfg(feature = "debug-mailbox")]
 #[embassy_executor::task]
-async fn debug_mailbox_task(app_state: &'static ConcreteGlobalStateType) {
+async fn debug_mailbox_task(app_state: &'static FirmwareState) {
     debug_mailbox::run(DISPLAY_PROFILE, app_state).await
 }
 
@@ -945,7 +753,7 @@ async fn debug_mailbox_task(app_state: &'static ConcreteGlobalStateType) {
 #[embassy_executor::task]
 async fn display_manager_task(
     mut display_manager: DisplayManager<board::Display>,
-    app_state: &'static ConcreteGlobalStateType,
+    app_state: &'static FirmwareState,
 ) {
     let receiver = get_display_receiver();
     display_manager.run(receiver, app_state).await;

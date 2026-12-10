@@ -5,12 +5,13 @@
 //! and to know where "back" goes. Keeping both here means navigation is
 //! written once and tested on the host.
 //!
-//! The page set is fixed: the face, a dial and a trend per sensor, settings
-//! with its sub-pages, and the Wi-Fi notice.
+//! The page set is fixed: the face, a dial and a trend per sensor, and
+//! settings with its panels.
 //!
 //! ```text
 //! Home (face) -> Dial(sensor) -> Trend(sensor)
-//!             -> Settings     -> DisplaySettings | Diagnostics | TestPattern
+//!             -> Settings     -> Wifi -> WifiPassword(network)
+//!                             -> DisplaySettings | Diagnostics | TestPattern
 //! ```
 
 extern crate alloc;
@@ -24,7 +25,7 @@ use crate::pages::page::PageWrapper;
 use crate::pages::settings::{DisplaySettingsPage, SettingsPage};
 use crate::pages::test_pattern::TestPatternPage;
 use crate::pages::trend::TrendPage;
-use crate::pages::wifi_status::{WifiState, WifiStatusPage};
+use crate::pages::wifi::{PasswordPage, WifiPage};
 use crate::sensor_store::SensorDataStore;
 use crate::sensors::SensorType;
 use crate::storage::TimeWindow;
@@ -56,8 +57,11 @@ pub const fn default_trend_window(sensor: SensorType) -> TimeWindow {
 pub const fn back_target(current: PageId) -> PageId {
     match current {
         PageId::Trend(sensor) => PageId::Dial(sensor),
-        PageId::DisplaySettings | PageId::Diagnostics | PageId::TestPattern => PageId::Settings,
-        PageId::Home | PageId::Dial(_) | PageId::Settings | PageId::WifiStatus => PageId::Home,
+        PageId::WifiPassword(_) => PageId::Wifi,
+        PageId::Wifi | PageId::DisplaySettings | PageId::Diagnostics | PageId::TestPattern => {
+            PageId::Settings
+        }
+        PageId::Home | PageId::Dial(_) | PageId::Settings => PageId::Home,
     }
 }
 
@@ -93,10 +97,10 @@ impl PageWrapper {
             PageId::TestPattern => {
                 Self::TestPattern(Box::new(TestPatternPage::new(context.profile)))
             }
-            PageId::WifiStatus => Self::WifiStatus(Box::new(WifiStatusPage::new(
-                context.profile,
-                WifiState::Error,
-            ))),
+            PageId::Wifi => Self::Wifi(Box::new(WifiPage::new(context.profile))),
+            PageId::WifiPassword(network) => {
+                Self::WifiPassword(Box::new(PasswordPage::new(context.profile, network)))
+            }
         }
     }
 
@@ -111,6 +115,7 @@ mod tests {
     use super::*;
     use crate::pages::page::Page;
     use crate::ui::core::{Action, TouchEvent, TouchPoint};
+    use crate::wifi::NetworkName;
 
     const PROFILES: [DisplayProfile; 3] = [
         DisplayProfile::ROUND_466,
@@ -137,7 +142,8 @@ mod tests {
             PageId::DisplaySettings,
             PageId::Diagnostics,
             PageId::TestPattern,
-            PageId::WifiStatus,
+            PageId::Wifi,
+            PageId::WifiPassword(NetworkName::truncated("Attic")),
         ]
         .into_iter()
         .chain(per_sensor)

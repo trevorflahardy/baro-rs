@@ -2,7 +2,8 @@
 //!
 //! Mirrors what the firmware's `DisplayManager` does around a page: build it
 //! through [`PageWrapper::create`], load trend history, hand it the current
-//! configuration, battery state and device status, and react to the actions it returns.
+//! configuration, battery state, device status and Wi-Fi state, and react to
+//! the actions it returns, including the ones a page asks for by itself.
 
 use std::fmt;
 
@@ -21,9 +22,11 @@ use baro_core::sensor_store::SensorDataStore;
 use baro_core::sensors::SensorType;
 use baro_core::storage::TimeWindow;
 use baro_core::ui::{Action, PageEvent, PageId};
+use baro_core::wifi::{WifiCommand, WifiState};
 
 use crate::bezel::apply_bezel_mask;
 use crate::mock::{MockSensorGenerator, SensorFaults, mock_battery, mock_device_status};
+use crate::wifi_mock::MockWifi;
 
 /// Readings pushed into the sensor store at start-up, so pages open on
 /// settled values.
@@ -31,6 +34,9 @@ const WARM_UP_SAMPLE_COUNT: u32 = 60;
 
 /// Simulated seconds between warm-up readings.
 const WARM_UP_STEP_SECS: u64 = 10;
+
+/// Most actions a page may ask for by itself in a row, as on the device.
+const PAGE_ACTIONS_PER_STEP: usize = 4;
 
 /// Errors that stop the simulator.
 #[derive(Debug)]
@@ -61,6 +67,7 @@ pub struct Simulator {
     /// Panic message the mock device reports from its last boot.
     last_panic: Option<&'static str>,
     battery: Option<BatteryStatus>,
+    wifi: MockWifi,
     page: PageWrapper,
     /// Pages draw here, as on the device, and the result is copied out.
     framebuffer: FrameBuffer,
@@ -100,6 +107,7 @@ impl Simulator {
             boot_epoch_secs: start_epoch_secs,
             last_panic: None,
             battery: mock_battery(),
+            wifi: MockWifi::new(),
             page,
             framebuffer: FrameBuffer::new(&profile),
         };
@@ -159,6 +167,30 @@ impl Simulator {
     pub fn navigate(&mut self, page_id: PageId) {
         info!("Navigating to {page_id:?}");
         self.page = self.build_page(page_id);
+        self.take_page_actions();
+    }
+
+    /// Put the mock radio in `state`, for a screenshot.
+    pub fn set_wifi_state(&mut self, state: WifiState) {
+        self.wifi.set_state(state);
+    }
+
+    /// Take the actions the page on screen asks for by itself.
+    pub fn take_page_actions(&mut self) {
+        for _ in 0..PAGE_ACTIONS_PER_STEP {
+            let Some(action) = self.page.take_action() else {
+                return;
+            };
+            self.handle_action(action);
+        }
+    }
+
+    /// Hand the mock radio `command` and the page the state it leaves.
+    fn command_wifi(&mut self, command: WifiCommand) {
+        self.wifi.handle(command);
+        let state = Box::new(self.wifi.state().clone());
+        self.page.on_event(&PageEvent::Wifi(state));
+        self.take_page_actions();
     }
 
     /// React to an action returned by the active page.
@@ -185,6 +217,12 @@ impl Simulator {
                 self.deliver_state_to_page();
                 self.page.mark_dirty();
             }
+            Action::ScanNetworks => self.command_wifi(WifiCommand::Scan),
+            Action::JoinNetwork(credentials) => {
+                info!("Joining {}", credentials.name.as_str());
+                self.command_wifi(WifiCommand::Join(credentials));
+            }
+            Action::ForgetNetwork => self.command_wifi(WifiCommand::Forget),
             other => info!("Unhandled action {other:?}"),
         }
     }
@@ -236,6 +274,8 @@ impl Simulator {
         let config = self.device_config();
         let status = self.device_status();
         deliver_state(&mut self.page, config, self.battery, status);
+        let wifi = Box::new(self.wifi.state().clone());
+        self.page.on_event(&PageEvent::Wifi(wifi));
     }
 
     /// Give a page built outside [`Self::build_page`] the current state.
@@ -246,6 +286,7 @@ impl Simulator {
             self.battery,
             self.device_status(),
         );
+        page.on_event(&PageEvent::Wifi(Box::new(self.wifi.state().clone())));
     }
 
     fn device_config(&self) -> DeviceConfig {

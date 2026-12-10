@@ -1,176 +1,120 @@
-//! Settings index: one large button per settings area.
+//! Settings index: a scrolling list of rows, each opening a panel.
 //!
-//! The glass has room for two rows of full touch-target height under the
-//! header. The first row is one button; the second is split in two, the
-//! left part a little wider for the longer label.
+//! The list is longer than the round glass is tall, so it scrolls: drag it
+//! up or down, tap a row to open its panel. A new panel is one more entry in
+//! [`ENTRIES`].
 
-use embedded_graphics::prelude::*;
+extern crate alloc;
+use alloc::string::String;
+
 use embedded_graphics::primitives::Rectangle;
 
 use crate::display_profile::DisplayProfile;
 use crate::pages::page::Page;
 use crate::ui::core::{Action, PageEvent, PageId, TouchEvent};
-use crate::ui::gfx::{CENTERED, Canvas, LEFT_MIDDLE, fill_rounded_rect};
-use crate::ui::kit::{Look, draw_forward_chevron, draw_header};
-use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND, LIGHT_GRAY, WHITE};
+use crate::ui::gfx::{Canvas, Clip};
+use crate::ui::kit::{Look, draw_header};
+use crate::ui::list::{
+    ListGesture, ROW_SIDE_MARGIN_REF_PX, RowText, ScrollList, Trailing, draw_row,
+    draw_scroll_indicator,
+};
+use crate::ui::styling::{COLOR_BACKGROUND, COLOR_FOREGROUND};
+use crate::wifi::{LinkState, WifiState};
 
 const PAGE_TITLE: &str = "Settings";
 
-/// Row height at the reference panel: a 9 mm touch target.
-const ROW_HEIGHT_REF_PX: u32 = 116;
-const ROW_GAP_REF_PX: u32 = 12;
-/// Clear space between a row and the edge of the glass.
-const ROW_SIDE_MARGIN_REF_PX: u32 = 14;
-/// Distance from a row's edge to its text and to its chevron.
-const ROW_INSET_REF_PX: u32 = 40;
-/// Vertical distance between the centres of a row's title and subtitle.
-const ROW_LINE_PITCH_REF_PX: u32 = 36;
-const CHEVRON_SIZE_REF_PX: u32 = 22;
-
-/// Share of a split row its left button takes.
-const LEFT_SHARE_PERCENT: u32 = 56;
-const PERCENT: u32 = 100;
-
-/// Rows of buttons under the header.
-const ROW_COUNT: usize = 2;
-
-/// Which part of its row a button fills.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Span {
-    Full,
-    Left,
-    Right,
-}
-
-struct SettingsCategory {
+/// One row of the index.
+struct Entry {
     label: &'static str,
-    /// Second line of a full-width button.
-    subtitle: &'static str,
+    /// Second line, when the row does not describe itself.
+    subtitle: Option<&'static str>,
     target: PageId,
-    row: usize,
-    span: Span,
 }
 
-const CATEGORIES: &[SettingsCategory] = &[
-    SettingsCategory {
+const ENTRIES: &[Entry] = &[
+    Entry {
+        label: "Wi-Fi",
+        // Replaced by the state of the link once the radio reports it.
+        subtitle: Some("Not connected"),
+        target: PageId::Wifi,
+    },
+    Entry {
         label: "Display",
-        subtitle: "Temperature unit",
+        subtitle: Some("Units and brightness"),
         target: PageId::DisplaySettings,
-        row: 0,
-        span: Span::Full,
     },
-    SettingsCategory {
+    Entry {
         label: "Diagnostics",
-        subtitle: "",
+        subtitle: Some("Sensors and device"),
         target: PageId::Diagnostics,
-        row: 1,
-        span: Span::Left,
     },
-    SettingsCategory {
+    Entry {
         label: "Pattern",
-        subtitle: "",
+        subtitle: Some("Screen and touch"),
         target: PageId::TestPattern,
-        row: 1,
-        span: Span::Right,
     },
 ];
 
-/// Index of the settings areas.
+/// Index of the settings panels.
 pub struct SettingsPage {
     look: Look,
+    list: ScrollList,
+    /// What the Wi-Fi row says under its label.
+    wifi_summary: Option<String>,
     dirty: bool,
 }
 
 impl SettingsPage {
     pub fn new(profile: DisplayProfile) -> Self {
+        let look = Look::new(profile);
         Self {
-            look: Look::new(profile),
+            look,
+            list: ScrollList::below_header(&look, ENTRIES.len()),
+            wifi_summary: None,
             dirty: true,
         }
     }
 
-    pub fn init(&mut self) {
-        self.dirty = true;
+    /// The list of rows, for a caller that scrolls it.
+    pub fn list(&self) -> &ScrollList {
+        &self.list
     }
 
-    /// Screen area of row `row`: as wide as the glass allows at its height.
-    /// Every row is as wide as the narrowest one, so the list reads as one
-    /// column.
-    fn row_bounds(&self, row: usize) -> Rectangle {
-        let height = self.look.px(ROW_HEIGHT_REF_PX);
-        let pitch = height + self.look.px(ROW_GAP_REF_PX);
+    fn subtitle(&self, entry: &'static Entry) -> Option<&str> {
+        match (entry.target, &self.wifi_summary) {
+            (PageId::Wifi, Some(summary)) => Some(summary.as_str()),
+            _ => entry.subtitle,
+        }
+    }
+
+    fn draw_rows<C: Canvas>(&self, canvas: &mut C) {
         let margin = self.look.px(ROW_SIDE_MARGIN_REF_PX);
-        let top_of = |row: usize| self.look.content_top() + (row as u32 * pitch) as i32;
-        let width = (0..ROW_COUNT)
-            .map(|row| {
-                self.look
-                    .profile
-                    .safe_band(top_of(row), height, margin)
-                    .size
-                    .width
-            })
-            .min()
-            .unwrap_or(0);
-        let left = self.look.profile.center().x - width as i32 / 2;
-        Rectangle::new(Point::new(left, top_of(row)), Size::new(width, height))
-    }
-
-    /// Screen area of a category's button.
-    fn button_bounds(&self, category: &SettingsCategory) -> Rectangle {
-        let row = self.row_bounds(category.row);
-        let shared = row.size.width.saturating_sub(self.look.px(ROW_GAP_REF_PX));
-        let left_width = shared * LEFT_SHARE_PERCENT / PERCENT;
-        let right_width = shared - left_width;
-        match category.span {
-            Span::Full => row,
-            Span::Left => Rectangle::new(row.top_left, Size::new(left_width, row.size.height)),
-            Span::Right => {
-                let left = row.top_left.x + (row.size.width - right_width) as i32;
-                Rectangle::new(
-                    Point::new(left, row.top_left.y),
-                    Size::new(right_width, row.size.height),
-                )
-            }
+        let mut clipped = Clip::new(canvas, self.list.viewport());
+        for index in self.list.visible_rows() {
+            let Some(entry) = ENTRIES.get(index) else {
+                continue;
+            };
+            let bounds = self.list.row_bounds(index, &self.look.profile, margin);
+            let text = RowText::new(entry.label, self.subtitle(entry));
+            draw_row(
+                &mut clipped,
+                &self.look,
+                bounds,
+                COLOR_FOREGROUND,
+                &text,
+                Trailing::Chevron,
+            );
         }
     }
+}
 
-    fn draw_button<D: Canvas>(&self, display: &mut D, category: &SettingsCategory) {
-        let bounds = self.button_bounds(category);
-        fill_rounded_rect(display, bounds, bounds.size.height / 2, COLOR_FOREGROUND);
-        if category.span != Span::Full {
-            let font = self.look.type_scale.body;
-            font.draw(display, category.label, bounds.center(), CENTERED, WHITE);
-            return;
-        }
-
-        let inset = self.look.px(ROW_INSET_REF_PX) as i32;
-        let half_pitch = self.look.px(ROW_LINE_PITCH_REF_PX) as i32 / 2;
-        let center = bounds.center();
-        let text_x = bounds.top_left.x + inset;
-        let type_scale = self.look.type_scale;
-        type_scale.body.draw(
-            display,
-            category.label,
-            Point::new(text_x, center.y - half_pitch),
-            LEFT_MIDDLE,
-            WHITE,
-        );
-        type_scale.caption.draw(
-            display,
-            category.subtitle,
-            Point::new(text_x, center.y + half_pitch),
-            LEFT_MIDDLE,
-            LIGHT_GRAY,
-        );
-
-        let chevron_x = bounds.top_left.x + bounds.size.width as i32 - inset;
-        draw_forward_chevron(
-            display,
-            &self.look,
-            Point::new(chevron_x, center.y),
-            self.look.px(CHEVRON_SIZE_REF_PX),
-            LIGHT_GRAY,
-        );
+/// One line on the state of the Wi-Fi link.
+fn wifi_summary(state: &WifiState) -> String {
+    match &state.link {
+        LinkState::Connected { name, .. } => String::from(name.as_str()),
+        LinkState::Joining(name) => alloc::format!("Joining {}", name.as_str()),
+        LinkState::Failed { reason, .. } => String::from(reason.label()),
+        LinkState::Idle => String::from("Not connected"),
     }
 }
 
@@ -188,31 +132,43 @@ impl Page for SettingsPage {
     }
 
     fn handle_touch(&mut self, event: TouchEvent) -> Option<Action> {
-        let TouchEvent::Press(point) = event else {
-            return None;
-        };
-        let point = point.to_point();
-        if self.look.header_zone().contains(point) {
+        if let TouchEvent::Press(point) = event
+            && self.look.header_zone().contains(point.to_point())
+        {
             return Some(Action::GoBack);
         }
-        CATEGORIES
-            .iter()
-            .find(|category| self.button_bounds(category).contains(point))
-            .map(|category| Action::NavigateToPage(category.target))
+        match self.list.handle_touch(event) {
+            ListGesture::None => None,
+            ListGesture::Scrolled => {
+                self.dirty = true;
+                None
+            }
+            ListGesture::Tapped(index) => ENTRIES
+                .get(index)
+                .map(|entry| Action::NavigateToPage(entry.target)),
+        }
     }
 
     fn update(&mut self) {}
 
-    fn on_event(&mut self, _event: &PageEvent) -> bool {
-        false
+    fn on_event(&mut self, event: &PageEvent) -> bool {
+        let PageEvent::Wifi(state) = event else {
+            return false;
+        };
+        let summary = Some(wifi_summary(state));
+        if summary == self.wifi_summary {
+            return false;
+        }
+        self.wifi_summary = summary;
+        self.dirty = true;
+        true
     }
 
     fn draw_page<D: Canvas>(&mut self, display: &mut D) -> Result<(), D::Error> {
         display.clear(COLOR_BACKGROUND)?;
+        self.draw_rows(display);
         draw_header(display, &self.look, PAGE_TITLE, true);
-        for category in CATEGORIES {
-            self.draw_button(display, category);
-        }
+        draw_scroll_indicator(display, &self.look, &self.list);
         Ok(())
     }
 
@@ -237,6 +193,8 @@ impl Page for SettingsPage {
 mod tests {
     use super::*;
     use crate::ui::core::TouchPoint;
+    use crate::wifi::NetworkName;
+    use embedded_graphics::prelude::*;
 
     const PROFILES: [DisplayProfile; 3] = [
         DisplayProfile::ROUND_466,
@@ -244,96 +202,86 @@ mod tests {
         DisplayProfile::rectangular(320, 240),
     ];
 
-    fn press(point: Point) -> TouchEvent {
-        TouchEvent::Press(TouchPoint {
-            x: point.x as u16,
-            y: point.y as u16,
-        })
+    fn at(point: Point) -> TouchPoint {
+        TouchPoint::new(point.x as u16, point.y as u16)
+    }
+
+    fn tap(page: &mut SettingsPage, point: Point) -> Option<Action> {
+        page.handle_touch(TouchEvent::Press(at(point)))
+            .or_else(|| page.handle_touch(TouchEvent::Release(at(point))))
+    }
+
+    fn row_center(page: &SettingsPage, index: usize) -> Point {
+        let row = page.list.row_bounds(index, &page.look.profile, 0);
+        let viewport = page.list.viewport();
+        let top = row.top_left.y.max(viewport.top_left.y);
+        let bottom = (row.top_left.y + row.size.height as i32)
+            .min(viewport.top_left.y + viewport.size.height as i32);
+        Point::new(page.look.profile.center().x, (top + bottom) / 2)
     }
 
     #[test]
-    fn rows_fit_inside_the_glass_without_overlapping() {
-        for profile in PROFILES {
-            let page = SettingsPage::new(profile);
-            let mut previous_bottom = page.look.content_top();
-            for index in 0..ROW_COUNT {
-                let row = page.row_bounds(index);
-                let bottom_right = row.bottom_right().expect("row is not empty");
-                assert!(row.top_left.y >= previous_bottom);
-                assert!(profile.is_visible(row.top_left), "{profile:?} row {index}");
-                assert!(profile.is_visible(bottom_right), "{profile:?} row {index}");
-                previous_bottom = bottom_right.y + 1;
-            }
-        }
-    }
-
-    #[test]
-    fn buttons_stay_inside_their_row_and_apart() {
-        for profile in PROFILES {
-            let page = SettingsPage::new(profile);
-            for (index, category) in CATEGORIES.iter().enumerate() {
-                assert!(category.row < ROW_COUNT);
-                let button = page.button_bounds(category);
-                let row = page.row_bounds(category.row);
-                assert_eq!(button.intersection(&row), button, "{profile:?}");
-                for other in &CATEGORIES[index + 1..] {
-                    let overlap = button.intersection(&page.button_bounds(other));
-                    assert!(overlap.is_zero_sized(), "{profile:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn button_labels_fit_their_buttons() {
-        for profile in PROFILES {
-            let page = SettingsPage::new(profile);
-            let font = page.look.type_scale.body;
-            for category in CATEGORIES {
-                let button = page.button_bounds(category);
-                // A pill's ends are rounded: at the top and bottom of a line
-                // of text they have already cut into its width.
-                let radius = i64::from(button.size.height / 2);
-                let half_line = i64::from(font.line_height() / 2);
-                let end_inset = radius - (radius * radius - half_line * half_line).isqrt();
-                let room = i64::from(button.size.width) - 2 * end_inset;
-                assert!(
-                    i64::from(font.text_width(category.label)) < room,
-                    "{profile:?} {}",
-                    category.label
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn buttons_are_a_full_touch_target_on_the_amoled() {
-        let page = SettingsPage::new(DisplayProfile::ROUND_466);
-        for category in CATEGORIES {
-            let button = page.button_bounds(category);
-            assert!(button.size.height >= ROW_HEIGHT_REF_PX);
-            assert!(button.size.width >= ROW_HEIGHT_REF_PX);
-        }
-    }
-
-    #[test]
-    fn pressing_a_row_opens_its_page() {
+    fn tapping_a_row_opens_its_panel() {
         for profile in PROFILES {
             let mut page = SettingsPage::new(profile);
-            for category in CATEGORIES {
-                let center = page.button_bounds(category).center();
-                assert_eq!(
-                    page.handle_touch(press(center)),
-                    Some(Action::NavigateToPage(category.target))
-                );
-            }
+            let first = row_center(&page, 0);
+            assert_eq!(
+                tap(&mut page, first),
+                Some(Action::NavigateToPage(PageId::Wifi)),
+                "{profile:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_last_row_is_reached_by_scrolling() {
+        let mut page = SettingsPage::new(DisplayProfile::ROUND_466);
+        assert!(page.list.is_scrollable(), "more rows than the glass holds");
+        let start = row_center(&page, 1);
+        let end = Point::new(start.x, start.y - 300);
+        page.handle_touch(TouchEvent::Press(at(start)));
+        assert_eq!(page.handle_touch(TouchEvent::Drag(at(end))), None);
+        assert!(page.is_dirty());
+        page.handle_touch(TouchEvent::Release(at(end)));
+        assert_eq!(page.list.offset_px(), page.list.max_offset_px());
+
+        let last = ENTRIES.len() - 1;
+        let center = row_center(&page, last);
+        assert_eq!(
+            tap(&mut page, center),
+            Some(Action::NavigateToPage(PageId::TestPattern))
+        );
+    }
+
+    #[test]
+    fn a_press_on_a_row_changes_nothing_on_screen() {
+        let mut page = SettingsPage::new(DisplayProfile::ROUND_466);
+        page.mark_clean();
+        let first = row_center(&page, 0);
+        assert_eq!(page.handle_touch(TouchEvent::Press(at(first))), None);
+        assert!(!page.is_dirty());
     }
 
     #[test]
     fn pressing_the_header_goes_back() {
         let mut page = SettingsPage::new(DisplayProfile::ROUND_466);
         let header = page.look.header_center();
-        assert_eq!(page.handle_touch(press(header)), Some(Action::GoBack));
+        assert_eq!(
+            page.handle_touch(TouchEvent::Press(at(header))),
+            Some(Action::GoBack)
+        );
+    }
+
+    #[test]
+    fn the_wifi_row_shows_the_link() {
+        let mut page = SettingsPage::new(DisplayProfile::ROUND_466);
+        let name = NetworkName::from_text("Greenhouse").expect("fits");
+        let state = WifiState {
+            link: LinkState::Connected { name, ipv4: None },
+            ..WifiState::new()
+        };
+        assert!(page.on_event(&PageEvent::Wifi(alloc::boxed::Box::new(state.clone()))));
+        assert_eq!(page.subtitle(&ENTRIES[0]), Some("Greenhouse"));
+        assert!(!page.on_event(&PageEvent::Wifi(alloc::boxed::Box::new(state))));
     }
 }

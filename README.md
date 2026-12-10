@@ -384,11 +384,14 @@ make sim-shots PROFILE=round-240
 | 8   | Display settings                       |
 | 9   | Diagnostics                            |
 | P   | Display and touch test pattern         |
-| 0   | WiFi status                            |
+| 0   | Wi-Fi panel                            |
+| K   | Wi-Fi password keyboard                |
 | Q   | Quit                                   |
 
-Mouse press, drag and release are forwarded as touch events. On round
-profiles the area hidden by the bezel is hatched and ignores clicks.
+Mouse press, drag and release are forwarded as touch events, so lists
+scroll with a drag. On round profiles the area hidden by the bezel is hatched
+and ignores clicks. The Wi-Fi panel lists made-up networks; the password
+that joins a secured one is `baro-sim-pass`.
 
 ### What It Simulates
 
@@ -400,7 +403,7 @@ profiles the area hidden by the bezel is hatched and ignores clicks.
 ### What It Does Not Simulate
 
 - SD card I/O and storage persistence
-- Real Wi-Fi, SNTP, or networking
+- Real Wi-Fi, SNTP, or networking (the Wi-Fi panel runs against a mock radio)
 - Embassy async runtime (uses a simple synchronous loop)
 - Power management and sleep modes
 
@@ -449,6 +452,10 @@ make run-release       # Release build
 
 Logs go out over RTT through the board's built-in USB JTAG, so they show up
 under `make run` (probe-rs) and not in a serial monitor.
+
+The firmware has no Wi-Fi network built in. Pick one on the device under
+Settings, Wi-Fi; it is saved in `config.bin` on the SD card and joined again
+at every boot.
 
 Without `make`, use the underlying Cargo commands directly:
 

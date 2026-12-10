@@ -1,8 +1,12 @@
 // cSpell: disable
 use embedded_sdmmc::{DirEntry, Mode, SdCard, TimeSource, VolumeIdx, VolumeManager};
 
-use crate::config::{CONFIG_FILE_MAX_BYTES, DeviceConfig, saved_device_config, with_device_config};
+use crate::config::{
+    CONFIG_FILE_MAX_BYTES, DeviceConfig, saved_device_config, saved_network, with_device_config,
+    with_network,
+};
 use crate::storage::Rollup;
+use crate::wifi::Credentials;
 use log::{debug, error};
 use thiserror_no_std::Error;
 
@@ -72,7 +76,28 @@ where
         let saved_length = self.read_saved_config(&mut saved)?;
         let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
         let contents = with_device_config(&saved[..saved_length], device, &mut buffer)?;
+        self.write_config(contents)
+    }
 
+    /// The Wi-Fi network saved on the card, or `None` when it holds none.
+    /// Never creates or changes a file.
+    pub fn load_network(&self) -> Result<Option<Credentials>, SdCardManagerError> {
+        let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
+        let length = self.read_saved_config(&mut buffer)?;
+        Ok(saved_network(&buffer[..length]))
+    }
+
+    /// Save `network` as the one to join by itself, or forget the saved one
+    /// when `None`, keeping the device configuration the file holds.
+    pub fn save_network(&self, network: Option<&Credentials>) -> Result<(), SdCardManagerError> {
+        let mut saved = [0u8; CONFIG_FILE_MAX_BYTES];
+        let saved_length = self.read_saved_config(&mut saved)?;
+        let mut buffer = [0u8; CONFIG_FILE_MAX_BYTES];
+        let contents = with_network(&saved[..saved_length], network, &mut buffer)?;
+        self.write_config(contents)
+    }
+
+    fn write_config(&self, contents: &[u8]) -> Result<(), SdCardManagerError> {
         self.file_operation(CONFIG_FILE, Mode::ReadWriteCreateOrTruncate, move |file| {
             file.write(contents)?;
             file.flush()?;

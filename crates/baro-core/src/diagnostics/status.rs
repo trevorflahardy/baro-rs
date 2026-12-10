@@ -47,9 +47,9 @@ pub enum SdCardState {
 /// State of the Wi-Fi link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WifiLink {
-    /// The firmware was built without a network name.
+    /// No network is saved.
     NotConfigured,
-    /// A network is configured but the device is not on it.
+    /// A network is saved but the device is not on it.
     Offline,
     /// Joined; the address is known once DHCP has answered.
     Connected { ipv4: Option<[u8; 4]> },
@@ -74,6 +74,23 @@ impl TimeSource {
 /// 2025-01-01T00:00:00Z. A Unix time earlier than this is not a real time:
 /// it is seconds counted from boot by a device that never learned the time.
 pub const EARLIEST_PLAUSIBLE_UNIX_SECS: u32 = 1_735_689_600;
+
+/// How far past [`EARLIEST_PLAUSIBLE_UNIX_SECS`] a time may be and still be
+/// taken as real: well beyond the life of a device built now.
+pub const PLAUSIBLE_HORIZON_YEARS: u32 = 30;
+
+/// Seconds in a year of 365.25 days.
+const SECS_PER_YEAR: u32 = 31_557_600;
+
+/// The latest Unix time taken as real (in 2055). A clock answer past it is
+/// a fault, and taking it would stamp every later reading in the future.
+pub const LATEST_PLAUSIBLE_UNIX_SECS: u32 =
+    EARLIEST_PLAUSIBLE_UNIX_SECS + PLAUSIBLE_HORIZON_YEARS * SECS_PER_YEAR;
+
+/// Whether a time from a clock (NTP or the DS3231) may be taken up.
+pub const fn is_plausible_unix_time(unix_secs: u32) -> bool {
+    unix_secs >= EARLIEST_PLAUSIBLE_UNIX_SECS && unix_secs <= LATEST_PLAUSIBLE_UNIX_SECS
+}
 
 /// A known time: the Unix time at one moment of the device's uptime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +221,17 @@ pub static DEVICE_STATUS: DeviceStatusStore = DeviceStatusStore::new();
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_times_within_the_plausible_span_are_taken() {
+        assert!(!is_plausible_unix_time(0));
+        assert!(!is_plausible_unix_time(EARLIEST_PLAUSIBLE_UNIX_SECS - 1));
+        assert!(is_plausible_unix_time(EARLIEST_PLAUSIBLE_UNIX_SECS));
+        assert!(is_plausible_unix_time(1_800_000_000));
+        assert!(is_plausible_unix_time(LATEST_PLAUSIBLE_UNIX_SECS));
+        assert!(!is_plausible_unix_time(LATEST_PLAUSIBLE_UNIX_SECS + 1));
+        assert!(!is_plausible_unix_time(u32::MAX));
+    }
 
     #[test]
     fn nothing_is_known_before_it_is_reported() {

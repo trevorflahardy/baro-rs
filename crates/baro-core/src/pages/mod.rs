@@ -7,7 +7,7 @@ pub mod page_manager;
 pub mod settings;
 pub mod test_pattern;
 pub mod trend;
-pub mod wifi_status;
+pub mod wifi;
 
 pub use diagnostics::DiagnosticsPage;
 pub use factory::{PageContext, back_target, default_trend_window};
@@ -17,4 +17,4 @@ pub use page_manager::PageManager;
 pub use settings::{DisplaySettingsPage, SettingsPage};
 pub use test_pattern::TestPatternPage;
 pub use trend::TrendPage;
-pub use wifi_status::{WifiState, WifiStatusPage};
+pub use wifi::{PasswordPage, WifiPage};

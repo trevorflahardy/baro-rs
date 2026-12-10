@@ -17,7 +17,10 @@ const SAMPLE_MASK: u8 = 0x0F;
 /// Scales a 4-bit sample to 8-bit alpha (`15 * 17 == 255`).
 const SAMPLE_TO_ALPHA: u8 = OPAQUE / SAMPLE_MASK;
 
-/// Drawn in place of a character the atlas does not contain.
+/// Drawn in place of a character a text atlas does not contain.
+const REPLACEMENT_CHAR: char = '\u{FFFD}';
+/// Drawn in place of a character an atlas without [`REPLACEMENT_CHAR`]
+/// (a numeral atlas) does not contain.
 const FALLBACK_CHAR: char = '-';
 
 /// One character of an atlas.
@@ -73,9 +76,12 @@ pub enum VAlign {
 }
 
 impl Font {
-    /// The glyph for `ch`, or a fallback when the atlas lacks it.
+    /// The glyph for `ch`, or a fallback when the atlas lacks it: the
+    /// replacement character in a text atlas, a dash in a numeral atlas.
     pub fn glyph(&self, ch: char) -> Option<&Glyph> {
-        self.lookup(ch).or_else(|| self.lookup(FALLBACK_CHAR))
+        self.lookup(ch)
+            .or_else(|| self.lookup(REPLACEMENT_CHAR))
+            .or_else(|| self.lookup(FALLBACK_CHAR))
     }
 
     fn lookup(&self, ch: char) -> Option<&Glyph> {
@@ -211,6 +217,14 @@ mod tests {
     fn unknown_characters_fall_back_instead_of_vanishing() {
         let numerals = &FIGTREE_NUMERALS_48;
         assert_eq!(numerals.text_width("x"), numerals.text_width("-"));
+    }
+
+    #[test]
+    fn text_atlases_draw_a_mark_for_characters_they_lack() {
+        let font = &FIGTREE_MEDIUM_22;
+        let mark = font.glyph(REPLACEMENT_CHAR).expect("text atlases hold it");
+        assert_eq!(font.glyph('é').map(|glyph| glyph.ch), Some(mark.ch));
+        assert!(mark.width_px > 0 && mark.height_px > 0, "it is visible");
     }
 
     #[test]

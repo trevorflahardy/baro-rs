@@ -47,7 +47,7 @@ espflash flash --monitor target/xtensa-esp32s3-none-elf/release/baro-firmware
 
 **Versions & releases:** the firmware/software version is `[workspace.package] version` in the root `Cargo.toml` (every crate inherits it); never bump it by hand, release-please does it in its release PR. Hardware revisions are `hw-<board>-<N>` tags. PR titles must be conventional commits, they drive the version and `CHANGELOG.md`. See [RELEASING.md](RELEASING.md).
 
-**WiFi secrets:** copy `.env.example` → `.env` and set `WIFI_SSID` / `WIFI_PASSWORD`. `baro-firmware/build.rs` bakes them in via `env!()` at compile time; variables set in the environment win over `.env`. An empty `WIFI_SSID` builds an offline image (the release workflow builds with `WIFI_SSID= WIFI_PASSWORD=`).
+**Wi-Fi network:** nothing is compiled in. The network is picked on the device (Settings, Wi-Fi) and saved in `config.bin` on the SD card; see Networking & time.
 
 **Simulator prereq:** SDL2 (`brew install sdl2` on macOS). `.cargo/config.toml` points `aarch64-apple-darwin` rustflags at `/opt/homebrew/lib`.
 
@@ -92,7 +92,7 @@ crates/baro-core/src/
 ├── app_state.rs          # Shared application state containers
 ├── async_i2c_bus.rs      # Shared async I2C bus handle
 ├── audio/                # Voice: Sound vocabulary, Synth (16-bit PCM), request_sound channel
-├── config.rs             # Runtime configuration / settings persistence
+├── config.rs             # Runtime configuration / settings persistence (device settings, saved Wi-Fi network)
 ├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, motion reading, heartbeat line, debug mailbox commands
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
@@ -102,23 +102,26 @@ crates/baro-core/src/
 ├── power.rs              # BatteryStatus (LiPo voltage -> percent)
 ├── sensor_store.rs       # Cross-task sensor value storage
 ├── widgets.rs            # Small reusable drawables (not full UI components)
+├── wifi/                 # WifiCommand channel, WifiState store (link, scan, networks), NetworkName / Passphrase / Credentials
 ├── sensors/              # bh1750, bmp388, scd41, sht40 drivers + IndexedSensor
 ├── storage/              # accumulator, manager, rollup_storage, sd_card
 ├── pages/
 │   ├── home/             # face.rs (FacePage), face_layout, complication, verdict, gauge, dial.rs (DialPage)
 │   ├── factory.rs        # PageWrapper::create (the one place pages are built), back_target
 │   ├── settings/         # list.rs (SettingsPage), display.rs (DisplaySettingsPage)
+│   ├── wifi/             # panel.rs (WifiPage), password.rs (PasswordPage), icons (signal bars, lock)
 │   ├── trend/            # page, plot, data, stats, constants
 │   ├── diagnostics/      # page.rs (DiagnosticsPage), section, rows
 │   ├── test_pattern.rs   # Display and touch test pattern
-│   ├── wifi_status.rs    # WifiState / WifiStatusPage
 │   ├── page.rs           # Page trait + PageWrapper enum
 │   ├── page_manager.rs   # Transitions
 │   └── constants.rs
 └── ui/
     ├── core.rs           # Action, PageEvent, PageId, SensorData, TouchEvent
     ├── gfx/              # Canvas, font atlases, AA shapes, charts, blending, trig
+    ├── keyboard.rs       # On-screen keyboard: printable ASCII on four layers, KeyGrid (key size and hit math)
     ├── kit.rs            # Look (type scale + scaling), header, chip, chevrons
+    ├── list.rs           # ScrollList: rows that scroll by drag and select by tap, row drawing, scroll indicator
     ├── reading.rs        # How a reading is written, including a missing one
     └── styling/          # colors, typography (TypeScale), layout, style, theme
 ```
@@ -128,18 +131,20 @@ crates/baro-core/src/
 ```
 crates/baro-firmware/src/
 ├── bin/main.rs           # Embassy entry point; spawns long-lived tasks
-├── app_state/            # sensors_state.rs (reads every sensor off the shared bus)
+├── app_state/            # FirmwareState; sensors_state.rs (reads every sensor off the shared bus)
 ├── board/                # mod.rs (shared types), battery.rs, waveshare_amoled_143.rs
 ├── drivers/              # qspi_amoled/ (SH8601/CO5300), ft3168.rs, qmi8658.rs, max98357a.rs
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
 ├── crash.rs              # Panic record kept in RTC memory across a reboot; reset cause
+├── clock.rs              # Unix time since the clock was set; moves forward only
+├── timekeeping.rs        # TimeKeeper: DS3231 read/write, sets the clock, starts storage on the first time
 ├── debug_mailbox.rs      # Commands a host writes through the probe (`debug-mailbox` feature), for `make device-goto` / `device-tap` / `device-swipe` / `device-ls` / `device-pull`
 ├── frame_dump.rs         # Where the shown frame is stored, for `make device-shot`
 ├── i2c_scan.rs           # Boot-time I2C bus scan (probing + logging)
 ├── ntp.rs                # NTP over UDP
 ├── time_source.rs        # Unix time -> FAT timestamps for embedded-sdmmc
-├── wifi_secrets.rs       # env!() WIFI_SSID / WIFI_PASSWORD
+├── wifi.rs               # Radio: the one task that owns the WifiController (join, scan, forget, rejoin)
 └── lib.rs
 ```
 
@@ -162,7 +167,7 @@ Sensors → shared [i32; MAX_SENSORS] values array
 - **ROLLUP_CHANNEL** (`PubSubChannel`) fans events out to storage and UI subscribers.
 - **Storage** appends 5-minute, hourly and daily rollups to files on the card and rewrites `lifetime.bin` with each 5-minute rollup. Raw samples are kept in RAM only (the last `RAW_SAMPLES_CAPACITY`, about an hour) and are gone after a reboot. See [STORAGE.md](STORAGE.md).
 - **No SD card:** the firmware builds no storage manager; sensors are still read and shown, and nothing is persisted.
-- **No time** (no NTP and no valid DS3231 time): sensors are still read and shown, with timestamps counted in seconds from boot (below `diagnostics::EARLIEST_PLAUSIBLE_UNIX_SECS`). Nothing is written to the card (`SdCardState::NoClock`), and the diagnostics page says `No clock`.
+- **No time** (no NTP and no valid DS3231 time): sensors are still read and shown, with timestamps counted in seconds from boot (below `diagnostics::EARLIEST_PLAUSIBLE_UNIX_SECS`). No rollup is written to the card (`SdCardState::NoClock`), and the diagnostics page says `No clock`; `config.bin` is still written. When NTP later gives the time, `TimeKeeper` sets the clock, the accumulator drops its partial windows (`discard_partial_windows`), storage loads what the card holds and the card state becomes `Ready`.
 - **Live readings** on pages come from raw samples only (`SensorData::from_raw_sample`); rollup events refresh trend data but never overwrite the live values.
 
 ### Missing readings
@@ -234,19 +239,22 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 | `TestPatternPage`      | `pages/test_pattern.rs`      | Display geometry, colour and touch check          |
 | `SettingsPage`         | `pages/settings/list.rs`     | Settings index                                    |
 | `DisplaySettingsPage`  | `pages/settings/display.rs`  | Temperature unit and panel brightness             |
-| `WifiStatusPage`       | `pages/wifi_status.rs`       | Connecting / Connected / Error                    |
+| `WifiPage`             | `pages/wifi/panel.rs`        | Link state, networks in range, rescan, forget     |
+| `PasswordPage`         | `pages/wifi/password.rs`     | On-screen keyboard for a network's password       |
 
 **Home and navigation.** There is one home page on every panel, `FacePage`. On a round panel it is a honeycomb of seven equal circles that fills the glass (`face_layout.rs`): the five sensors as complications (reading, unit, short name, a 270° ring filled to the reading's place in its range and coloured by its quality), a device complication at the bottom (menu, battery) and a hub disc in the centre with the verdict for the room. On a rectangular panel the same six complications sit in two rows of three with the verdict as a chip between them. A missing sensor's complication is grey and reads `--`, and the hub then says how many sensors are missing instead of giving a verdict.
 
 - Home: tap a complication → that sensor's `DialPage`; tap the hub → the dial of the sensor behind the verdict (diagnostics while sensors are missing); tap the device complication → settings.
 - Dial: swipe or tap the left/right edge → previous/next sensor (pager dots sit in the gauge's opening); tap the middle → `TrendPage`; tap the top → home.
 - Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
-- Settings → Display, Diagnostics, Pattern; the header goes back.
+- Settings: a scrolling list of rows (Wi-Fi, Display, Diagnostics, Pattern), each opening its panel; a drag scrolls, a tap on a row opens it; the header goes back. Lists (`ui::list::ScrollList`) change nothing on press, scroll on drag past `TAP_SLOP_REF_PX` and select on release, so the display manager's tap guard never swallows a scroll.
+- Wi-Fi: the link row, a scan row (tap to scan again), the networks in range (signal bars, a lock on secured ones) and, with a network saved, a forget row; it scans when it opens. Tap a secured network → `PasswordPage`; tap an open one → joins at once (`Action::JoinNetwork`). The header goes back.
+- Password: printable ASCII on four layers (`abc`, `ABC`, `123`, `#+=`) plus Del and Join; keys act on press. Tap the field to show or hide the password. Join needs 8 to 63 characters; it shows `Joining...`, returns to the Wi-Fi panel when the join works, and stays with the reason (e.g. `Wrong password`) and the typed text when it does not. The header cancels. Keys are smaller than a touch target on purpose (48 px on the 466 px panel; see `ui/keyboard.rs`).
 - Display: tap a half of the temperature control → that unit (`Action::UpdateTemperatureUnit`); tap the minus or plus half of the brightness control → one level dimmer or brighter (`Action::UpdateBrightness`), with a pip lit per level; the header goes back. Each half's touch target reaches up over its caption.
 - Diagnostics: tap below the header → next section (Sensors, Motion, Device, I2C bus, Storage and network, Performance, Last panic); the header goes back.
 - Test pattern: touching it moves the marker; the Exit button goes back. `pages::back_target` is the one definition of where back leads.
 
-`PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
+`PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`) and the network (`WifiPassword(NetworkName)`). Nothing on screen animates continuously.
 
 ### Brightness
 
@@ -254,7 +262,7 @@ The panel brightness is set by hand on the Display settings page; nothing change
 
 - `config::BrightnessLevel` has five levels (`Lowest`, `Low`, `Medium`, `High`, `Full`; the default is `Full`) and lives in `DeviceConfig` next to the temperature unit. `BrightnessLevel::panel_value` maps a level to what the panel is set to, on a scale of 0 (off) to 255 (full): 32, 64, 112, 176, 255. No level turns the panel off.
 - `display_manager::PanelBrightness` (`set_panel_brightness(u8)`) is the trait a board's `Display` implements. `DisplayManager` calls it when a page returns `Action::UpdateBrightness`, and stores the level in `app_state.device_config`. A panel that refuses logs an error.
-- **Saved on the SD card**: `DeviceConfig` lives in `config.bin` (a postcard `Config`; its Wi-Fi fields are left empty). `setup_app_state` loads it at boot (`AppState::load_device_config`), before `bin/main.rs` hands `app_state.device_config` to `DisplayManager::apply_config`, which sets the panel to the configured level. A page's change goes through `AppState::set_device_config`, which rewrites the file. A missing, empty or damaged file loads as the defaults, and loading never writes. Without a card, or without the time (nothing is written to the card then), a change lasts until the next boot. The bytes-to-configuration functions are `config::saved_device_config` / `with_device_config`.
+- **Saved on the SD card**: `DeviceConfig` lives in `config.bin` (a postcard `Config`, which also holds the saved Wi-Fi network). `setup_app_state` loads it at boot (`AppState::load_device_config`), before `bin/main.rs` hands `app_state.device_config` to `DisplayManager::apply_config`, which sets the panel to the configured level. A page's change goes through `AppState::set_device_config`, which rewrites the file. A missing, empty or damaged file loads as the defaults, and loading never writes. Without a card a change lasts until the next boot; `config.bin` is written whether or not the time is known. The bytes-to-configuration functions are `config::saved_device_config` / `with_device_config`.
 - `DeviceConfig` is encoded positionally (postcard). A new field goes at the end with `#[serde(deserialize_with = "or_default")]`, so a shorter saved configuration still loads.
 - The simulator shows the level on the page and does not dim its window.
 
@@ -284,8 +292,12 @@ The device is silent unless something matters; the voice is for rare character s
 - The simulator has no audio output.
 
 ### Networking & time
-- DHCP via `embassy-net`.
-- NTP over UDP (pool.ntp.org, time.google.com fallback).
+- **One task owns the radio** (`baro-firmware/src/wifi.rs`, `Radio`). Pages ask through `baro_core::wifi::request(WifiCommand::{Scan, Join(Credentials), Forget})` (a channel of `COMMAND_QUEUE_DEPTH`; a full queue drops the request with a warning); the display manager turns `Action::{ScanNetworks, JoinNetwork, ForgetNetwork}` into those. The task carries requests out one at a time, since the driver's calls must not overlap, and publishes `WifiState` (link `Idle` / `Joining` / `Connected` / `Failed { reason }`, scan state, the networks heard, the saved network, a count of join attempts) in `WIFI_STATE`, mirrors the link in `DEVICE_STATUS.wifi` and sends `DisplayRequest::RefreshWifi`; the display manager hands the page `PageEvent::Wifi` when the state's revision changed.
+- **Saved network:** `config.bin` (`Config.internet`), loaded by the Wi-Fi task at boot (`AppState::load_saved_network`) and joined without holding boot up; with none saved the device boots straight to home, offline. A join that works saves the network (`AppState::save_network`); Forget leaves it and clears it. Nothing is compiled in. The passphrase is never logged (`Passphrase`'s `Debug` hides it, the display manager leaves touch positions out of the log on the keyboard, the debug mailbox logs touches without coordinates); network names may be logged.
+- **Bounds:** joining waits at most `JOIN_TIMEOUT_SECS` (20 s), DHCP `DHCP_TIMEOUT_SECS` (20 s), a scan `SCAN_TIMEOUT_SECS` (10 s), leaving `DISCONNECT_TIMEOUT_SECS` (5 s), NTP `TIME_SYNC_TIMEOUT_SECS` (20 s). The driver's reason a join ended becomes a `JoinFailure` (a failed handshake is `WrongPassword`). Off the saved network, the task tries it again every `REJOIN_INTERVAL_SECS` (60 s). A scan keeps at most `MAX_SCAN_RESULTS` (12) networks, strongest first, one per name, hidden ones left out.
+- **Station config:** no passphrase joins as open; one joins as WPA2 personal, which ESP-IDF takes as the weakest mode to accept (whether WPA3-only networks join is not yet checked on hardware). A WPA passphrase is 8 to 63 printable ASCII characters.
+- **Time:** after a join, NTP over UDP (pool.ntp.org, time.google.com fallback); the time goes to `TimeKeeper` (`clock::offer_network_time`), which writes it to the DS3231 and sets the clock. Only a time from `EARLIEST_PLAUSIBLE_UNIX_SECS` to `LATEST_PLAUSIBLE_UNIX_SECS` (30 years later) is taken from NTP or the DS3231 (`diagnostics::is_plausible_unix_time`); another is logged and ignored, and never written to the DS3231. Once set, the clock (`clock.rs`) only moves forward, so stored timestamps never go backwards; a later NTP answer behind it leaves it as it is.
+- DHCP via `embassy-net`; the stack exists from boot and runs DHCP whenever the station is on a network.
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
 ### Boards
@@ -299,9 +311,9 @@ Each board is a cargo feature; exactly one must be enabled and the Makefile's `B
   - **Voice:** external MAX98357A breakout on the GPIO header: BCLK GPIO16, LRCLK GPIO17, DIN GPIO18, SD (shutdown) GPIO6; I2S0 on DMA_CH1.
 - **Main board** (`hardware/`, tscircuit): not a firmware target. It uses the Waveshare board's GPIO assignment (`hardware/src/pins.ts`; change both together) and carries the sensors, DS3231, QMI8658A, MAX98357A (supplied from VSYS), microSD and a 200k/100k battery divider. It has no display connector, so `BOARD_ORDERABLE` in `hardware/src/orderable.ts` is `false` and `make hw-release-gate` (first step of the hardware release workflow) fails. A firmware board module is added when the board carries a display.
 - **PSRAM** — 8 MB, used for framebuffer allocation.
-- **Internal RAM** — two heaps in `bin/main.rs`: `INTERNAL_HEAP_BYTES` and `RECLAIMED_HEAP_BYTES` (the RAM the bootloader used, `#[esp_hal::ram(reclaimed)]`). Small allocations fill internal RAM before PSRAM, and the radio takes about 56 KB of it once connected. The heartbeat is followed by `Internal RAM low: ...` when less than `INTERNAL_FREE_MINIMUM_BYTES` is free.
+- **Internal RAM** — two heaps in `bin/main.rs`: `INTERNAL_HEAP_BYTES` and `RECLAIMED_HEAP_BYTES` (the RAM the bootloader used, `#[esp_hal::ram(reclaimed)]`). Small allocations fill internal RAM before PSRAM. The radio starts at every boot, whether or not a network is saved, and takes about 47 KB of it, about 56 KB once connected. The heartbeat is followed by `Internal RAM low: ...` when less than `INTERNAL_FREE_MINIMUM_BYTES` is free.
 - **esp-radio** is on a `1.0.0-beta` release, the only one compatible with esp-hal 1.2.
 
 ## Desktop simulator
 
-`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data and device status, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` diagnostics, `P` the test pattern, `0` WiFi, `Q` quit), mouse press/drag/release forwarded as touch events; on round profiles the bezel area is hatched. `--screenshots <dir>` renders every page headlessly to PNG (the display settings twice: at full brightness and dimmed). `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
+`baro-simulator` (`crates/baro-simulator/src/main.rs`) renders the exact same `baro-core` UI on desktop via SDL2, for any display profile (`--profile round-<N> | <W>x<H>`, default `320x240`; `--scale <n>`). Pages are built through the same `PageWrapper::create` factory the firmware uses. Deterministic mock sensor data and device status, keyboard page navigation (`1` home, `2`-`6` the dials, `T` the trend of the dial on screen, `7` settings, `8` display settings, `9` diagnostics, `P` the test pattern, `0` the Wi-Fi panel, `K` the password keyboard, `Q` quit), mouse press/drag/release forwarded as touch events (a drag scrolls lists); on round profiles the bezel area is hatched. The Wi-Fi panel runs against a mock radio (`wifi_mock.rs`) with made-up networks; `baro-sim-pass` joins a secured one. `--screenshots <dir>` renders every page headlessly to PNG (the display settings twice: at full brightness and dimmed; settings and the Wi-Fi panel scrolled; the Wi-Fi panel scanning, joining, failed and connected; the keyboard on each layer and after a wrong password). `--missing <sensors>` makes sensors report no reading and `--intermittent <sensors>` makes them drop out for the last minute of every five (comma-separated slugs such as `co2,temperature`); pass them through make with `SIM_ARGS`, e.g. `make sim-shots PROFILE=round-466 SIM_ARGS="--missing co2"`. This is the primary place to iterate on UI changes without flashing.
