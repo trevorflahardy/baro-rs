@@ -48,15 +48,22 @@ use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, Stack, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use esp_hal::system::{reset_reason, software_reset};
+use esp_hal::peripherals::{CPU_CTRL, FROM_CPU_INTR1};
+use esp_hal::rtc_cntl::SocResetReason;
+use esp_hal::system::{Cpu, Stack as CoreStack, is_running, reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::{Interface, WifiController};
+use esp_rtos::embassy::Executor;
 use log::{debug, error, info, warn};
 use static_cell::StaticCell;
 
 /// Firmware version: the workspace version in the root `Cargo.toml`. The same
 /// value is in the image's app descriptor (`esp_app_desc!`).
 const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Stack of the second core's main thread, which runs the display manager:
+/// page drawing, the frame comparison and the panel driver.
+const DISPLAY_CORE_STACK_BYTES: usize = 40 * 1024;
 
 /// Heap carved out of internal RAM; the framebuffer and other large
 /// allocations land in PSRAM.
@@ -308,6 +315,7 @@ async fn main(spawner: Spawner) -> ! {
     let hal_config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(hal_config);
     report_boot_cause();
+    restart_if_second_core_is_left_running();
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_HEAP_BYTES);
     esp_alloc::heap_allocator!(size: INTERNAL_HEAP_BYTES);
@@ -366,11 +374,21 @@ async fn main(spawner: Spawner) -> ! {
     let mut display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
     display_manager.apply_config(app_state_ref.lock().await.device_config);
     frame_dump::publish(display_manager.frame_location());
-    spawn_task!(
-        spawner,
-        "display manager",
-        display_manager_task(display_manager, app_state_ref)
-    );
+    if is_running(Cpu::AppCpu) {
+        warn!("Second core cannot be started; the display shares the first core");
+        spawn_task!(
+            spawner,
+            "display manager",
+            display_manager_task(display_manager, app_state_ref)
+        );
+    } else {
+        start_display_core(
+            peripherals.CPU_CTRL,
+            peripherals.FROM_CPU_INTR1,
+            display_manager,
+            app_state_ref,
+        );
+    }
     info!("Display now showing the home page");
     #[cfg(feature = "debug-mailbox")]
     spawn_task!(spawner, "debug mailbox", debug_mailbox_task(app_state_ref));
@@ -747,6 +765,52 @@ async fn audio_task(speaker: Max98357a) {
 #[embassy_executor::task]
 async fn debug_mailbox_task(app_state: &'static FirmwareState) {
     debug_mailbox::run(DISPLAY_PROFILE, app_state).await
+}
+
+/// A reset of the first core alone (a debug probe's, for one) leaves the
+/// second core running the old firmware, and it cannot be started again in
+/// that state. A software reset restarts the whole chip, which stops it. Not
+/// tried twice in a row: after a software reset the boot goes on, and the
+/// display runs on the first core if the second is still busy.
+fn restart_if_second_core_is_left_running() {
+    let after_software_reset = matches!(
+        reset_reason(),
+        Some(SocResetReason::CoreSw | SocResetReason::CpuSw)
+    );
+    if is_running(Cpu::AppCpu) && !after_software_reset {
+        warn!("Second core still running after this reset; restarting the chip");
+        software_reset();
+    }
+}
+
+/// Start the second core with an executor of its own that runs the display
+/// manager and nothing else. Drawing and sending a frame takes tens of
+/// milliseconds of CPU with no await in it; on its own core it holds up
+/// neither touch polling, the sensors nor the radio's tasks, and they do not
+/// hold up a frame.
+fn start_display_core(
+    cpu_control: CPU_CTRL<'static>,
+    software_interrupt: FROM_CPU_INTR1<'static>,
+    display_manager: DisplayManager<board::Display>,
+    app_state: &'static FirmwareState,
+) {
+    static STACK: StaticCell<CoreStack<DISPLAY_CORE_STACK_BYTES>> = StaticCell::new();
+    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
+
+    esp_rtos::start_second_core(
+        cpu_control,
+        software_interrupt,
+        STACK.init(CoreStack::new()),
+        move || {
+            EXECUTOR.init(Executor::new()).run(|spawner| {
+                spawn_task!(
+                    spawner,
+                    "display manager",
+                    display_manager_task(display_manager, app_state)
+                );
+            });
+        },
+    );
 }
 
 /// Display manager task for rendering pages

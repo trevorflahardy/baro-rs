@@ -153,7 +153,7 @@ crates/baro-firmware/src/
 ## Architecture Overview
 
 ### Async task model
-Embassy executor on the ESP32-S3 (dual-core Xtensa LX7). `bin/main.rs` spawns long-lived tasks for sensing, storage, display, and networking. All cross-task communication is via `embassy-sync` primitives (`PubSubChannel`, `Signal`, `Mutex`).
+Embassy on the ESP32-S3 (dual-core Xtensa LX7), one executor per core. `bin/main.rs` spawns the long-lived tasks for sensing, storage, touch and networking on the first core's executor, and `start_display_core` starts the second core with an executor that runs the display manager alone. Drawing and sending a frame is tens of milliseconds of CPU with no await in it, so on the first core it would hold every other task up for that long. All cross-task communication is via `embassy-sync` primitives (`PubSubChannel`, `Signal`, `Mutex`) on `CriticalSectionRawMutex`, which is what lets a task on one core talk to one on the other; anything handed to the display manager must be `Send`. The second core's main thread has a stack of `DISPLAY_CORE_STACK_BYTES` (40 KB) in internal RAM; pages are built on it and the deepest use measured on the device is about 20 KB, so measure again before a page grows much (the stack is a static that starts zeroed, so its high-water mark can be read through the probe). A reset of the first core alone (a debug probe's `reset`) leaves the second core running, and it cannot be started again like that: `restart_if_second_core_is_left_running` restarts the whole chip once (the log reads `Reset reason: software`), and if the core is still busy after that the display manager runs on the first core's executor with a warning.
 
 ### Data flow
 ```
