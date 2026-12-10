@@ -48,6 +48,29 @@ pub const COMMAND_TAP: u32 = 2;
 pub const COMMAND_SWIPE: u32 = 3;
 /// Panic on purpose, to exercise the panic handler; takes no arguments.
 pub const COMMAND_PANIC: u32 = 4;
+/// Write the SD card's root directory into the data buffer, one
+/// `<name> <bytes>` line per entry; takes no arguments.
+pub const COMMAND_LIST_FILES: u32 = 5;
+/// Copy a piece of a file in the SD card's root directory into the data
+/// buffer. Arguments 0 to 2 hold the file's name as up to
+/// [`FILE_NAME_BYTES`] ASCII bytes, first byte lowest, zero padded; argument
+/// 3 is the byte offset to read from.
+pub const COMMAND_READ_FILE: u32 = 6;
+
+/// Longest file name a command can carry: an 8.3 name with its dot.
+pub const FILE_NAME_BYTES: usize = 12;
+
+/// Size of the buffer the file commands answer in. The firmware publishes
+/// it as `BARO_DEBUG_DATA`, with [`DATA_INFO_WORDS`] words beside it in
+/// `BARO_DEBUG_DATA_INFO`.
+pub const DATA_BYTES: usize = 2_048;
+/// Number of words in the data buffer's information block.
+pub const DATA_INFO_WORDS: usize = 2;
+/// Word that holds how many bytes of the data buffer are valid.
+pub const DATA_INFO_VALID_BYTES: usize = 0;
+/// Word that holds the length of the whole file a piece was read from, or
+/// of the whole listing.
+pub const DATA_INFO_TOTAL_BYTES: usize = 1;
 
 /// The command was carried out.
 pub const RESULT_DONE: u32 = 1;
@@ -57,6 +80,12 @@ pub const RESULT_UNKNOWN_COMMAND: u32 = 2;
 pub const RESULT_UNKNOWN_PAGE: u32 = 3;
 /// See [`Rejection::OutsidePanel`].
 pub const RESULT_OUTSIDE_PANEL: u32 = 4;
+/// See [`Rejection::BadFileName`].
+pub const RESULT_BAD_FILE_NAME: u32 = 5;
+/// See [`Rejection::NoCard`].
+pub const RESULT_NO_CARD: u32 = 6;
+/// See [`Rejection::FileError`].
+pub const RESULT_FILE_ERROR: u32 = 7;
 
 pub const PAGE_HOME: u32 = 0;
 pub const PAGE_SETTINGS: u32 = 1;
@@ -82,6 +111,12 @@ pub enum Rejection {
     UnknownPage,
     /// A coordinate is off the panel, or under the bezel of a round one.
     OutsidePanel,
+    /// The file name is empty or has a byte that is not printable ASCII.
+    BadFileName,
+    /// The device has no SD card to read.
+    NoCard,
+    /// The card could not be read, or has no file of that name.
+    FileError,
 }
 
 impl Rejection {
@@ -91,6 +126,9 @@ impl Rejection {
             Self::UnknownCommand => RESULT_UNKNOWN_COMMAND,
             Self::UnknownPage => RESULT_UNKNOWN_PAGE,
             Self::OutsidePanel => RESULT_OUTSIDE_PANEL,
+            Self::BadFileName => RESULT_BAD_FILE_NAME,
+            Self::NoCard => RESULT_NO_CARD,
+            Self::FileError => RESULT_FILE_ERROR,
         }
     }
 }
@@ -129,6 +167,47 @@ impl Gesture {
     }
 }
 
+/// Name of a file in the SD card's root directory, as a command carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileName {
+    bytes: [u8; FILE_NAME_BYTES],
+    len: usize,
+}
+
+impl FileName {
+    /// Unpack a name from argument words: first byte in the lowest byte of
+    /// the first word, zero padded.
+    fn from_words(words: [u32; FILE_NAME_BYTES / BYTES_PER_WORD]) -> Result<Self, Rejection> {
+        let mut bytes = [0; FILE_NAME_BYTES];
+        let (chunks, _) = bytes.as_chunks_mut::<BYTES_PER_WORD>();
+        for (chunk, word) in chunks.iter_mut().zip(words) {
+            *chunk = word.to_le_bytes();
+        }
+        let len = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(FILE_NAME_BYTES);
+        let name = &bytes[..len];
+        let padding = &bytes[len..];
+        if name.is_empty()
+            || !name.iter().all(u8::is_ascii_graphic)
+            || padding.iter().any(|byte| *byte != 0)
+        {
+            return Err(Rejection::BadFileName);
+        }
+        Ok(Self { bytes, len })
+    }
+
+    /// The name as text.
+    pub fn as_str(&self) -> &str {
+        // Checked to be ASCII when the name was unpacked.
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+/// Bytes in a mailbox word.
+const BYTES_PER_WORD: usize = 4;
+
 /// What a host asked the device to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DebugCommand {
@@ -139,6 +218,10 @@ pub enum DebugCommand {
     /// Panic on purpose, so the panic record, the reboot and the reset cause
     /// can be checked on hardware.
     Panic,
+    /// List the SD card's root directory into the data buffer.
+    ListFiles,
+    /// Copy a piece of a file into the data buffer, from `offset` on.
+    ReadFile { name: FileName, offset: u32 },
 }
 
 /// Turn a command code and its argument words into a command for a panel
@@ -163,6 +246,11 @@ pub fn decode(
             Ok(DebugCommand::Touch(Gesture { from, to }))
         }
         COMMAND_PANIC => Ok(DebugCommand::Panic),
+        COMMAND_LIST_FILES => Ok(DebugCommand::ListFiles),
+        COMMAND_READ_FILE => Ok(DebugCommand::ReadFile {
+            name: FileName::from_words([first, second, third])?,
+            offset: fourth,
+        }),
         _ => Err(Rejection::UnknownCommand),
     }
 }
@@ -283,9 +371,66 @@ mod tests {
         );
     }
 
+    /// Pack a name the way the host script does.
+    fn name_words(name: &[u8]) -> [u32; ARG_WORDS] {
+        let mut bytes = [0; FILE_NAME_BYTES];
+        bytes[..name.len()].copy_from_slice(name);
+        let word = |index: usize| {
+            u32::from_le_bytes([
+                bytes[index * BYTES_PER_WORD],
+                bytes[index * BYTES_PER_WORD + 1],
+                bytes[index * BYTES_PER_WORD + 2],
+                bytes[index * BYTES_PER_WORD + 3],
+            ])
+        };
+        [word(0), word(1), word(2), 0]
+    }
+
+    #[test]
+    fn a_file_read_carries_its_name_and_offset() {
+        let mut args = name_words(b"roll_5m.bin");
+        args[3] = 4_096;
+        let Ok(DebugCommand::ReadFile { name, offset }) = decode(COMMAND_READ_FILE, args, &ROUND)
+        else {
+            panic!("a valid read was rejected");
+        };
+        assert_eq!(name.as_str(), "roll_5m.bin");
+        assert_eq!(offset, 4_096);
+    }
+
+    #[test]
+    fn a_name_of_the_full_length_is_kept_whole() {
+        let args = name_words(b"lifetime.bin");
+        let Ok(DebugCommand::ReadFile { name, .. }) = decode(COMMAND_READ_FILE, args, &ROUND)
+        else {
+            panic!("a valid read was rejected");
+        };
+        assert_eq!(name.as_str(), "lifetime.bin");
+    }
+
+    #[test]
+    fn names_that_are_empty_or_not_plain_text_are_rejected() {
+        let bad = Err(Rejection::BadFileName);
+        assert_eq!(decode(COMMAND_READ_FILE, NO_ARGS, &ROUND), bad);
+        assert_eq!(decode(COMMAND_READ_FILE, name_words(b"a b"), &ROUND), bad);
+        assert_eq!(decode(COMMAND_READ_FILE, name_words(b"a\0b"), &ROUND), bad);
+        assert_eq!(
+            decode(COMMAND_READ_FILE, name_words(&[0xC3, 0xA9]), &ROUND),
+            bad
+        );
+    }
+
+    #[test]
+    fn listing_files_takes_no_arguments() {
+        assert_eq!(
+            decode(COMMAND_LIST_FILES, NO_ARGS, &ROUND),
+            Ok(DebugCommand::ListFiles)
+        );
+    }
+
     #[test]
     fn unknown_commands_are_rejected() {
-        for code in [COMMAND_NONE, COMMAND_PANIC + 1, u32::MAX] {
+        for code in [COMMAND_NONE, COMMAND_READ_FILE + 1, u32::MAX] {
             assert_eq!(
                 decode(code, NO_ARGS, &ROUND),
                 Err(Rejection::UnknownCommand)

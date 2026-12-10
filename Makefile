@@ -35,12 +35,14 @@ FW_PROFILE  ?= debug
 FW_ELF      := target/$(ESP_TARGET)/$(FW_PROFILE)/baro-firmware
 PROBE_CHIP  := esp32s3
 DEVICE_SHOT ?= target/device-shots/device.png
+# Where `make device-pull` puts files copied off the device's SD card.
+DEVICE_FILES ?= target/device-files
 DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic
+.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic device-ls device-pull
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -68,6 +70,12 @@ device-swipe: ## Swipes on the running device's panel from X1=<px> Y1=<px> to X2
 
 device-panic: ## Makes the running device panic and reboot, to check its panic handling
 	$(DEVICE_CTL) panic
+
+device-ls: ## Lists the files on the running device's SD card
+	$(DEVICE_CTL) ls
+
+device-pull: ## Copies FILE=<name> off the running device's SD card into DEVICE_FILES/
+	$(DEVICE_CTL) pull $(FILE) $(DEVICE_FILES)/$(FILE)
 
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)

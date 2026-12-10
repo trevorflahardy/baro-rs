@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive a running device through its debug probe: show a page, tap, swipe.
+"""Drive a running device through its debug probe: show a page, tap, swipe, read its SD card.
 
 Looks up BARO_DEBUG_MAILBOX in the firmware ELF, writes a command into it
 with probe-rs and waits for the firmware to report what it did with it. The
@@ -16,7 +16,13 @@ import sys
 import time
 from pathlib import Path
 
-from device_probe import BYTES_PER_WORD, probe_read_words, probe_write_words, symbol_address
+from device_probe import (
+    BYTES_PER_WORD,
+    probe_read,
+    probe_read_words,
+    probe_write_words,
+    symbol_address,
+)
 
 MAILBOX_SYMBOL = b"BARO_DEBUG_MAILBOX"
 MAILBOX_MAGIC = 0x4241524F
@@ -34,12 +40,24 @@ COMMAND_GO_TO = 1
 COMMAND_TAP = 2
 COMMAND_SWIPE = 3
 COMMAND_PANIC = 4
+COMMAND_LIST_FILES = 5
+COMMAND_READ_FILE = 6
+
+# What the file commands answer in.
+DATA_SYMBOL = b"BARO_DEBUG_DATA"
+DATA_INFO_SYMBOL = b"BARO_DEBUG_DATA_INFO"
+DATA_BYTES = 2048
+DATA_INFO_WORDS = 2
+FILE_NAME_BYTES = 12
 
 RESULT_DONE = 1
 REJECTIONS = {
     2: "unknown command code",
     3: "unknown page code",
     4: "a coordinate is outside the panel (or under the bezel of a round one)",
+    5: "the file name is empty or not plain text",
+    6: "the device has no SD card",
+    7: "the SD card could not be read, or has no file of that name",
 }
 
 # Position of each sensor in `SensorType::ALL`.
@@ -76,6 +94,23 @@ def word(text: str) -> int:
     return value
 
 
+def file_name(text: str) -> str:
+    if not text or len(text) > FILE_NAME_BYTES or not text.isascii() or not text.isprintable() or " " in text:
+        raise argparse.ArgumentTypeError(
+            f"a file name is 1 to {FILE_NAME_BYTES} plain characters without spaces (an 8.3 name)"
+        )
+    return text
+
+
+def name_words(name: str) -> list[int]:
+    """A file name as the three argument words the firmware unpacks."""
+    padded = name.encode("ascii").ljust(FILE_NAME_BYTES, b"\0")
+    return [
+        int.from_bytes(padded[start : start + BYTES_PER_WORD], "little")
+        for start in range(0, FILE_NAME_BYTES, BYTES_PER_WORD)
+    ]
+
+
 def page_code(name: str) -> int:
     if name not in PAGES:
         raise argparse.ArgumentTypeError(f"unknown page {name!r}; use one of: {', '.join(PAGES)}")
@@ -108,6 +143,14 @@ def parse_arguments() -> argparse.Namespace:
 
     panic = commands.add_parser("panic", help="make the firmware panic, to test its panic handling")
     panic.set_defaults(words=lambda a: (COMMAND_PANIC, []))
+
+    ls = commands.add_parser("ls", help="list the files in the SD card's root directory")
+    ls.set_defaults(run=list_files)
+
+    pull = commands.add_parser("pull", help="copy a file off the SD card")
+    pull.add_argument("name", type=file_name, help="name in the card's root directory, at most 8.3")
+    pull.add_argument("out", type=Path, help="where to write it on this computer")
+    pull.set_defaults(run=pull_file)
 
     raw = commands.add_parser("raw", help="send a command code and argument words as they are")
     raw.add_argument("code", type=word)
@@ -145,13 +188,8 @@ def wait_for_ack(chip: str, address: int, request_id: int) -> int:
         time.sleep(ACK_POLL_INTERVAL_SECS)
 
 
-def main() -> None:
-    arguments = parse_arguments()
-    command, args = arguments.words(arguments)
-    if len(args) > ARG_WORDS:
-        raise SystemExit(f"a command takes at most {ARG_WORDS} argument words")
-    args = args + [0] * (ARG_WORDS - len(args))
-
+def checked_mailbox(arguments: argparse.Namespace) -> int:
+    """Address of the mailbox, once the device is seen to run this ELF's build."""
     address = mailbox_address(arguments.elf)
     mailbox = probe_read_words(arguments.chip, address, MAILBOX_WORDS)
     if mailbox[WORD_MAGIC] != MAILBOX_MAGIC:
@@ -159,6 +197,16 @@ def main() -> None:
             f"no debug mailbox at {address:#x} on the device (found {mailbox[WORD_MAGIC]:#010x}): "
             f"it runs a different build than {arguments.elf}. Nothing was written."
         )
+    return address
+
+
+def send(chip: str, address: int, command: int, args: list[int], sent: str) -> None:
+    """Have the firmware carry out one command; exit with its reason if it refuses."""
+    if len(args) > ARG_WORDS:
+        raise SystemExit(f"a command takes at most {ARG_WORDS} argument words")
+    args = args + [0] * (ARG_WORDS - len(args))
+
+    mailbox = probe_read_words(chip, address, MAILBOX_WORDS)
     if mailbox[WORD_COMMAND] != COMMAND_NONE:
         raise SystemExit(
             f"command {mailbox[WORD_COMMAND]} is still waiting in the mailbox: the firmware is not "
@@ -169,18 +217,64 @@ def main() -> None:
     while request_id == mailbox[WORD_ACK_ID]:
         request_id = secrets.randbelow(MAX_WORD) + 1
     # One write, lowest address first: the command word lands last.
-    probe_write_words(
-        arguments.chip, address + WORD_REQUEST_ID * BYTES_PER_WORD, [request_id, *args, command]
-    )
+    probe_write_words(chip, address + WORD_REQUEST_ID * BYTES_PER_WORD, [request_id, *args, command])
 
-    result = wait_for_ack(arguments.chip, address, request_id)
-    sent = " ".join(sys.argv[sys.argv.index(arguments.action) :])
+    result = wait_for_ack(chip, address, request_id)
     if result != RESULT_DONE:
         reason = REJECTIONS.get(result, f"result code {result}")
         raise SystemExit(f"the device rejected `{sent}`: {reason}")
+
+
+def data_symbol(elf: Path, name: bytes) -> int:
+    address = symbol_address(elf, name)
+    if address is None:
+        raise SystemExit(f"{name.decode()} is not in {elf}: its build cannot read the SD card.")
+    return address
+
+
+def read_answer(arguments: argparse.Namespace) -> tuple[bytes, int]:
+    """The valid bytes of the data buffer, and the length of the whole they are a piece of."""
+    info = data_symbol(arguments.elf, DATA_INFO_SYMBOL)
+    valid, total = probe_read_words(arguments.chip, info, DATA_INFO_WORDS)
+    valid = min(valid, DATA_BYTES)
+    words = -(-valid // BYTES_PER_WORD)
+    data = probe_read(arguments.chip, data_symbol(arguments.elf, DATA_SYMBOL), words) if words else b""
+    return data[:valid], total
+
+
+def list_files(arguments: argparse.Namespace, address: int) -> None:
+    send(arguments.chip, address, COMMAND_LIST_FILES, [], "ls")
+    listing, _ = read_answer(arguments)
+    sys.stdout.write(listing.decode("ascii", errors="replace"))
+
+
+def pull_file(arguments: argparse.Namespace, address: int) -> None:
+    contents = bytearray()
+    while True:
+        args = [*name_words(arguments.name), len(contents)]
+        send(arguments.chip, address, COMMAND_READ_FILE, args, f"pull {arguments.name}")
+        piece, total = read_answer(arguments)
+        contents += piece
+        if not piece or len(contents) >= total:
+            break
+    arguments.out.parent.mkdir(parents=True, exist_ok=True)
+    arguments.out.write_bytes(contents)
+    print(f"{arguments.out}: {len(contents)} bytes of {arguments.name}")
+
+
+def main() -> None:
+    arguments = parse_arguments()
+    address = checked_mailbox(arguments)
+    if hasattr(arguments, "run"):
+        arguments.run(arguments, address)
+        return
+
+    command, args = arguments.words(arguments)
+    sent = " ".join(sys.argv[sys.argv.index(arguments.action) :])
+    send(arguments.chip, address, command, args, sent)
     time.sleep(arguments.settle)
     print(f"done: {sent}")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
