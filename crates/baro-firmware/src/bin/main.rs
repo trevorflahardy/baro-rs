@@ -34,6 +34,8 @@ use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, Imu, SdCardSpi, 
 use baro_firmware::board_resources;
 use baro_firmware::clock;
 use baro_firmware::crash;
+#[cfg(feature = "render-profile")]
+use baro_firmware::cycle_counter;
 #[cfg(feature = "debug-mailbox")]
 use baro_firmware::debug_mailbox;
 use baro_firmware::drivers::max98357a::Max98357a;
@@ -316,6 +318,8 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(hal_config);
     report_boot_cause();
     restart_if_second_core_is_left_running();
+    #[cfg(feature = "render-profile")]
+    cycle_counter::register();
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_HEAP_BYTES);
     esp_alloc::heap_allocator!(size: INTERNAL_HEAP_BYTES);

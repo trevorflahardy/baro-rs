@@ -15,10 +15,11 @@ use log::{debug, error, info, trace};
 
 use crate::app_state::AppState;
 use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
-use crate::diagnostics::{
-    DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow, MAX_BENCH_FRAMES,
-    RENDER_BENCH_REPORT, RenderBenchReport, StageTiming,
-};
+#[cfg(feature = "render-profile")]
+use crate::diagnostics::render_profile;
+use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow};
+#[cfg(feature = "render-bench")]
+use crate::diagnostics::{MAX_BENCH_FRAMES, RENDER_BENCH_REPORT, RenderBenchReport, StageTiming};
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::{FrameBuffer, FrameLocation, PanelRows};
 use crate::pages::factory::{PageContext, back_target};
@@ -132,7 +133,9 @@ pub enum DisplayRequest {
     RefreshWifi,
     /// Draw the page on screen `frames` times (at most
     /// [`MAX_BENCH_FRAMES`]), time every stage and signal
-    /// [`RENDER_BENCH_REPORT`]. Nothing else runs meanwhile.
+    /// [`RENDER_BENCH_REPORT`]. Nothing else runs meanwhile. Only with the
+    /// `render-bench` feature.
+    #[cfg(feature = "render-bench")]
     Benchmark { frames: u8 },
 }
 
@@ -620,7 +623,9 @@ where
     }
 
     /// Draw the page on screen `frames` times, sending the whole frame each
-    /// time, and report how long each stage took.
+    /// time, and report how long each stage took (and, with the
+    /// `render-profile` feature, where the cycles went).
+    #[cfg(feature = "render-bench")]
     fn benchmark(&mut self, frames: usize) -> Result<(), <D as DrawTarget>::Error> {
         let frames = frames.min(MAX_BENCH_FRAMES);
         let mut clear = [0; MAX_BENCH_FRAMES];
@@ -634,6 +639,8 @@ where
         let _ = self.current_page.draw_page(&mut self.framebuffer);
         self.framebuffer.flush_all(&mut self.display)?;
 
+        #[cfg(feature = "render-profile")]
+        render_profile::reset();
         for frame in 0..frames {
             let started = (self.clock)();
             let _ = self.framebuffer.clear(Rgb565::BLACK);
@@ -653,12 +660,21 @@ where
         Page::mark_clean(&mut self.current_page);
         self.needs_redraw = false;
 
+        let frames_drawn = u32::try_from(frames).unwrap_or(u32::MAX);
+        #[cfg(feature = "render-profile")]
+        let profile = Some(
+            render_profile::snapshot()
+                .per_frame(frames_drawn, render_profile::cpu_mhz().unwrap_or_default()),
+        );
+        #[cfg(not(feature = "render-profile"))]
+        let profile = None;
         let report = RenderBenchReport {
-            frames: u32::try_from(frames).unwrap_or(u32::MAX),
+            frames: frames_drawn,
             clear: StageTiming::of(&mut clear[..frames]),
             page_draw: StageTiming::of(&mut page_draw[..frames]),
             compare: StageTiming::of(&mut compare[..frames]),
             send_whole: StageTiming::of(&mut send_whole[..frames]),
+            profile,
         };
         info!("Render benchmark:\n{}", report);
         RENDER_BENCH_REPORT.signal(report);
@@ -728,6 +744,7 @@ where
             }
             DisplayRequest::RefreshStatus => self.refresh_status(),
             DisplayRequest::RefreshWifi => self.refresh_wifi(),
+            #[cfg(feature = "render-bench")]
             DisplayRequest::Benchmark { frames } => self.benchmark(usize::from(frames))?,
         }
         self.take_page_actions(app_state).await;

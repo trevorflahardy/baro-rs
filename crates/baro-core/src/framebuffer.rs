@@ -25,6 +25,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use log::trace;
 
+use crate::diagnostics::render_profile::{self, Section};
 use crate::display_profile::DisplayProfile;
 use crate::ui::gfx::{Canvas, OPAQUE, blend};
 
@@ -312,6 +313,7 @@ impl FrameBuffer {
     where
         P: PanelRows,
     {
+        let _section = render_profile::enter(Section::Send);
         let band = band.aligned(self.width, self.height);
         trace!(
             "Flushing {}x{} band at ({}, {})",
@@ -339,6 +341,7 @@ impl FrameBuffer {
     where
         P: PanelRows,
     {
+        let _section = render_profile::enter(Section::Send);
         let area = Rectangle::new(
             Point::zero(),
             Size::new(self.width as u32, self.height as u32),
@@ -361,6 +364,7 @@ impl FrameBuffer {
     /// The pixels of row `y` that differ from what the panel shows, first to
     /// last, or `None` when the row is unchanged.
     fn changed_in_row(&self, y: usize) -> Option<DirtyRect> {
+        let _section = render_profile::enter(Section::Compare);
         let span = self.row_span(y, 0, self.width);
         let drawn = &self.pixels[span.clone()];
         let shown = &self.shown[span];
@@ -511,6 +515,7 @@ impl DrawTarget for FrameBuffer {
     }
 
     fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
+        let _section = render_profile::enter(Section::Clear);
         let raw = raw_of(color);
         // Rows not drawn on since the last clear to this colour still hold
         // it; on a page that leaves part of the glass empty that is memory

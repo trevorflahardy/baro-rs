@@ -9,6 +9,7 @@ use embedded_graphics::prelude::*;
 
 use super::blend::OPAQUE;
 use super::canvas::Canvas;
+use crate::diagnostics::render_profile::{self, Section};
 
 /// Coverage samples are 4 bits wide.
 const BITS_PER_SAMPLE: usize = 4;
@@ -151,6 +152,7 @@ impl Font {
         align: (HAlign, VAlign),
         color: Rgb565,
     ) -> u32 {
+        let _section = render_profile::enter(Section::Text);
         let width = self.text_width(text);
         let left = match align.0 {
             HAlign::Left => anchor.x,
