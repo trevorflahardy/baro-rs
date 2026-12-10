@@ -82,6 +82,10 @@ const INTERNAL_HEAP_BYTES: usize = 74_000;
 /// claims after boot (73 744 bytes on the ESP32-S3).
 const RECLAIMED_HEAP_BYTES: usize = 72_000;
 
+/// Timestamp of the first reading when the time is unknown: readings are
+/// then counted in seconds from boot.
+const BOOT_TIME_SECS: u32 = 0;
+
 /// Internal RAM that should stay free: room for the radio and DMA buffers,
 /// which cannot live in PSRAM. The heartbeat warns below it.
 const INTERNAL_FREE_MINIMUM_BYTES: u32 = 24 * 1024;
@@ -579,73 +583,59 @@ async fn main(spawner: Spawner) -> ! {
     });
     DEVICE_STATUS.update(|status| status.time = time_fix);
 
-    // We can operate when WiFi is up (live) or the RTC gave us a valid time
-    // (offline). With neither, we have no trustworthy clock -- show the error.
-    let can_run = wifi_connected || time.is_some();
-    let initial_time = time.unwrap_or(0);
+    // Readings are always taken and shown. Without a time they are counted
+    // from boot and not stored: a reading written under a made-up time could
+    // never be placed.
+    let time_known = time.is_some();
+    {
+        let mut state = app_state_ref.lock().await;
+        state.wifi_connected = wifi_connected;
+        state.time_known = time_known;
+        state.run_state = AppRunState::WifiConnected;
 
-    if can_run {
+        if let Some(t) = time
+            && let Some(storage) = state.storage_manager_mut()
         {
-            let mut state = app_state_ref.lock().await;
-            state.wifi_connected = wifi_connected;
-            state.time_known = time.is_some();
-            state.run_state = AppRunState::WifiConnected;
-
-            // Initialize storage with the real time when we have one.
-            if let Some(t) = time
-                && let Some(storage) = state.storage_manager_mut()
-            {
-                match storage.init(t).await {
-                    Ok(_) => info!("Storage initialized with time: {}", t),
-                    Err(e) => {
-                        error!("Storage init failed: {:?}", e);
-                        if sd_card_present {
-                            DEVICE_STATUS.update(|status| {
-                                status.sd_card = Some(SdCardState::StorageFailed);
-                            });
-                        }
+            match storage.init(t).await {
+                Ok(_) => info!("Storage initialized with time: {}", t),
+                Err(e) => {
+                    error!("Storage init failed: {:?}", e);
+                    if sd_card_present {
+                        DEVICE_STATUS.update(|status| {
+                            status.sd_card = Some(SdCardState::StorageFailed);
+                        });
                     }
                 }
             }
         }
-
-        info!("Time source available -- navigating to Home page");
-        display_sender
-            .send(DisplayRequest::NavigateToPage(
-                BOOT_PAGE.unwrap_or(PageId::Home),
-            ))
-            .await;
-
-        if !sd_card_present {
-            warn!("SD card unavailable -- readings are shown but not stored");
-        }
-        info!("Starting sensor and storage tasks...");
-        let sensors = SensorsState::new(board.i2c_bus);
-        spawn_task!(
-            spawner,
-            "sensor reading",
-            background_sensor_reading_task(sensors, app_state_ref, initial_time)
-        );
-        spawn_task!(
-            spawner,
-            "storage event processing",
-            storage_event_processing_task(app_state_ref)
-        );
-        info!("Sensor and storage tasks started");
-    } else {
-        info!("No WiFi and no valid RTC time -- showing WiFi error page");
-        {
-            let mut state = app_state_ref.lock().await;
-            state.wifi_connected = false;
-            state.time_known = false;
-            state.run_state = AppRunState::Error;
-        }
-        display_sender
-            .send(DisplayRequest::NavigateToPage(
-                BOOT_PAGE.unwrap_or(PageId::WifiStatus),
-            ))
-            .await;
     }
+
+    if !sd_card_present {
+        warn!("SD card unavailable -- readings are shown but not stored");
+    } else if !time_known {
+        warn!("No Wi-Fi time and no valid RTC time -- readings are shown but not stored");
+        DEVICE_STATUS.update(|status| status.sd_card = Some(SdCardState::NoClock));
+    }
+
+    display_sender
+        .send(DisplayRequest::NavigateToPage(
+            BOOT_PAGE.unwrap_or(PageId::Home),
+        ))
+        .await;
+
+    info!("Starting sensor and storage tasks...");
+    let sensors = SensorsState::new(board.i2c_bus);
+    spawn_task!(
+        spawner,
+        "sensor reading",
+        background_sensor_reading_task(sensors, app_state_ref, time.unwrap_or(BOOT_TIME_SECS))
+    );
+    spawn_task!(
+        spawner,
+        "storage event processing",
+        storage_event_processing_task(app_state_ref, time_known)
+    );
+    info!("Sensor and storage tasks started");
 
     info!("All tasks spawned\n");
 
@@ -743,7 +733,10 @@ async fn wifi_link_task(stack: NetStack) {
 
 #[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
-async fn storage_event_processing_task(app_state: &'static ConcreteGlobalStateType) {
+async fn storage_event_processing_task(
+    app_state: &'static ConcreteGlobalStateType,
+    store_readings: bool,
+) {
     info!("Storage event processing task started");
 
     let mut subscriber = match ROLLUP_CHANNEL.subscriber() {
@@ -759,7 +752,7 @@ async fn storage_event_processing_task(app_state: &'static ConcreteGlobalStateTy
         let event = subscriber.next_message_pure().await;
         debug!("Storage task: Received rollup event");
 
-        {
+        if store_readings {
             let mut state = app_state.lock().await;
             if let Some(storage) = state.storage_manager_mut()
                 && let Err(e) = storage.process_event(event).await

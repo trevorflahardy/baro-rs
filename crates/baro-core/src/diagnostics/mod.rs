@@ -17,6 +17,6 @@ pub use heartbeat::Heartbeat;
 pub use panic_record::{PANIC_MESSAGE_CAPACITY, PANIC_RECORD_MAGIC, PanicMessage, PanicText};
 pub use reset::ResetCause;
 pub use status::{
-    DEVICE_STATUS, DeviceStatus, DeviceStatusStore, HeapUsage, I2cDevicePresence, MAX_I2C_DEVICES,
-    SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
+    DEVICE_STATUS, DeviceStatus, DeviceStatusStore, EARLIEST_PLAUSIBLE_UNIX_SECS, HeapUsage,
+    I2cDevicePresence, MAX_I2C_DEVICES, SdCardState, SensorCount, TimeFix, TimeSource, WifiLink,
 };

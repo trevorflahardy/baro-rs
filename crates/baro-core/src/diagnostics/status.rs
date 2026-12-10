@@ -38,6 +38,9 @@ pub enum SdCardState {
     Ready { size_bytes: u64 },
     /// A card answered but storage on it could not be initialized.
     StorageFailed,
+    /// A card is mounted, but the time is unknown, so nothing is written:
+    /// a reading stored under a made-up time could never be placed.
+    NoClock,
 }
 
 /// State of the Wi-Fi link.
@@ -67,6 +70,9 @@ impl TimeSource {
         }
     }
 }
+/// 2025-01-01T00:00:00Z. A Unix time earlier than this is not a real time:
+/// it is seconds counted from boot by a device that never learned the time.
+pub const EARLIEST_PLAUSIBLE_UNIX_SECS: u32 = 1_735_689_600;
 
 /// A known time: the Unix time at one moment of the device's uptime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
