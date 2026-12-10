@@ -480,7 +480,9 @@ where
             }
             Action::JoinNetwork(credentials) => {
                 info!(" Joining Wi-Fi network {}", credentials.name.as_str());
-                wifi::request(WifiCommand::Join(credentials));
+                if !wifi::request_join(credentials) {
+                    self.refresh_wifi();
+                }
             }
             Action::ForgetNetwork => {
                 wifi::request(WifiCommand::Forget);

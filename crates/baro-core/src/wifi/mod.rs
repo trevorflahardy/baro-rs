@@ -54,6 +54,17 @@ pub fn request(command: WifiCommand) -> bool {
     sent
 }
 
+/// Ask the radio to join a network. A request that does not fit the
+/// queue is published as a failed attempt, so the page that asked hears an
+/// outcome either way.
+pub fn request_join(credentials: Credentials) -> bool {
+    let sent = request(WifiCommand::Join(credentials));
+    if !sent {
+        WIFI_STATE.update(|state| state.record_dropped_join(credentials.name));
+    }
+    sent
+}
+
 /// Where the radio task takes its commands from.
 pub fn commands() -> Receiver<'static, CriticalSectionRawMutex, WifiCommand, COMMAND_QUEUE_DEPTH> {
     WIFI_COMMANDS.receiver()

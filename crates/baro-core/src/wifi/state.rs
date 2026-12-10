@@ -156,6 +156,17 @@ impl WifiState {
             join_attempts: 0,
         }
     }
+
+    /// Record a join that never reached the radio (its queue was full) as
+    /// an attempt that failed, so the page waiting for it is not left on
+    /// "Joining..." with no outcome.
+    pub fn record_dropped_join(&mut self, name: NetworkName) {
+        self.join_attempts = self.join_attempts.wrapping_add(1);
+        self.link = LinkState::Failed {
+            name,
+            reason: JoinFailure::Refused,
+        };
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +192,22 @@ mod tests {
         let names: Vec<&str> = listed.iter().map(|network| network.name.as_str()).collect();
         assert_eq!(names, ["Office", "Home"]);
         assert_eq!(listed[0].signal_dbm, -50);
+    }
+
+    #[test]
+    fn a_dropped_join_ends_as_a_later_failed_attempt() {
+        let mut state = WifiState::new();
+        let name = NetworkName::truncated("Attic");
+        let asked_at = state.join_attempts;
+        state.record_dropped_join(name);
+        assert!(state.join_attempts > asked_at);
+        assert_eq!(
+            state.link,
+            LinkState::Failed {
+                name,
+                reason: JoinFailure::Refused
+            }
+        );
     }
 
     #[test]

@@ -184,16 +184,18 @@ impl Radio {
     /// the time.
     async fn join(&mut self, credentials: Credentials) {
         let name = credentials.name;
+        // Counted before anything can fail, so the page that asked takes
+        // even an early failure as the outcome of its request.
+        publish(|state| {
+            state.join_attempts = state.join_attempts.wrapping_add(1);
+            state.link = LinkState::Joining(name);
+        });
         let Some(config) = station_config(&credentials) else {
             warn!("Wi-Fi network {} cannot be configured", name.as_str());
             publish_outcome(Err(JoinFailure::Refused), name);
             return;
         };
         info!("Joining Wi-Fi network {}", name.as_str());
-        publish(|state| {
-            state.join_attempts = state.join_attempts.wrapping_add(1);
-            state.link = LinkState::Joining(name);
-        });
         let outcome = self.connect(&config).await;
         publish_outcome(outcome, name);
         if outcome.is_ok() {
@@ -302,7 +304,8 @@ impl Radio {
 }
 
 /// The station configuration for `credentials`: open without a
-/// passphrase, WPA2 (which also joins WPA2/WPA3 networks) with one.
+/// passphrase, WPA2 personal with one. ESP-IDF takes the mode as the
+/// weakest to accept; whether WPA3 networks join is not yet checked.
 fn station_config(credentials: &Credentials) -> Option<WifiConfig> {
     let ssid = Ssid::try_from(credentials.name.as_str()).ok()?;
     let authentication = if credentials.passphrase.is_empty() {
