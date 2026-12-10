@@ -5,6 +5,8 @@ Only one probe-rs process can hold the probe, so these fail while `make run`
 or `make attach` is running.
 """
 
+from __future__ import annotations
+
 import struct
 import subprocess
 import tempfile
