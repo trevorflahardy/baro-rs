@@ -240,18 +240,22 @@ impl DiagnosticsPage {
         }
     }
 
-    /// Whether `status` changes what the section on screen shows. Motion is
-    /// reported far more often than the rest, and only its own section
-    /// follows it.
+    /// Whether `status` is a reason to draw the section on screen again.
+    ///
+    /// Motion is reported far more often than the rest, and only its own
+    /// section follows it. Frame timing changes with every frame drawn, so a
+    /// section that followed it would draw without end; the timing shown is
+    /// brought up to date when anything else changes.
     fn shows_change(&self, status: &DeviceStatus) -> bool {
         if self.section == Section::Motion {
             return self.status.motion != status.motion;
         }
-        let apart_from_motion = DeviceStatus {
+        let apart_from_motion_and_frames = DeviceStatus {
             motion: self.status.motion,
+            frames: self.status.frames,
             ..status.clone()
         };
-        self.status != apart_from_motion
+        self.status != apart_from_motion_and_frames
     }
 
     const fn tone_color(tone: Tone) -> Rgb565 {
@@ -720,6 +724,37 @@ mod tests {
         page.mark_clean();
         page.status.uptime_secs = None;
         assert!(!page.on_event(&later), "motion did not change");
+    }
+
+    #[test]
+    fn the_frame_just_drawn_is_no_reason_to_draw_again() {
+        let mut page = DiagnosticsPage::new(DisplayProfile::ROUND_466);
+        let mut status = widest_status();
+        page.on_event(&PageEvent::DeviceStatus(Box::new(status.clone())));
+
+        let drawn = FrameSample {
+            draw_micros: 1,
+            flush_micros: 1,
+            flushed: None,
+        };
+        status.frames = Some(FrameReport {
+            last: drawn,
+            interval: None,
+        });
+        let after_a_frame = PageEvent::DeviceStatus(Box::new(status.clone()));
+        for section in Section::ALL {
+            show(&mut page, section);
+            page.mark_clean();
+            assert!(!page.on_event(&after_a_frame), "{section:?}");
+            assert!(!page.is_dirty(), "{section:?}");
+        }
+
+        // The next change of anything else shows the newest timing.
+        status.uptime_secs = Some(2);
+        show(&mut page, Section::Performance);
+        page.mark_clean();
+        assert!(page.on_event(&PageEvent::DeviceStatus(Box::new(status.clone()))));
+        assert_eq!(page.status.frames, status.frames);
     }
 
     #[test]
