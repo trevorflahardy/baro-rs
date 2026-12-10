@@ -8,6 +8,7 @@
 
 use embedded_graphics::prelude::Point;
 
+use crate::diagnostics::render_bench::MAX_BENCH_FRAMES;
 use crate::display_profile::DisplayProfile;
 use crate::sensors::SensorType;
 use crate::ui::core::{PageId, TouchEvent, TouchPoint};
@@ -57,6 +58,14 @@ pub const COMMAND_LIST_FILES: u32 = 5;
 /// 3 is the byte offset to read from.
 pub const COMMAND_READ_FILE: u32 = 6;
 
+/// Draw the page on screen argument 0 times (1 to
+/// [`MAX_BENCH_FRAMES`]), sending the whole frame each time, and write how
+/// long each stage took into the data buffer as text.
+pub const COMMAND_RENDER_BENCH: u32 = 7;
+/// Write the timing of the frame last drawn into the data buffer as text;
+/// takes no arguments.
+pub const COMMAND_LAST_FRAME: u32 = 8;
+
 /// Longest file name a command can carry: an 8.3 name with its dot.
 pub const FILE_NAME_BYTES: usize = 12;
 
@@ -86,6 +95,8 @@ pub const RESULT_BAD_FILE_NAME: u32 = 5;
 pub const RESULT_NO_CARD: u32 = 6;
 /// See [`Rejection::FileError`].
 pub const RESULT_FILE_ERROR: u32 = 7;
+/// See [`Rejection::BadFrameCount`].
+pub const RESULT_BAD_FRAME_COUNT: u32 = 8;
 
 pub const PAGE_HOME: u32 = 0;
 pub const PAGE_SETTINGS: u32 = 1;
@@ -117,6 +128,8 @@ pub enum Rejection {
     NoCard,
     /// The card could not be read, or has no file of that name.
     FileError,
+    /// A benchmark draws 1 to [`MAX_BENCH_FRAMES`] frames.
+    BadFrameCount,
 }
 
 impl Rejection {
@@ -129,6 +142,7 @@ impl Rejection {
             Self::BadFileName => RESULT_BAD_FILE_NAME,
             Self::NoCard => RESULT_NO_CARD,
             Self::FileError => RESULT_FILE_ERROR,
+            Self::BadFrameCount => RESULT_BAD_FRAME_COUNT,
         }
     }
 }
@@ -222,6 +236,10 @@ pub enum DebugCommand {
     ListFiles,
     /// Copy a piece of a file into the data buffer, from `offset` on.
     ReadFile { name: FileName, offset: u32 },
+    /// Time the stages of drawing the page on screen, over `frames` frames.
+    RenderBench { frames: u8 },
+    /// Report the timing of the frame last drawn.
+    LastFrame,
 }
 
 /// Turn a command code and its argument words into a command for a panel
@@ -251,6 +269,12 @@ pub fn decode(
             name: FileName::from_words([first, second, third])?,
             offset: fourth,
         }),
+        COMMAND_RENDER_BENCH => u8::try_from(first)
+            .ok()
+            .filter(|frames| (1..=MAX_BENCH_FRAMES).contains(&usize::from(*frames)))
+            .map(|frames| DebugCommand::RenderBench { frames })
+            .ok_or(Rejection::BadFrameCount),
+        COMMAND_LAST_FRAME => Ok(DebugCommand::LastFrame),
         _ => Err(Rejection::UnknownCommand),
     }
 }
@@ -371,6 +395,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_benchmark_draws_one_to_the_most_frames() {
+        let bench = |frames: u32| decode(COMMAND_RENDER_BENCH, [frames, 0, 0, 0], &ROUND);
+        assert_eq!(bench(8), Ok(DebugCommand::RenderBench { frames: 8 }));
+        assert_eq!(bench(0), Err(Rejection::BadFrameCount));
+        assert_eq!(
+            bench(MAX_BENCH_FRAMES as u32 + 1),
+            Err(Rejection::BadFrameCount)
+        );
+        assert_eq!(
+            decode(COMMAND_LAST_FRAME, NO_ARGS, &ROUND),
+            Ok(DebugCommand::LastFrame)
+        );
+    }
+
     /// Pack a name the way the host script does.
     fn name_words(name: &[u8]) -> [u32; ARG_WORDS] {
         let mut bytes = [0; FILE_NAME_BYTES];
@@ -430,7 +469,7 @@ mod tests {
 
     #[test]
     fn unknown_commands_are_rejected() {
-        for code in [COMMAND_NONE, COMMAND_READ_FILE + 1, u32::MAX] {
+        for code in [COMMAND_NONE, COMMAND_LAST_FRAME + 1, u32::MAX] {
             assert_eq!(
                 decode(code, NO_ARGS, &ROUND),
                 Err(Rejection::UnknownCommand)

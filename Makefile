@@ -40,12 +40,13 @@ DEVICE_FILES ?= target/device-files
 # What `make device-history` reads and how many of its newest records it prints.
 FILE        ?= roll_5m.bin
 LAST        ?= 12
+FRAMES      ?= 16
 DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic device-ls device-pull device-history
+.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-bench device-last-frame device-panic device-ls device-pull device-history
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -70,6 +71,12 @@ device-tap: ## Taps the running device's panel at X=<px> Y=<px>
 
 device-swipe: ## Swipes on the running device's panel from X1=<px> Y1=<px> to X2=<px> Y2=<px>
 	$(DEVICE_CTL) swipe $(X1) $(Y1) $(X2) $(Y2)
+
+device-bench: ## Times the stages of drawing the page the running device shows, over FRAMES frames
+	$(DEVICE_CTL) bench $(FRAMES)
+
+device-last-frame: ## Prints how long the frame the running device last drew took
+	$(DEVICE_CTL) last-frame
 
 device-panic: ## Makes the running device panic and reboot, to check its panic handling
 	$(DEVICE_CTL) panic

@@ -1,13 +1,18 @@
-//! PSRAM-backed framebuffer with per-pixel change detection.
+//! PSRAM-backed framebuffer that sends the panel only what changed.
 //!
-//! All page drawing targets this RAM buffer instead of the SPI display.
-//! After drawing completes, only the rectangular region containing changed
-//! pixels is flushed to the hardware display in a single SPI transaction.
+//! All page drawing targets this RAM buffer instead of the display. A page
+//! clears its area and redraws it; at flush time each drawn row is compared
+//! with the copy of what the panel shows, and the rows that differ are sent
+//! as a few rectangles ("bands"), each in one transfer.
 //!
-//! The flushed region always starts on an even pixel and spans an even number
-//! of pixels in both directions (when the panel itself has even sides). Some
-//! AMOLED controllers (the CO5300) ignore windows that do not; aligning on
-//! every panel costs at most one extra row and column per flush.
+//! Pixels are kept as raw RGB565 words, so clearing is a slice fill,
+//! comparing two rows is a memory compare and a band reaches the panel as
+//! whole row slices ([`PanelRows`]) instead of pixel by pixel.
+//!
+//! Every band starts on an even pixel and spans an even number of pixels in
+//! both directions (when the panel itself has even sides). Some AMOLED
+//! controllers (the CO5300) ignore windows that do not; aligning on every
+//! panel costs at most one extra row and column per band.
 
 extern crate alloc;
 
@@ -15,18 +20,89 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use log::debug;
+use log::trace;
 
 use crate::display_profile::DisplayProfile;
-use crate::ui::gfx::{Canvas, blend};
+use crate::ui::gfx::{Canvas, OPAQUE, blend};
 
-/// Granularity, in pixels, of the region [`FrameBuffer::flush`] sends.
+/// Granularity, in pixels, of the regions [`FrameBuffer::flush`] sends.
 const FLUSH_ALIGNMENT_PX: usize = 2;
 
-/// Bounding box of pixels that have changed since the last flush.
-#[derive(Debug, Clone, Copy)]
+/// What opening one more window on the panel is taken to cost, in pixels
+/// sent. Two changed regions go out as one band when that resends fewer
+/// unchanged pixels than this.
+const BAND_MERGE_COST_PX: usize = 512;
+
+/// The raw RGB565 word of `color`.
+#[inline]
+fn raw_of(color: Rgb565) -> u16 {
+    RawU16::from(color).into_inner()
+}
+
+/// The colour of a raw RGB565 word.
+#[inline]
+fn color_of(raw: u16) -> Rgb565 {
+    Rgb565::from(RawU16::new(raw))
+}
+
+/// A panel that is written a rectangle of whole rows at a time.
+pub trait PanelRows {
+    type Error;
+
+    /// Write `rows`, top to bottom, into `area` of the panel. Each row holds
+    /// one native-endian RGB565 word per pixel of the area's width.
+    fn write_rows<'a, I>(&mut self, area: &Rectangle, rows: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = &'a [u16]>;
+}
+
+/// Any draw target as a [`PanelRows`], written through `fill_contiguous`:
+/// for the simulator and tests, where speed does not matter.
+pub struct ByPixel<'a, D>(pub &'a mut D);
+
+impl<D> PanelRows for ByPixel<'_, D>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    type Error = D::Error;
+
+    fn write_rows<'a, I>(&mut self, area: &Rectangle, rows: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = &'a [u16]>,
+    {
+        let colors = rows.flat_map(|row| row.iter().copied().map(color_of));
+        self.0.fill_contiguous(area, colors)
+    }
+}
+
+/// A span of rows, both ends included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowRange {
+    first: usize,
+    last: usize,
+}
+
+impl RowRange {
+    /// The smallest range that holds `self` and `other`.
+    fn union(self, other: Self) -> Self {
+        Self {
+            first: self.first.min(other.first),
+            last: self.last.max(other.last),
+        }
+    }
+
+    /// `range` grown to hold `other` as well.
+    fn joined(range: Option<Self>, other: Self) -> Self {
+        range.map_or(other, |range| range.union(other))
+    }
+}
+
+/// A rectangle of pixels, all four bounds included: the bounding box of a
+/// change, or a band on its way to the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DirtyRect {
     min_x: usize,
     min_y: usize,
@@ -35,12 +111,34 @@ struct DirtyRect {
 }
 
 impl DirtyRect {
-    /// Expand the dirty region to include the given pixel coordinate.
-    fn expand(&mut self, x: usize, y: usize) {
-        self.min_x = self.min_x.min(x);
-        self.min_y = self.min_y.min(y);
-        self.max_x = self.max_x.max(x);
-        self.max_y = self.max_y.max(y);
+    /// The smallest rect that holds `self` and `other`.
+    fn union(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.min(other.min_x),
+            min_y: self.min_y.min(other.min_y),
+            max_x: self.max_x.max(other.max_x),
+            max_y: self.max_y.max(other.max_y),
+        }
+    }
+
+    fn width(self) -> usize {
+        self.max_x - self.min_x + 1
+    }
+
+    fn height(self) -> usize {
+        self.max_y - self.min_y + 1
+    }
+
+    fn pixel_count(self) -> usize {
+        self.width() * self.height()
+    }
+
+    /// Whether sending `self` and `other` as one rect costs no more than
+    /// sending them apart, counting [`BAND_MERGE_COST_PX`] for the second
+    /// window.
+    fn merges_with(self, other: Self) -> bool {
+        self.union(other).pixel_count()
+            <= self.pixel_count() + other.pixel_count() + BAND_MERGE_COST_PX
     }
 
     /// Grow the rect outward to [`FLUSH_ALIGNMENT_PX`] boundaries, staying
@@ -58,14 +156,11 @@ impl DirtyRect {
         }
     }
 
-    /// Create a new dirty rect covering a single pixel.
-    fn from_point(x: usize, y: usize) -> Self {
-        Self {
-            min_x: x,
-            min_y: y,
-            max_x: x,
-            max_y: y,
-        }
+    fn area(self) -> Rectangle {
+        Rectangle::new(
+            Point::new(self.min_x as i32, self.min_y as i32),
+            Size::new(self.width() as u32, self.height() as u32),
+        )
     }
 }
 
@@ -86,15 +181,23 @@ pub struct FrameLocation {
 /// Heap-allocates two buffers of two bytes per pixel of the given
 /// [`DisplayProfile`]: the frame being drawn and the frame the panel shows
 /// (434,312 bytes each at 466x466). Pages clear their area and redraw it;
-/// comparing the two at flush time sends only the pixels that ended up
+/// comparing the two at flush time sends only the rows that ended up
 /// different.
 pub struct FrameBuffer {
-    pixels: Vec<Rgb565>,
+    /// The frame being drawn, as raw RGB565 words in row order.
+    pixels: Vec<u16>,
     /// What the panel currently shows: the frame as of the last flush.
-    shown: Vec<Rgb565>,
+    shown: Vec<u16>,
     width: usize,
     height: usize,
-    dirty: Option<DirtyRect>,
+    /// Rows drawn on since the frame was last cleared. Every other row holds
+    /// `background`, so the next clear only has to fill these.
+    inked: Option<RowRange>,
+    /// Rows cleared since the last flush: with `inked`, the rows that may
+    /// differ from what the panel shows.
+    cleared: Option<RowRange>,
+    /// The colour the frame was last cleared to, once it has been.
+    background: Option<u16>,
     /// Whether `shown` matches the panel. A panel powers up with whatever
     /// its memory held, so until the first whole frame is sent it does not.
     panel_synced: bool,
@@ -105,126 +208,183 @@ impl FrameBuffer {
     ///
     /// The allocation lands in PSRAM via the global allocator.
     pub fn new(profile: &DisplayProfile) -> Self {
+        let black = raw_of(Rgb565::BLACK);
         Self {
-            pixels: vec![Rgb565::BLACK; profile.pixel_count()],
-            shown: vec![Rgb565::BLACK; profile.pixel_count()],
+            pixels: vec![black; profile.pixel_count()],
+            shown: vec![black; profile.pixel_count()],
             width: profile.width_px() as usize,
             height: profile.height_px() as usize,
-            dirty: None,
+            inked: None,
+            cleared: None,
+            background: Some(black),
             panel_synced: false,
         }
     }
 
-    /// Write a single pixel, expanding the dirty rect only if the color changed.
+    /// Note that rows `first..=last` were drawn on.
     #[inline]
-    fn set_pixel(&mut self, x: usize, y: usize, color: Rgb565) {
-        let idx = y * self.width + x;
-        if self.pixels[idx] != color {
-            self.pixels[idx] = color;
-            match &mut self.dirty {
-                Some(rect) => rect.expand(x, y),
-                None => self.dirty = Some(DirtyRect::from_point(x, y)),
-            }
-        }
+    fn ink_rows(&mut self, first: usize, last: usize) {
+        self.inked = Some(RowRange::joined(self.inked, RowRange { first, last }));
     }
 
-    /// Flush the dirty region to a hardware display, then reset the dirty state.
+    /// The pixels of row `y` from column `x_start` up to `x_end`.
+    #[inline]
+    fn row_span(&self, y: usize, x_start: usize, x_end: usize) -> core::ops::Range<usize> {
+        y * self.width + x_start..y * self.width + x_end
+    }
+
+    /// Set the on-surface part of columns `x_start..x_end` of row `y`.
+    fn fill_span(&mut self, x_start: i32, x_end: i32, y: i32, raw: u16) {
+        let Some((y, columns)) = self.visible_span(x_start, x_end, y) else {
+            return;
+        };
+        let span = self.row_span(y, columns.start, columns.end);
+        self.pixels[span].fill(raw);
+        self.ink_rows(y, y);
+    }
+
+    /// The part of columns `x_start..x_end` of row `y` that is on the
+    /// surface, or `None` when none of it is.
+    fn visible_span(
+        &self,
+        x_start: i32,
+        x_end: i32,
+        y: i32,
+    ) -> Option<(usize, core::ops::Range<usize>)> {
+        let y = usize::try_from(y).ok().filter(|y| *y < self.height)?;
+        let start = usize::try_from(x_start.max(0)).ok()?;
+        let end = usize::try_from(x_end).ok()?.min(self.width);
+        (start < end).then_some((y, start..end))
+    }
+
+    /// Send the panel the rows that differ from what it shows.
     ///
-    /// Only the bounding rectangle of changed pixels, grown to even
-    /// boundaries, is sent via `fill_contiguous`. If nothing changed, this is
+    /// Changed rows go out as bands: rectangles grown to even boundaries,
+    /// each as wide as its rows' changes reach. If nothing changed, this is
     /// a no-op. The first flush sends the whole frame, because the panel's
-    /// contents are unknown until then. Returns the size of the rectangle
-    /// sent, `None` when nothing was.
-    pub fn flush<D>(&mut self, display: &mut D) -> Result<Option<Size>, D::Error>
+    /// contents are unknown until then. Returns the size of the box around
+    /// everything sent, `None` when nothing was.
+    pub fn flush<P>(&mut self, panel: &mut P) -> Result<Option<Size>, P::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        P: PanelRows,
     {
         if !self.panel_synced {
-            self.flush_all(display)?;
+            self.flush_all(panel)?;
             return Ok(Some(Size::new(self.width as u32, self.height as u32)));
         }
-        let Some(touched) = self.dirty.take() else {
+        let Some(rows) = self.unsent_rows() else {
             return Ok(None);
         };
-        // A page clears its area and redraws it, so most touched pixels end
-        // up exactly as the panel already shows them. Send only what differs.
-        let Some(rect) = self.changed_within(touched) else {
-            return Ok(None);
-        };
-        let rect = rect.aligned(self.width, self.height);
+        // A page clears its area and redraws it, so most rows end up exactly
+        // as the panel already shows them. Send only what differs.
+        let mut sent: Option<DirtyRect> = None;
+        let mut band: Option<DirtyRect> = None;
+        for y in rows.first..=rows.last {
+            let Some(changed) = self.changed_in_row(y) else {
+                continue;
+            };
+            band = Some(match band {
+                Some(open) if open.merges_with(changed) => open.union(changed),
+                Some(open) => {
+                    sent = Some(self.send_band(open, sent, panel)?);
+                    changed
+                }
+                None => changed,
+            });
+        }
+        if let Some(open) = band {
+            sent = Some(self.send_band(open, sent, panel)?);
+        }
+        // Rows a failed send leaves different are found again by the next
+        // flush: the ranges are only forgotten here.
+        self.cleared = None;
+        Ok(sent.map(|sent| sent.area().size))
+    }
 
-        let width = rect.max_x - rect.min_x + 1;
-        let height = rect.max_y - rect.min_y + 1;
-
-        debug!(
-            "Flushing {}x{} dirty region at ({}, {})",
-            width, height, rect.min_x, rect.min_y
+    /// Send one band, aligned, and note that the panel now shows it.
+    /// Returns the box around it and everything `sent` before.
+    fn send_band<P>(
+        &mut self,
+        band: DirtyRect,
+        sent: Option<DirtyRect>,
+        panel: &mut P,
+    ) -> Result<DirtyRect, P::Error>
+    where
+        P: PanelRows,
+    {
+        let band = band.aligned(self.width, self.height);
+        trace!(
+            "Flushing {}x{} band at ({}, {})",
+            band.width(),
+            band.height(),
+            band.min_x,
+            band.min_y
         );
-
-        let area = Rectangle::new(
-            Point::new(rect.min_x as i32, rect.min_y as i32),
-            Size::new(width as u32, height as u32),
-        );
-
-        // Borrow the pixel slice so the closure captures a shared reference,
-        // avoiding the `FnMut` escaping-reference issue with `&mut self`.
         let pixels = &self.pixels;
         let stride = self.width;
-        let pixel_iter = (rect.min_y..=rect.max_y).flat_map(move |y| {
-            let row_start = y * stride + rect.min_x;
-            pixels[row_start..row_start + width].iter().copied()
-        });
+        let rows = (band.min_y..=band.max_y)
+            .map(|y| &pixels[y * stride + band.min_x..=y * stride + band.max_x]);
+        panel.write_rows(&band.area(), rows)?;
 
-        display.fill_contiguous(&area, pixel_iter)?;
-
-        for y in rect.min_y..=rect.max_y {
-            let row = y * stride + rect.min_x..y * stride + rect.min_x + width;
-            self.shown[row.clone()].copy_from_slice(&self.pixels[row]);
+        for y in band.min_y..=band.max_y {
+            let span = self.row_span(y, band.min_x, band.max_x + 1);
+            self.shown[span.clone()].copy_from_slice(&self.pixels[span]);
         }
-        Ok(Some(area.size))
+        Ok(sent.map_or(band, |sent| sent.union(band)))
     }
 
     /// Send the whole frame, whatever the panel is thought to show. For
     /// targets whose contents were changed behind the framebuffer's back.
-    pub fn flush_all<D>(&mut self, display: &mut D) -> Result<(), D::Error>
+    pub fn flush_all<P>(&mut self, panel: &mut P) -> Result<(), P::Error>
     where
-        D: DrawTarget<Color = Rgb565>,
+        P: PanelRows,
     {
         let area = Rectangle::new(
             Point::zero(),
             Size::new(self.width as u32, self.height as u32),
         );
-        display.fill_contiguous(&area, self.pixels.iter().copied())?;
-        self.dirty = None;
+        panel.write_rows(&area, self.pixels.chunks_exact(self.width))?;
+        self.cleared = None;
         self.shown.copy_from_slice(&self.pixels);
         self.panel_synced = true;
         Ok(())
     }
 
-    /// Bounding box of the pixels inside `touched` that differ from what the
-    /// panel shows, or `None` when the frame is unchanged.
-    fn changed_within(&self, touched: DirtyRect) -> Option<DirtyRect> {
-        let mut changed: Option<DirtyRect> = None;
-        for y in touched.min_y..=touched.max_y {
-            let row = y * self.width + touched.min_x..=y * self.width + touched.max_x;
-            let drawn = &self.pixels[row.clone()];
-            let shown = &self.shown[row];
-            let Some(first) = drawn.iter().zip(shown).position(|(a, b)| a != b) else {
-                continue;
-            };
-            let last = drawn
-                .iter()
-                .zip(shown)
-                .rposition(|(a, b)| a != b)
-                .unwrap_or(first);
-            for x in [touched.min_x + first, touched.min_x + last] {
-                match &mut changed {
-                    Some(rect) => rect.expand(x, y),
-                    None => changed = Some(DirtyRect::from_point(x, y)),
-                }
-            }
+    /// Rows that may differ from what the panel shows.
+    fn unsent_rows(&self) -> Option<RowRange> {
+        match (self.cleared, self.inked) {
+            (Some(cleared), Some(inked)) => Some(cleared.union(inked)),
+            (rows, None) | (None, rows) => rows,
         }
-        changed
+    }
+
+    /// The pixels of row `y` that differ from what the panel shows, first to
+    /// last, or `None` when the row is unchanged.
+    fn changed_in_row(&self, y: usize) -> Option<DirtyRect> {
+        let span = self.row_span(y, 0, self.width);
+        let drawn = &self.pixels[span.clone()];
+        let shown = &self.shown[span];
+        if drawn == shown {
+            return None;
+        }
+        let differs = |(a, b): (&u16, &u16)| a != b;
+        let first = drawn.iter().zip(shown).position(differs)?;
+        let last = drawn.iter().zip(shown).rposition(differs)?;
+        Some(DirtyRect {
+            min_x: first,
+            min_y: y,
+            max_x: last,
+            max_y: y,
+        })
+    }
+
+    /// Whether a flush now would send anything: the drawn frame differs from
+    /// what the panel shows. Costs the comparison a flush makes.
+    pub fn differs_from_panel(&self) -> bool {
+        !self.panel_synced
+            || self.unsent_rows().is_some_and(|rows| {
+                (rows.first..=rows.last).any(|y| self.changed_in_row(y).is_some())
+            })
     }
 
     /// Where the frame as of the last flush is stored.
@@ -239,9 +399,10 @@ impl FrameBuffer {
     /// Colour currently drawn at `point`; black outside the surface.
     pub fn pixel(&self, point: Point) -> Rgb565 {
         self.index_of(point)
-            .map_or(Rgb565::BLACK, |index| self.pixels[index])
+            .map_or(Rgb565::BLACK, |index| color_of(self.pixels[index]))
     }
 
+    #[inline]
     fn index_of(&self, point: Point) -> Option<usize> {
         let x = usize::try_from(point.x).ok()?;
         let y = usize::try_from(point.y).ok()?;
@@ -250,11 +411,33 @@ impl FrameBuffer {
 }
 
 impl Canvas for FrameBuffer {
+    #[inline]
     fn blend_pixel(&mut self, point: Point, color: Rgb565, alpha: u8) {
         if let Some(index) = self.index_of(point) {
-            let blended = blend(self.pixels[index], color, alpha);
-            self.set_pixel(point.x as usize, point.y as usize, blended);
+            self.pixels[index] = match alpha {
+                OPAQUE => raw_of(color),
+                _ => raw_of(blend(color_of(self.pixels[index]), color, alpha)),
+            };
+            self.ink_rows(point.y as usize, point.y as usize);
         }
+    }
+
+    fn fill_row(&mut self, x_start: i32, x_end: i32, y: i32, color: Rgb565) {
+        self.fill_span(x_start, x_end, y, raw_of(color));
+    }
+
+    fn blend_row(&mut self, x_start: i32, x_end: i32, y: i32, color: Rgb565, alpha: u8) {
+        if alpha == OPAQUE {
+            return self.fill_span(x_start, x_end, y, raw_of(color));
+        }
+        let Some((y, columns)) = self.visible_span(x_start, x_end, y) else {
+            return;
+        };
+        let span = self.row_span(y, columns.start, columns.end);
+        for pixel in &mut self.pixels[span] {
+            *pixel = raw_of(blend(color_of(*pixel), color, alpha));
+        }
+        self.ink_rows(y, y);
     }
 }
 
@@ -272,14 +455,10 @@ impl DrawTarget for FrameBuffer {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        let w = self.width;
-        let h = self.height;
-
-        for Pixel(coord, color) in pixels {
-            let x = coord.x;
-            let y = coord.y;
-            if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
-                self.set_pixel(x as usize, y as usize, color);
+        for Pixel(point, color) in pixels {
+            if let Some(index) = self.index_of(point) {
+                self.pixels[index] = raw_of(color);
+                self.ink_rows(point.y as usize, point.y as usize);
             }
         }
         Ok(())
@@ -307,44 +486,49 @@ impl DrawTarget for FrameBuffer {
                     && x < w
                     && y < h
                 {
-                    self.set_pixel(x, y, color);
+                    self.pixels[y * w + x] = raw_of(color);
                 }
+            }
+            if y < h {
+                self.ink_rows(y, y);
             }
         }
         Ok(())
     }
 
     fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
-        let w = self.width;
-        let h = self.height;
-
-        // Clamp in i64 so areas starting off the top/left edge keep only
-        // their visible part instead of wrapping around.
-        let clamp = |start: i32, len: u32, limit: usize| -> (usize, usize) {
-            let limit = limit as i64;
-            let first = (start as i64).clamp(0, limit);
-            let last = (start as i64 + len as i64).clamp(0, limit);
-            (first as usize, last as usize)
+        // Ends are worked out in i64, so an area that reaches past what an
+        // i32 holds keeps its visible part instead of wrapping around.
+        let end = |start: i32, length: u32, limit: usize| {
+            (i64::from(start) + i64::from(length)).clamp(0, limit as i64) as i32
         };
-        let (x_start, x_end) = clamp(area.top_left.x, area.size.width, w);
-        let (y_start, y_end) = clamp(area.top_left.y, area.size.height, h);
-
-        for y in y_start..y_end {
-            for x in x_start..x_end {
-                self.set_pixel(x, y, color);
-            }
+        let x_end = end(area.top_left.x, area.size.width, self.width);
+        let y_end = end(area.top_left.y, area.size.height, self.height);
+        for y in area.top_left.y.max(0)..y_end {
+            self.fill_span(area.top_left.x, x_end, y, raw_of(color));
         }
         Ok(())
     }
 
     fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
-        let w = self.width;
-        let h = self.height;
-
-        for y in 0..h {
-            for x in 0..w {
-                self.set_pixel(x, y, color);
-            }
+        let raw = raw_of(color);
+        // Rows not drawn on since the last clear to this colour still hold
+        // it; on a page that leaves part of the glass empty that is memory
+        // neither written here nor compared at the next flush.
+        let rows = if self.background == Some(raw) {
+            self.inked.take()
+        } else {
+            self.height
+                .checked_sub(1)
+                .map(|last| RowRange { first: 0, last })
+        };
+        self.background = Some(raw);
+        self.inked = None;
+        if let Some(rows) = rows {
+            let span =
+                self.row_span(rows.first, 0, 0).start..self.row_span(rows.last + 1, 0, 0).start;
+            self.pixels[span].fill(raw);
+            self.cleared = Some(RowRange::joined(self.cleared, rows));
         }
         Ok(())
     }
@@ -363,33 +547,25 @@ mod tests {
         }
     }
 
-    /// Records the area of every write it receives.
+    /// Records the area of every write it receives, and checks that each
+    /// brings one row of the area's width per row of its height.
     #[derive(Default)]
     struct RecordingPanel {
         writes: Vec<Rectangle>,
     }
 
-    impl OriginDimensions for RecordingPanel {
-        fn size(&self) -> Size {
-            DisplayProfile::ROUND_466.size()
-        }
-    }
-
-    impl DrawTarget for RecordingPanel {
-        type Color = Rgb565;
+    impl PanelRows for RecordingPanel {
         type Error = Infallible;
 
-        fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+        fn write_rows<'a, I>(&mut self, area: &Rectangle, rows: I) -> Result<(), Self::Error>
         where
-            I: IntoIterator<Item = Pixel<Self::Color>>,
+            I: Iterator<Item = &'a [u16]>,
         {
-            Ok(())
-        }
-
-        fn fill_contiguous<I>(&mut self, area: &Rectangle, _colors: I) -> Result<(), Self::Error>
-        where
-            I: IntoIterator<Item = Self::Color>,
-        {
+            let width = area.size.width as usize;
+            assert!(
+                rows.map(<[u16]>::len)
+                    .eq((0..area.size.height).map(|_| width))
+            );
             self.writes.push(*area);
             Ok(())
         }
@@ -455,6 +631,148 @@ mod tests {
     }
 
     #[test]
+    fn changes_far_apart_are_sent_as_separate_bands() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        let _ = frame.fill_solid(&square(Point::new(20, 100)), Rgb565::WHITE);
+        let _ = frame.fill_solid(&square(Point::new(400, 300)), Rgb565::WHITE);
+        let flushed = frame.flush(&mut panel);
+
+        assert_eq!(
+            panel.writes[1..],
+            [square(Point::new(20, 100)), square(Point::new(400, 300))]
+        );
+        // The reported box is the one around both bands.
+        assert_eq!(flushed, Ok(Some(Size::new(390, 210))));
+    }
+
+    #[test]
+    fn changes_close_together_are_sent_as_one_band() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        // Two squares four rows apart: resending the 40 pixels between them
+        // is cheaper than opening a second window.
+        let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+        let _ = frame.fill_solid(&square(Point::new(100, 114)), Rgb565::WHITE);
+        let _ = frame.flush(&mut panel);
+
+        assert_eq!(
+            panel.writes[1..],
+            [Rectangle::new(Point::new(100, 100), Size::new(10, 24))]
+        );
+    }
+
+    #[test]
+    fn a_band_is_as_wide_as_its_own_rows_changes() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        // A wide stroke far above a small mark: one box around both would
+        // resend the full width for every row between them.
+        let wide = Rectangle::new(Point::new(0, 10), Size::new(466, 2));
+        let _ = frame.fill_solid(&wide, Rgb565::WHITE);
+        let _ = frame.fill_solid(&square(Point::new(200, 200)), Rgb565::WHITE);
+        let _ = frame.flush(&mut panel);
+
+        assert_eq!(panel.writes[1..], [wide, square(Point::new(200, 200))]);
+    }
+
+    #[test]
+    fn clearing_to_another_colour_reaches_rows_never_drawn_on() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        let _ = frame.clear(Rgb565::RED);
+        assert_eq!(frame.pixel(Point::new(465, 465)), Rgb565::RED);
+        let whole_panel = DisplayProfile::ROUND_466.size();
+        assert_eq!(frame.flush(&mut panel), Ok(Some(whole_panel)));
+    }
+
+    #[test]
+    fn clearing_erases_what_was_drawn_since_the_last_clear() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+        let _ = frame.flush(&mut panel);
+        let _ = frame.clear(Rgb565::BLACK);
+        assert_eq!(frame.pixel(Point::new(105, 105)), Rgb565::BLACK);
+        assert!(frame.differs_from_panel());
+        let _ = frame.flush(&mut panel);
+        assert_eq!(panel.writes.last(), Some(&square(Point::new(100, 100))));
+        assert!(!frame.differs_from_panel());
+    }
+
+    #[test]
+    fn drawing_off_the_surface_is_ignored() {
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut panel = RecordingPanel::default();
+        let _ = frame.flush(&mut panel);
+
+        let off_every_edge = Rectangle::new(Point::new(-20, -20), Size::new(600, 600));
+        let _ = frame.fill_solid(&off_every_edge, Rgb565::WHITE);
+        frame.fill_row(-5, 900, 700, Rgb565::RED);
+        frame.blend_row(470, 480, 3, Rgb565::RED, 128);
+        frame.blend_pixel(Point::new(-1, 0), Rgb565::RED, 128);
+        let far = Rectangle::new(Point::new(i32::MAX - 2, 0), Size::new(u32::MAX, 4));
+        let _ = frame.fill_solid(&far, Rgb565::RED);
+
+        assert_eq!(frame.pixel(Point::zero()), Rgb565::WHITE);
+        assert_eq!(frame.pixel(Point::new(465, 465)), Rgb565::WHITE);
+        let whole_panel = DisplayProfile::ROUND_466.size();
+        assert_eq!(frame.flush(&mut panel), Ok(Some(whole_panel)));
+    }
+
+    #[test]
+    fn a_draw_target_can_stand_in_for_a_panel() {
+        struct Counting(usize);
+        impl OriginDimensions for Counting {
+            fn size(&self) -> Size {
+                DisplayProfile::ROUND_466.size()
+            }
+        }
+        impl DrawTarget for Counting {
+            type Color = Rgb565;
+            type Error = Infallible;
+
+            fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Pixel<Self::Color>>,
+            {
+                Ok(())
+            }
+
+            fn fill_contiguous<I>(
+                &mut self,
+                _area: &Rectangle,
+                colors: I,
+            ) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Self::Color>,
+            {
+                self.0 += colors
+                    .into_iter()
+                    .filter(|color| *color == Rgb565::WHITE)
+                    .count();
+                Ok(())
+            }
+        }
+
+        let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
+        let mut target = Counting(0);
+        let _ = frame.fill_solid(&square(Point::new(100, 100)), Rgb565::WHITE);
+        let _ = frame.flush(&mut ByPixel(&mut target));
+        assert_eq!(target.0, 100);
+    }
+
+    #[test]
     fn shown_location_points_at_the_flushed_frame() {
         let mut frame = FrameBuffer::new(&DisplayProfile::ROUND_466);
         let mut panel = RecordingPanel::default();
@@ -463,8 +781,8 @@ mod tests {
         assert_eq!((location.width_px, location.height_px), (466, 466));
 
         // SAFETY: the address is the start of `shown`, which holds at least
-        // one pixel and outlives this read.
-        let first_pixel = || unsafe { (location.address as *const Rgb565).read() };
+        // one pixel word and outlives this read.
+        let first_pixel = || color_of(unsafe { (location.address as *const u16).read() });
         assert_eq!(first_pixel(), Rgb565::BLACK);
         let _ = frame.flush(&mut panel);
         assert_eq!(first_pixel(), Rgb565::WHITE);

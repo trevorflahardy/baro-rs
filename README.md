@@ -495,6 +495,8 @@ make device-goto PAGE=diagnostics         # home, settings, display, diagnostics
 make device-tap X=233 Y=90                # Tap, through the firmware's own touch handling
 make device-swipe X1=340 Y1=233 X2=120 Y2=233
 make device-panic                         # Panic and reboot on purpose, to check panic handling
+make device-bench FRAMES=16               # Time the stages of redrawing the page on screen
+make device-last-frame                    # Draw and flush time of the last frame drawn
 make device-ls                            # List the files on the SD card
 make device-pull FILE=roll_5m.bin         # Copy a file off the SD card into target/device-files/
 make device-history                       # Print the newest stored 5-minute readings
