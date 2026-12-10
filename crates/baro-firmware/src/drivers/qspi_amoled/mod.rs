@@ -38,6 +38,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter::repeat_n;
 
+use baro_core::display_manager::PanelBrightness;
 use embassy_time::Timer;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -307,6 +308,12 @@ fn stage_pixels(staging: &mut [u8], pixels: &mut impl Iterator<Item = Rgb565>) -
         filled += BYTES_PER_PIXEL;
     }
     filled
+}
+
+impl PanelBrightness for QspiAmoled {
+    fn set_panel_brightness(&mut self, value: u8) -> Result<(), Self::Error> {
+        self.set_brightness(value)
+    }
 }
 
 impl OriginDimensions for QspiAmoled {

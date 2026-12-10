@@ -11,6 +11,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics_simulator::{OutputSettingsBuilder, SimulatorDisplay};
 use log::info;
 
+use baro_core::config::BrightnessLevel;
 use baro_core::pages::{DiagnosticsPage, Page, PageWrapper, WifiState, WifiStatusPage};
 use baro_core::sensors::SensorType;
 use baro_core::storage::TimeWindow;
@@ -42,6 +43,8 @@ enum Shot {
     },
     /// The last section of the diagnostics page after a panic.
     DiagnosticsAfterPanic,
+    /// The display settings with the panel at this brightness.
+    DisplaySettings(BrightnessLevel),
 }
 
 /// File-name suffix of each section of the diagnostics page, in the order
@@ -65,6 +68,10 @@ fn shot_list() -> Vec<(String, Shot)> {
         (
             "display-settings".into(),
             Shot::Page(PageId::DisplaySettings),
+        ),
+        (
+            "display-settings-dim".into(),
+            Shot::DisplaySettings(BrightnessLevel::Low),
         ),
         ("test-pattern".into(), Shot::Page(PageId::TestPattern)),
     ];
@@ -111,6 +118,10 @@ pub fn run(
             Shot::DiagnosticsAfterPanic => Some(MOCK_PANIC_MESSAGE),
             _ => None,
         });
+        simulator.set_brightness(match shot {
+            Shot::DisplaySettings(level) => level,
+            _ => BrightnessLevel::default(),
+        });
         let page = build_shot(&mut simulator, &shot);
         simulator.show(page);
         // A few live readings, so log-style pages have entries to show.
@@ -141,6 +152,7 @@ fn build_shot(simulator: &mut Simulator, shot: &Shot) -> PageWrapper {
         Shot::Page(page_id) => simulator.build_page(*page_id),
         Shot::Trend(sensor, window) => simulator.build_trend(*sensor, *window),
         Shot::Diagnostics { presses } => diagnostics_after(simulator, *presses),
+        Shot::DisplaySettings(_) => simulator.build_page(PageId::DisplaySettings),
         Shot::DiagnosticsAfterPanic => {
             diagnostics_after(simulator, DiagnosticsPage::SECTION_COUNT - 1)
         }

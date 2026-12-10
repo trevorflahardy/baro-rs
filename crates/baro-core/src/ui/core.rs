@@ -5,7 +5,7 @@ extern crate alloc;
 use crate::ui::gfx::Canvas;
 use alloc::boxed::Box;
 
-use crate::config::{DeviceConfig, TemperatureUnit};
+use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
 use crate::sensors::SensorType;
 use crate::storage::{RawSample, TimeWindow};
 use embedded_graphics::prelude::*;
@@ -67,6 +67,8 @@ pub enum Action {
     SetTrendWindow(TimeWindow),
     /// Update the temperature display unit (Celsius vs Fahrenheit)
     UpdateTemperatureUnit(TemperatureUnit),
+    /// Set the panel to a brightness level
+    UpdateBrightness(BrightnessLevel),
 }
 
 /// Page identifier for navigation

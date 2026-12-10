@@ -547,7 +547,8 @@ async fn main(spawner: Spawner) -> ! {
     // feedback right away, regardless of WiFi outcome.
     spawn_task!(spawner, "touch polling", touch_polling_task(board.touch));
 
-    let display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
+    let mut display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
+    display_manager.apply_config(app_state_ref.lock().await.device_config);
     frame_dump::publish(display_manager.frame_location());
     spawn_task!(
         spawner,

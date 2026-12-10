@@ -16,7 +16,7 @@
 extern crate alloc;
 use alloc::boxed::Box;
 
-use crate::config::TemperatureUnit;
+use crate::config::{BrightnessLevel, TemperatureUnit};
 use crate::display_profile::DisplayProfile;
 use crate::pages::diagnostics::DiagnosticsPage;
 use crate::pages::home::{DialPage, FacePage};
@@ -36,6 +36,8 @@ pub struct PageContext<'a> {
     pub profile: DisplayProfile,
     /// Unit temperatures are shown in.
     pub temperature_unit: TemperatureUnit,
+    /// Brightness the panel is set to.
+    pub brightness: BrightnessLevel,
     /// Readings collected so far, so a new page starts populated.
     pub sensor_store: &'a SensorDataStore,
 }
@@ -81,6 +83,7 @@ impl PageWrapper {
             PageId::DisplaySettings => Self::DisplaySettings(Box::new(DisplaySettingsPage::new(
                 context.profile,
                 context.temperature_unit,
+                context.brightness,
             ))),
             PageId::Diagnostics => {
                 let mut page = DiagnosticsPage::new(context.profile);
@@ -119,6 +122,7 @@ mod tests {
         PageContext {
             profile,
             temperature_unit: TemperatureUnit::Celsius,
+            brightness: BrightnessLevel::default(),
             sensor_store: store,
         }
     }

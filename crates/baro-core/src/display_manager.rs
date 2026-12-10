@@ -14,7 +14,7 @@ use embedded_graphics::prelude::*;
 use log::{debug, error, info};
 
 use crate::app_state::AppState;
-use crate::config::{DeviceConfig, TemperatureUnit};
+use crate::config::{BrightnessLevel, DeviceConfig, TemperatureUnit};
 use crate::diagnostics::{DEVICE_STATUS, FrameReport, FrameSample, FrameSummary, FrameWindow};
 use crate::display_profile::DisplayProfile;
 use crate::framebuffer::{FrameBuffer, FrameLocation};
@@ -41,6 +41,14 @@ const FRAME_LOG_INTERVAL_SECS: u64 = 30;
 /// Reads a monotonic clock in microseconds. The platform supplies it, so
 /// frames can be timed without this crate knowing a timer.
 pub type MicrosClock = fn() -> u64;
+
+/// A panel whose brightness can be set. Each board's display implements it,
+/// so the display manager can dim a panel without knowing its controller.
+pub trait PanelBrightness: DrawTarget {
+    /// Set the brightness of the whole panel, from 0 (off) to `u8::MAX`
+    /// (full).
+    fn set_panel_brightness(&mut self, value: u8) -> Result<(), Self::Error>;
+}
 
 /// Microseconds from `start` to `end`, saturating at what a sample holds.
 /// Drops the drags and the release of a tap whose press already changed what
@@ -101,7 +109,7 @@ pub static DISPLAY_CHANNEL: Channel<CriticalSectionRawMutex, DisplayRequest, PAG
 /// Display manager that owns the display and manages page rendering
 pub struct DisplayManager<D>
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + PanelBrightness,
 {
     display: D,
     framebuffer: FrameBuffer,
@@ -111,6 +119,8 @@ where
     needs_redraw: bool,
     /// Current temperature display unit (loaded from device config)
     temperature_unit: TemperatureUnit,
+    /// Brightness level the panel was last set to
+    brightness: BrightnessLevel,
     /// Centralized sensor data store — survives page navigation
     sensor_store: SensorDataStore,
     /// Last reported battery state (`None` until the board reports one,
@@ -129,7 +139,7 @@ where
 
 impl<D> DisplayManager<D>
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + PanelBrightness,
 {
     /// Where the frame on the panel is stored, for a screenshot taken
     /// through a debug probe.
@@ -151,6 +161,7 @@ where
             profile,
             needs_redraw: true,
             temperature_unit: TemperatureUnit::default(),
+            brightness: BrightnessLevel::default(),
             sensor_store: SensorDataStore::new(),
             battery: None,
             tap_guard: TapGuard::default(),
@@ -180,6 +191,7 @@ where
         PageContext {
             profile: self.profile,
             temperature_unit: self.temperature_unit,
+            brightness: self.brightness,
             sensor_store: &self.sensor_store,
         }
     }
@@ -343,6 +355,16 @@ where
                     self.broadcast_config();
                     self.needs_redraw = true;
                 }
+                Action::UpdateBrightness(level) => {
+                    info!(" Setting brightness to {:?}", level);
+                    self.apply_brightness(level);
+                    {
+                        let mut state = app_state.lock().await;
+                        state.device_config.brightness = level;
+                    }
+                    self.broadcast_config();
+                    self.needs_redraw = true;
+                }
                 _ => {
                     debug!(" Unhandled action: {:?}", action);
                 }
@@ -373,13 +395,28 @@ where
     /// Build a `ConfigChanged` event from the current display manager state
     /// and deliver it to the active page so it can adapt (e.g. temperature unit).
     fn broadcast_config(&mut self) {
-        let event = PageEvent::ConfigChanged(DeviceConfig::new(self.temperature_unit));
-        Page::on_event(&mut self.current_page, &event);
+        let config = DeviceConfig::new(self.temperature_unit, self.brightness);
+        Page::on_event(&mut self.current_page, &PageEvent::ConfigChanged(config));
     }
 
-    /// Set the temperature display unit (called during boot after loading config)
-    pub fn set_temperature_unit(&mut self, unit: TemperatureUnit) {
-        self.temperature_unit = unit;
+    /// Take the device configuration at boot: the temperature unit pages
+    /// show, and the brightness, which is sent to the panel.
+    pub fn apply_config(&mut self, config: DeviceConfig) {
+        self.temperature_unit = config.temperature_unit;
+        self.apply_brightness(config.brightness);
+    }
+
+    /// Set the panel to `level`. A panel that refuses keeps its brightness;
+    /// the level is kept either way, as it is what the user chose.
+    fn apply_brightness(&mut self, level: BrightnessLevel) {
+        self.brightness = level;
+        if self
+            .display
+            .set_panel_brightness(level.panel_value())
+            .is_err()
+        {
+            error!("Could not set the panel brightness to {:?}", level);
+        }
     }
 
     /// Geometry of the panel this manager drives
@@ -606,8 +643,19 @@ mod tests {
     /// Microseconds the test clock advances every time it is read.
     const TICK_MICROS: u64 = 2_000;
 
-    /// A panel that accepts everything and shows nothing.
-    struct Panel;
+    /// A panel that accepts everything, shows nothing and remembers the
+    /// brightness it was set to.
+    #[derive(Default)]
+    struct Panel {
+        brightness: Option<u8>,
+    }
+
+    impl PanelBrightness for Panel {
+        fn set_panel_brightness(&mut self, value: u8) -> Result<(), Self::Error> {
+            self.brightness = Some(value);
+            Ok(())
+        }
+    }
 
     impl OriginDimensions for Panel {
         fn size(&self) -> Size {
@@ -650,8 +698,38 @@ mod tests {
     }
 
     #[test]
+    fn a_new_manager_leaves_the_panel_brightness_alone() {
+        let manager = DisplayManager::new(Panel::default(), PANEL, stopped_clock);
+        assert_eq!(manager.display.brightness, None);
+        assert_eq!(manager.brightness, BrightnessLevel::Full);
+    }
+
+    #[test]
+    fn the_configured_brightness_is_sent_to_the_panel() {
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, stopped_clock);
+        let config = DeviceConfig::new(TemperatureUnit::Fahrenheit, BrightnessLevel::Low);
+        manager.apply_config(config);
+
+        assert_eq!(
+            manager.display.brightness,
+            Some(BrightnessLevel::Low.panel_value())
+        );
+        assert_eq!(manager.page_context().brightness, BrightnessLevel::Low);
+        assert_eq!(manager.temperature_unit, TemperatureUnit::Fahrenheit);
+    }
+
+    #[test]
+    fn every_level_reaches_the_panel_as_its_panel_value() {
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, stopped_clock);
+        for level in BrightnessLevel::ALL {
+            manager.apply_brightness(level);
+            assert_eq!(manager.display.brightness, Some(level.panel_value()));
+        }
+    }
+
+    #[test]
     fn a_rendered_frame_is_timed() {
-        let mut manager = DisplayManager::new(Panel, PANEL, ticking_clock);
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, ticking_clock);
         assert_eq!(manager.render(), Ok(()));
 
         let summary = manager.frame_window.summary();
@@ -663,7 +741,7 @@ mod tests {
 
     #[test]
     fn nothing_is_timed_without_a_redraw() {
-        let mut manager = DisplayManager::new(Panel, PANEL, stopped_clock);
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, stopped_clock);
         assert_eq!(manager.render(), Ok(()));
         assert_eq!(manager.render(), Ok(()));
         assert_eq!(
@@ -674,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_drawn_page_is_clean_so_an_idle_touch_draws_nothing() {
-        let mut manager = DisplayManager::new(Panel, PANEL, stopped_clock);
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, stopped_clock);
         assert!(Page::is_dirty(&manager.current_page));
         assert_eq!(manager.render(), Ok(()));
         assert!(!Page::is_dirty(&manager.current_page));
@@ -710,7 +788,7 @@ mod tests {
 
     #[test]
     fn the_window_starts_over_once_its_interval_has_passed() {
-        let mut manager = DisplayManager::new(Panel, PANEL, slow_clock);
+        let mut manager = DisplayManager::new(Panel::default(), PANEL, slow_clock);
         assert_eq!(manager.render(), Ok(()));
         assert_eq!(manager.frame_window.summary(), None);
         assert_eq!(manager.logged_frames.map(|summary| summary.frames), Some(1));
