@@ -7,9 +7,11 @@ use core::fmt::{self, Write};
 
 use heapless::{String, Vec};
 
-use crate::diagnostics::{DeviceStatus, FrameSummary, SdCardState, WifiLink};
+use crate::diagnostics::{
+    DeviceStatus, FrameSummary, MOTION_AXIS_COUNT, MotionReading, SdCardState, WifiLink,
+};
 use crate::ui::gfx::Font;
-use crate::ui::reading::MISSING_READING_TEXT;
+use crate::ui::reading::{MISSING_READING_TEXT, write_reading};
 
 /// Rows one section can show.
 pub(super) const ROWS_PER_SECTION: usize = 5;
@@ -247,6 +249,63 @@ pub(super) fn performance_rows(status: &DeviceStatus) -> Rows {
     ])
 }
 
+/// Names of the motion axes, in the order a [`MotionReading`] holds them.
+const MOTION_AXIS_NAMES: [&str; MOTION_AXIS_COUNT] = ["X", "Y", "Z"];
+/// Fractional digits of an acceleration in g.
+const ACCELERATION_PRECISION: usize = 2;
+/// Fractional digits of an angular rate in degrees per second.
+const ANGULAR_RATE_PRECISION: usize = 1;
+
+/// One axis of the motion table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MotionRow {
+    pub(super) axis: &'static str,
+    /// Acceleration along the axis in g.
+    pub(super) acceleration: ValueText,
+    /// Angular rate around the axis in degrees per second.
+    pub(super) angular_rate: ValueText,
+    pub(super) tone: Tone,
+}
+
+/// `value` with `precision` fractional digits. A value that rounds to zero
+/// is written without a sign, so a reading resting at zero does not flicker
+/// between "0.0" and "-0.0".
+fn motion_text(value: Option<f32>, precision: usize) -> ValueText {
+    let mut text = ValueText::new();
+    // Every reading the sensor can give fits the row.
+    let _ = write_reading(&mut text, value, precision);
+    let rounds_to_zero = value.is_some() && !text.contains(|ch| ('1'..='9').contains(&ch));
+    match text.strip_prefix('-') {
+        Some(unsigned) if rounds_to_zero => {
+            let mut zero = ValueText::new();
+            let _ = zero.push_str(unsigned);
+            zero
+        }
+        _ => text,
+    }
+}
+
+/// Acceleration and angular rate of each axis; every cell is missing while
+/// there is no reading.
+pub(super) fn motion_rows(motion: Option<&MotionReading>) -> [MotionRow; MOTION_AXIS_COUNT] {
+    core::array::from_fn(|axis| MotionRow {
+        axis: MOTION_AXIS_NAMES[axis],
+        acceleration: motion_text(
+            motion.map(|reading| reading.acceleration_g[axis]),
+            ACCELERATION_PRECISION,
+        ),
+        angular_rate: motion_text(
+            motion.map(|reading| reading.angular_rate_dps[axis]),
+            ANGULAR_RATE_PRECISION,
+        ),
+        tone: if motion.is_some() {
+            Tone::Normal
+        } else {
+            Tone::Missing
+        },
+    })
+}
+
 /// Split `text` into lines no wider than `max_width_px` in `font`, breaking
 /// after a space where one is near and anywhere otherwise (a source path has
 /// none). Text beyond `N` lines is left out.
@@ -417,6 +476,45 @@ mod tests {
         let rows = performance_rows(&status);
         assert_eq!(value(&rows, "Draw").value.as_str(), "18 ms, max 31");
         assert_eq!(value(&rows, "Flush").value.as_str(), "42 ms, max 88");
+    }
+
+    #[test]
+    fn the_motion_table_gives_each_axis_in_g_and_degrees_per_second() {
+        let reading = MotionReading {
+            acceleration_g: [0.018, -0.044, 0.996],
+            angular_rate_dps: [5.63, -6.06, 250.0],
+        };
+        let rows = motion_rows(Some(&reading));
+        let texts = rows.iter().map(|row| {
+            (
+                row.axis,
+                row.acceleration.as_str(),
+                row.angular_rate.as_str(),
+            )
+        });
+        assert!(texts.eq([
+            ("X", "0.02", "5.6"),
+            ("Y", "-0.04", "-6.1"),
+            ("Z", "1.00", "250.0"),
+        ]));
+        assert!(rows.iter().all(|row| row.tone == Tone::Normal));
+    }
+
+    #[test]
+    fn a_motion_value_that_rounds_to_zero_has_no_sign() {
+        assert_eq!(motion_text(Some(-0.004), 2).as_str(), "0.00");
+        assert_eq!(motion_text(Some(-0.04), 1).as_str(), "0.0");
+        assert_eq!(motion_text(Some(-0.006), 2).as_str(), "-0.01");
+        assert_eq!(motion_text(Some(-10.0), 1).as_str(), "-10.0");
+    }
+
+    #[test]
+    fn the_motion_table_is_missing_without_a_reading() {
+        for row in motion_rows(None) {
+            assert_eq!(row.acceleration.as_str(), MISSING_READING_TEXT);
+            assert_eq!(row.angular_rate.as_str(), MISSING_READING_TEXT);
+            assert_eq!(row.tone, Tone::Missing);
+        }
     }
 
     #[test]

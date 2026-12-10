@@ -7,6 +7,7 @@
 //! both at 250 Hz. Waveshare's on-demand gyro calibration (a 2.2 s blocking
 //! step) is not run.
 
+use baro_core::diagnostics::{MOTION_AXIS_COUNT, MotionReading};
 use embedded_hal_async::i2c::I2c;
 
 /// The two I2C addresses SA0 selects. The Waveshare board answers at 0x6B.
@@ -54,9 +55,6 @@ const SAMPLE_LEN: usize = 12;
 /// Byte offset of the gyroscope block within a sample.
 const GYRO_OFFSET: usize = 6;
 
-/// Axes per vector.
-const AXIS_COUNT: usize = 3;
-
 /// Bytes per axis reading.
 const AXIS_BYTES: usize = 2;
 
@@ -67,15 +65,6 @@ pub enum Qmi8658Error<E> {
     NotFound,
     /// I2C transfer failed after the chip was found.
     Bus(E),
-}
-
-/// One motion reading.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MotionSample {
-    /// Acceleration on X, Y, Z in g.
-    pub acceleration_g: [f32; AXIS_COUNT],
-    /// Angular rate around X, Y, Z in degrees per second.
-    pub angular_rate_dps: [f32; AXIS_COUNT],
 }
 
 /// QMI8658 on a shared I2C bus.
@@ -102,12 +91,12 @@ where
     }
 
     /// Read the latest acceleration and angular rate.
-    pub async fn read(&mut self) -> Result<MotionSample, I::Error> {
+    pub async fn read(&mut self) -> Result<MotionReading, I::Error> {
         let mut raw = [0u8; SAMPLE_LEN];
         self.i2c
             .write_read(self.address, &[REG_AX_L], &mut raw)
             .await?;
-        Ok(MotionSample {
+        Ok(MotionReading {
             acceleration_g: scale_axes(&raw[..GYRO_OFFSET], ACCEL_COUNTS_PER_G),
             angular_rate_dps: scale_axes(&raw[GYRO_OFFSET..], GYRO_COUNTS_PER_DPS),
         })
@@ -146,8 +135,8 @@ async fn find_address<I: I2c>(i2c: &mut I) -> Option<u8> {
 }
 
 /// Convert three little-endian `i16` axis readings to physical units.
-fn scale_axes(raw: &[u8], counts_per_unit: f32) -> [f32; AXIS_COUNT] {
-    let mut axes = [0.0; AXIS_COUNT];
+fn scale_axes(raw: &[u8], counts_per_unit: f32) -> [f32; MOTION_AXIS_COUNT] {
+    let mut axes = [0.0; MOTION_AXIS_COUNT];
     let (axis_bytes, _) = raw.as_chunks::<AXIS_BYTES>();
     for (axis, bytes) in axes.iter_mut().zip(axis_bytes) {
         *axis = f32::from(i16::from_le_bytes(*bytes)) / counts_per_unit;

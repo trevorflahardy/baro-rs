@@ -93,7 +93,7 @@ crates/baro-core/src/
 ├── async_i2c_bus.rs      # Shared async I2C bus handle
 ├── audio/                # Voice: Sound vocabulary, Synth (16-bit PCM), request_sound channel
 ├── config.rs             # Runtime configuration / settings persistence
-├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, heartbeat line, debug mailbox commands
+├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, motion reading, heartbeat line, debug mailbox commands
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
 ├── framebuffer.rs        # PSRAM-backed framebuffer abstraction
@@ -243,7 +243,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 - Trend: tap the chevron under either end of the plot (or anywhere in that half of the page) → shorter/longer window (`Action::SetTrendWindow`); tap the header → back to the dial.
 - Settings → Display, Diagnostics, Pattern; the header goes back.
 - Display: tap a half of the temperature control → that unit (`Action::UpdateTemperatureUnit`); tap the minus or plus half of the brightness control → one level dimmer or brighter (`Action::UpdateBrightness`), with a pip lit per level; the header goes back. Each half's touch target reaches up over its caption.
-- Diagnostics: tap below the header → next section (Sensors, Device, I2C bus, Storage and network, Performance, Last panic); the header goes back.
+- Diagnostics: tap below the header → next section (Sensors, Motion, Device, I2C bus, Storage and network, Performance, Last panic); the header goes back.
 - Test pattern: touching it moves the marker; the Exit button goes back. `pages::back_target` is the one definition of where back leads.
 
 `PageId` carries the sensor (`Dial(SensorType)`, `Trend(SensorType)`). Nothing on screen animates continuously.
@@ -262,7 +262,8 @@ The panel brightness is set by hand on the Display settings page; nothing change
 
 `baro-core/src/diagnostics/` holds what the device knows about itself, as plain data that is tested on the host.
 
-- **`DEVICE_STATUS`** (`DeviceStatusStore`) is the one shared `DeviceStatus`: firmware version, uptime, reset cause, last panic, expected I2C devices, SD card, Wi-Fi link and address, time source, heap, battery, answering sensors and frame timing. Every field is an `Option` (or an empty list) until something reports it, and the page writes `--` for `None`. Firmware tasks call `DEVICE_STATUS.update(|status| ...)`; `status_task` starts before the network is joined, refreshes uptime and heap every `STATUS_REFRESH_INTERVAL_SECS` (`wifi_link_task` does the same for the Wi-Fi link once the network stack exists) and sends `DisplayRequest::RefreshStatus`, on which the display manager hands the active page a snapshot as `PageEvent::DeviceStatus`. The simulator builds the same struct in `mock.rs`.
+- **`DEVICE_STATUS`** (`DeviceStatusStore`) is the one shared `DeviceStatus`: firmware version, uptime, reset cause, last panic, expected I2C devices, SD card, Wi-Fi link and address, time source, heap, battery, answering sensors, frame timing and the motion reading. Every field is an `Option` (or an empty list) until something reports it, and the page writes `--` for `None`. Firmware tasks call `DEVICE_STATUS.update(|status| ...)`; `status_task` starts before the network is joined, refreshes uptime and heap every `STATUS_REFRESH_INTERVAL_SECS` (`wifi_link_task` does the same for the Wi-Fi link once the network stack exists) and sends `DisplayRequest::RefreshStatus`, on which the display manager hands the active page a snapshot as `PageEvent::DeviceStatus`. The simulator builds the same struct in `mock.rs`.
+- **Motion**: `DeviceStatus::motion` is a `MotionReading` (acceleration in g and angular rate in degrees per second on X, Y, Z, as the chip reports them, with no offset taken out). On a board with an IMU (`Board::imu`), `motion_task` reads it every `MOTION_READ_INTERVAL_MS`, each read bounded by `MOTION_READ_TIMEOUT_MS`; a read that fails or does not finish makes the reading `None` and is logged once, when the failures start. After each read the task sends `DisplayRequest::RefreshStatus` only while the display channel is empty, so refreshes never queue up in front of touches. The diagnostics page redraws for a new motion reading only while its Motion section is on screen, which shows the six values in a table. Motion readings are not part of `values[]` and are not stored.
 - **Panics** (`bin/main.rs`, `crash.rs`): the handler logs `PANIC at <file>:<line>: <message>`, stores that text in RTC fast memory (`#[ram(unstable(rtc_fast, persistent))]`, which a software reset keeps and a power cycle clears), waits `PANIC_REBOOT_DELAY_MS` and calls `esp_hal::system::software_reset()`. CPU exceptions reach the same handler. A second panic while reporting resets at once.
 - **Reset reason**: at boot the firmware logs `Reset reason: <cause> (<SocResetReason>)` from `esp_hal::system::reset_reason()` and, after a panic, `Last panic: <text>`. A software reset with a stored panic record is reported as `panic`.
 - **Frame timing**: `DisplayManager` takes a microsecond clock (`MicrosClock`) from the platform, times page drawing and the flush of every frame, logs `Frame timing: frames N, draw avg A ms max B ms, flush avg C ms max D ms, largest box WxH` every `FRAME_LOG_INTERVAL_SECS` in which a frame was drawn, and publishes the last frame and interval in `DeviceStatus::frames`. `FrameBuffer::flush` returns the size of the box it sent.
@@ -288,7 +289,7 @@ The device is silent unless something matters; the voice is for rare character s
 - `SimpleTimeSource` converts Unix timestamps to FAT format for the SD layer.
 
 ### Boards
-Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `BatteryGauge`, `I2C_DEVICES`, `Resources`, `board_resources!`, `init`). `Display` is a `DrawTarget` that also implements `baro_core::display_manager::PanelBrightness`. Optional hardware is an `Option` on `Board` (`battery`, `speaker`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
+Exactly one module under `crates/baro-firmware/src/board/` is compiled in; each exports the same items (`DISPLAY_PROFILE`, `Display`, `SdCardSpi`, `Touch`, `Imu`, `BatteryGauge`, `I2C_DEVICES`, `Resources`, `board_resources!`, `init`). `Display` is a `DrawTarget` that also implements `baro_core::display_manager::PanelBrightness`. Optional hardware is an `Option` on `Board` (`battery`, `speaker`, `imu`), `None` on boards without it. Nothing outside `board/` may name a pin, display controller or touch chip.
 
 Each board is a cargo feature; exactly one must be enabled and the Makefile's `BOARD` picks it. There is one board today.
 

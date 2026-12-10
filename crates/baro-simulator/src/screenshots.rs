@@ -51,6 +51,7 @@ enum Shot {
 /// the page steps through them.
 const DIAGNOSTICS_SECTIONS: [&str; DiagnosticsPage::SECTION_COUNT] = [
     "sensors",
+    "motion",
     "device",
     "bus",
     "links",

@@ -5,6 +5,8 @@
 pub(super) enum Section {
     /// Live reading of every sensor.
     Sensors,
+    /// Live accelerometer and gyroscope readings.
+    Motion,
     /// Firmware, uptime, reset reason, battery.
     Device,
     /// Which expected I2C devices answered the boot scan.
@@ -18,8 +20,9 @@ pub(super) enum Section {
 }
 
 impl Section {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Sensors,
+        Self::Motion,
         Self::Device,
         Self::Bus,
         Self::Links,
@@ -30,6 +33,7 @@ impl Section {
     pub(super) const fn title(self) -> &'static str {
         match self {
             Self::Sensors => "Sensors",
+            Self::Motion => "Motion",
             Self::Device => "Device",
             Self::Bus => "I2C bus",
             Self::Links => "Storage and network",
