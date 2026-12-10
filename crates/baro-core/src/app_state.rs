@@ -7,6 +7,7 @@
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::pubsub::PubSubChannel;
+use log::{info, warn};
 use thiserror_no_std::Error;
 
 use crate::config::DeviceConfig;
@@ -96,6 +97,43 @@ where
     /// Set the storage manager
     pub fn set_storage_manager(&mut self, storage_manager: StorageManager<S, D, T>) {
         self.storage_manager = Some(storage_manager);
+    }
+
+    /// Take the device configuration saved on the SD card, if there is a
+    /// card and it holds one. Otherwise the configuration stays as it is.
+    pub fn load_device_config(&mut self) {
+        let Some(storage) = self.storage_manager.as_ref() else {
+            return;
+        };
+        match storage.sd_card().load_device_config() {
+            Ok(Some(config)) => {
+                info!("Loaded settings from the SD card: {:?}", config);
+                self.device_config = config;
+            }
+            Ok(None) => info!("No saved settings on the SD card; using the defaults"),
+            Err(error) => warn!("Could not read settings from the SD card: {:?}", error),
+        }
+    }
+
+    /// Change the device configuration and save it on the SD card. Without
+    /// a card, or while the time is unknown and nothing is written to the
+    /// card, the change lasts until the next boot.
+    pub fn set_device_config(&mut self, config: DeviceConfig) {
+        if config == self.device_config {
+            return;
+        }
+        self.device_config = config;
+        let Some(storage) = self.storage_manager.as_ref() else {
+            return;
+        };
+        if !self.time_known {
+            info!("Settings not saved: nothing is written to the SD card without the time");
+            return;
+        }
+        match storage.sd_card().save_device_config(config) {
+            Ok(()) => info!("Saved settings to the SD card: {:?}", config),
+            Err(error) => warn!("Could not save settings to the SD card: {:?}", error),
+        }
     }
 
     /// Get a reference to the accumulator

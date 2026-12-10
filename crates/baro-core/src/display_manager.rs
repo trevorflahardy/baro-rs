@@ -345,10 +345,10 @@ where
                     info!(" Updating temperature unit to {:?}", unit);
                     self.temperature_unit = unit;
 
-                    // Update device config in app state
                     {
                         let mut state = app_state.lock().await;
-                        state.device_config.temperature_unit = unit;
+                        let config = DeviceConfig::new(unit, state.device_config.brightness);
+                        state.set_device_config(config);
                     }
 
                     // Notify the active page so it redraws with the new unit
@@ -360,7 +360,8 @@ where
                     self.apply_brightness(level);
                     {
                         let mut state = app_state.lock().await;
-                        state.device_config.brightness = level;
+                        let config = DeviceConfig::new(state.device_config.temperature_unit, level);
+                        state.set_device_config(config);
                     }
                     self.broadcast_config();
                     self.needs_redraw = true;
