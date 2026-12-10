@@ -101,6 +101,11 @@ sensor-bh1750 = ["dep:bh1750-embedded", "baro-core/sensor-bh1750"]
 sensor-bmp388 = ["dep:bmp388-embedded", "baro-core/sensor-bmp388"]
 rtc-ds3231 = ["baro-core/rtc-ds3231"]
 
+# Lets a host drive the running device through the debug probe (`make
+# device-goto` / `device-tap` / `device-swipe`). The Makefile turns it on for
+# debug builds; release images are built without it.
+debug-mailbox = []
+
 # Target board: exactly one must be enabled (the Makefile's BOARD picks it).
 board-amoled-143 = []
 

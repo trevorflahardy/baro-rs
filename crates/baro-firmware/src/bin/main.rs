@@ -34,6 +34,8 @@ use baro_firmware::app_state::{
 use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, I2cBus, SdCardSpi, Touch};
 use baro_firmware::board_resources;
 use baro_firmware::crash;
+#[cfg(feature = "debug-mailbox")]
+use baro_firmware::debug_mailbox;
 use baro_firmware::drivers::max98357a::Max98357a;
 use baro_firmware::frame_dump;
 use baro_firmware::i2c_scan;
@@ -525,6 +527,8 @@ async fn main(spawner: Spawner) -> ! {
         display_manager_task(display_manager, app_state_ref)
     );
     info!("Display now showing WiFi connecting page");
+    #[cfg(feature = "debug-mailbox")]
+    spawn_task!(spawner, "debug mailbox", debug_mailbox_task());
 
     if let Some(gauge) = board.battery {
         spawn_task!(spawner, "battery", battery_task(gauge));
@@ -823,6 +827,13 @@ async fn touch_polling_task(mut touch: Touch) {
 #[embassy_executor::task]
 async fn audio_task(speaker: Max98357a) {
     voice::run(speaker).await
+}
+
+/// Carries out the commands a host writes through the debug probe.
+#[cfg(feature = "debug-mailbox")]
+#[embassy_executor::task]
+async fn debug_mailbox_task() {
+    debug_mailbox::run(DISPLAY_PROFILE).await
 }
 
 /// Display manager task for rendering pages

@@ -8,14 +8,18 @@ Three-crate workspace: `baro-core` (platform-agnostic library), `baro-firmware` 
 
 ```bash
 # Firmware (ESP32-S3)
-make fw              # Debug build
+make fw              # Debug build (with the debug mailbox)
 make fw-release      # Release build (LTO "fat", opt-level "s", single codegen unit)
 make fw-check        # Type-check
 make fw-clippy       # Lint (-D warnings)
 make run / run-release  # cargo run on device
 make attach          # Follow the log of the firmware already running (no flash, no reset)
 make device-shot     # Save the frame the running device shows to target/device-shots/device.png
-                     # attach / device-shot read FW_PROFILE=debug (default) | release: the build on the device
+make device-goto PAGE=diagnostics        # Show a page on the running device (home, settings, display, diagnostics,
+                                         # pattern, wifi, dial-<sensor>, trend-<sensor>, e.g. dial-co2)
+make device-tap X=233 Y=90               # Tap the running device's panel
+make device-swipe X1=340 Y1=233 X2=120 Y2=233  # Swipe on it
+                     # attach / device-* read FW_PROFILE=debug (default) | release: the build on the device
 make fw BOARD=amoled-143  # BOARD picks the board feature; amoled-143 is the default and the only board
 
 # Simulator (desktop, SDL2)
@@ -85,7 +89,7 @@ crates/baro-core/src/
 ├── async_i2c_bus.rs      # Shared async I2C bus handle
 ├── audio/                # Voice: Sound vocabulary, Synth (16-bit PCM), request_sound channel
 ├── config.rs             # Runtime configuration / settings persistence
-├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, heartbeat line
+├── diagnostics/          # DeviceStatus store, ResetCause, panic record, frame timing, heartbeat line, debug mailbox commands
 ├── display_manager.rs    # Frame-pacing + page-draw orchestration
 ├── display_profile.rs    # DisplayProfile: panel size, shape, content bounds, size class
 ├── framebuffer.rs        # PSRAM-backed framebuffer abstraction
@@ -126,6 +130,7 @@ crates/baro-firmware/src/
 ├── touch.rs              # TouchInput trait every board's touch chip implements
 ├── voice.rs              # Audio task body: plays requested sounds through the speaker
 ├── crash.rs              # Panic record kept in RTC memory across a reboot; reset cause
+├── debug_mailbox.rs      # Commands a host writes through the probe (`debug-mailbox` feature), for `make device-goto` / `device-tap` / `device-swipe`
 ├── frame_dump.rs         # Where the shown frame is stored, for `make device-shot`
 ├── i2c_scan.rs           # Boot-time I2C bus scan (probing + logging)
 ├── ntp.rs                # NTP over UDP
@@ -197,7 +202,7 @@ resolution flow.
 `SensorType` (in `sensors/mod.rs`) is the canonical enum used by UI surfaces. Its `ALL` slice drives anything that enumerates sensors (e.g. `DiagnosticsPage`) — extend `ALL` when adding a new sensor so those surfaces pick it up automatically.
 
 Feature flags (all enabled by default):
-`sensor-sht40`, `sensor-scd41`, `sensor-bh1750`, `sensor-bmp388`, `rtc-ds3231`.
+`sensor-sht40`, `sensor-scd41`, `sensor-bh1750`, `sensor-bmp388`, `rtc-ds3231`. `debug-mailbox` is off by default; see Diagnostics.
 
 ### UI framework
 
@@ -247,6 +252,7 @@ All pages implement the `Page` trait (`draw_page`, `handle_touch`, `on_event`, `
 - **Frame timing**: `DisplayManager` takes a microsecond clock (`MicrosClock`) from the platform, times page drawing and the flush of every frame, logs `Frame timing: frames N, draw avg A ms max B ms, flush avg C ms max D ms, largest box WxH` every `FRAME_LOG_INTERVAL_SECS` in which a frame was drawn, and publishes the last frame and interval in `DeviceStatus::frames`. `FrameBuffer::flush` returns the size of the box it sent.
 - **Heartbeat**: `status_task` logs `Heartbeat: up N s, heap U KiB used F KiB free, internal I KiB free, sensors A/T, Wi-Fi <state>, SD <state>` every `HEARTBEAT_INTERVAL_SECS` (`diagnostics/heartbeat.rs` formats it). A heartbeat that stops means the device hung.
 - **Looking at a running device** (board on USB, through its built-in JTAG; only one probe-rs process can hold it, so stop `make run` first): `make attach` follows the RTT log without restarting the firmware, and prints what is still in the log buffer first. `make device-shot` (`scripts/device_shot.py`) reads `BARO_FRAME_DUMP` (`frame_dump.rs`: address, width and height of `FrameBuffer`'s shown frame) from the device, then the pixels, and writes a PNG. It shows what the firmware last sent to the panel, not the glass, and the ELF must be the build on the device.
+- **Driving a running device** (same probe, same one-process rule): `make device-goto PAGE=<name>`, `make device-tap X=<px> Y=<px>` and `make device-swipe X1= Y1= X2= Y2=` (`scripts/device_ctl.py`) write a command into `BARO_DEBUG_MAILBOX` (`debug_mailbox.rs`), a block of words in RAM that the firmware polls every `MAILBOX_POLL_INTERVAL_MS`. A page is shown with the same `DisplayRequest::NavigateToPage` the firmware uses; a tap or swipe is sent as `DisplayRequest::HandleTouch` press / drag / release events, so the pages' own touch handling runs. The script checks the mailbox's magic word on the device before it writes (a different build than the ELF is refused), waits for the firmware to echo its request id with a result, and exits non-zero with the reason when the firmware rejects the command (unknown command or page code, a coordinate off the panel or under the round bezel). It returns about a second after the command is taken, so `make device-shot` straight after shows the result. Word layout, command and page codes and decoding are plain data in `baro-core/src/diagnostics/debug_command.rs`, mirrored in the script. The mailbox exists only with the `debug-mailbox` cargo feature: `make fw`, `make run`, `make fw-check` and `make fw-clippy` turn it on (the last two also cover the build without it); `make fw-release` / `make run-release` and the release workflow leave it out, and the script says so when the ELF has no mailbox.
 - `BOOT_PAGE` in `bin/main.rs` opens a chosen page after boot (for example `Some(PageId::TestPattern)`) in place of home or the Wi-Fi error, for a board whose touch does not work yet.
 - No watchdog is armed: SD card access is blocking SPI under the app-state lock and its worst-case stall is not known.
 

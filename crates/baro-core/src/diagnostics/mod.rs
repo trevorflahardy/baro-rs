@@ -5,6 +5,7 @@
 //! the hardware, the simulator with mock values, and the diagnostics page
 //! shows it.
 
+pub mod debug_command;
 pub mod frame_stats;
 pub mod heartbeat;
 pub mod panic_record;

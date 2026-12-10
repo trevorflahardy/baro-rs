@@ -26,6 +26,9 @@ target/
 # Ignore .DS_Store file in mac
 **/.DS_Store
 
+# Python bytecode of the scripts
+__pycache__/
+
 # Custom temp ignore
 .env
 
