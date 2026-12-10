@@ -188,7 +188,7 @@ One board, one enclosure, everything on it.
 | CO₂ | SCD41 | Stuffiness and ventilation |
 | Pressure | BMP388 | Altitude, rate of climb, incoming weather |
 | Light | BH1750 | Sleep and wake, light exposure |
-| Air quality | VOC/NOx sensor; particulates as an option | Cooking, fumes, smoke |
+| Air quality | Sensirion SGP41 VOC/NOx sensor (I²C 0x59); particulates as an option | Cooking, fumes, smoke |
 | Motion | QMI8658 accelerometer + gyroscope | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
 | Heading | QMC5883P magnetometer (I²C 0x2C) | Compass, "look toward home" |
 | Position | u-blox MAX-M10S GNSS receiver (I²C 0x42) + passive ceramic patch antenna | Tracks, distance, speed, sunrise and sunset |
