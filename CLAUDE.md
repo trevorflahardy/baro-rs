@@ -155,7 +155,7 @@ Sensors → shared [i32; MAX_SENSORS] values array
                                               └─→ Display Manager (UI)
 ```
 
-- **Sensors** read on a periodic schedule into a shared `[i32; MAX_SENSORS]` (`MAX_SENSORS = 20`).
+- **Sensors** read on a periodic schedule into a shared `[i32; MAX_SENSORS]` (`MAX_SENSORS = 20`): a cycle starts `SENSOR_READ_INTERVAL_SECS` after the one before, or at once when that one overran (with the SCD41 a cycle takes a little over 10 s; missed starts are dropped, not made up), and its timestamp comes from the clock, not from a count of cycles. Each sensor's read is bounded by `SENSOR_READ_TIMEOUT_SECS` and each touch poll by `TOUCH_POLL_TIMEOUT_MS`; one that does not finish is logged and given up (the sensor reads as missing for that cycle), so a device that stops answering on the shared bus cannot stop the task.
 - **Accumulator** (`storage/accumulator.rs`) buffers samples and emits rollups when tier thresholds are met.
 - **Rollup tiers:** `RawSample`, `FiveMinute`, `Hourly`, `Daily`.
 - **Time windows:** 1m, 5m, 30m, 1h, 12h, 1d, 1w (`TimeWindow::ALL`).

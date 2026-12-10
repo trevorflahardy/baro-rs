@@ -16,6 +16,10 @@ use baro_core::sensors::{SCD41Indexed, SCD41Sensor};
 #[cfg(feature = "sensor-sht40")]
 use baro_core::sensors::{SHT40Indexed, SHT40Sensor};
 use baro_core::storage::{MAX_SENSORS, MISSING_READING};
+use core::future::Future;
+
+use baro_core::sensors::SensorError;
+use embassy_time::{Duration, with_timeout};
 use log::error;
 
 use crate::board::I2cBus;
@@ -61,35 +65,46 @@ impl SensorsState {
         #[cfg(feature = "sensor-sht40")]
         {
             let mut sht40 = SHT40Indexed::from(SHT40Sensor::new(AsyncI2cDevice::new(self.bus)));
-            if let Err(e) = sht40.read_into(&mut values).await {
-                error!("SHT40 read failed (non-fatal): {}", e);
-            }
+            bounded_read("SHT40", sht40.read_into(&mut values)).await;
         }
 
         #[cfg(feature = "sensor-scd41")]
         {
             let mut scd41 = SCD41Indexed::from(SCD41Sensor::new(AsyncI2cDevice::new(self.bus)));
-            if let Err(e) = scd41.read_into(&mut values).await {
-                error!("SCD41 read failed (non-fatal): {}", e);
-            }
+            bounded_read("SCD41", scd41.read_into(&mut values)).await;
         }
 
         #[cfg(feature = "sensor-bh1750")]
         {
             let mut bh1750 = BH1750Indexed::from(BH1750Sensor::new(AsyncI2cDevice::new(self.bus)));
-            if let Err(e) = bh1750.read_into(&mut values).await {
-                error!("BH1750 read failed (non-fatal): {}", e);
-            }
+            bounded_read("BH1750", bh1750.read_into(&mut values)).await;
         }
 
         #[cfg(feature = "sensor-bmp388")]
         {
             let mut bmp388 = BMP388Indexed::from(BMP388Sensor::new(AsyncI2cDevice::new(self.bus)));
-            if let Err(e) = bmp388.read_into(&mut values).await {
-                error!("BMP388 read failed (non-fatal): {}", e);
-            }
+            bounded_read("BMP388", bmp388.read_into(&mut values)).await;
         }
 
         values
+    }
+}
+
+/// Longest one sensor may take over a reading. The slowest, the SCD41,
+/// answers in about ten seconds.
+const SENSOR_READ_TIMEOUT_SECS: u64 = 20;
+
+/// Wait for one sensor's reading, but not for ever: a transaction that
+/// never finishes is given up, which also lets go of the bus, so the other
+/// sensors and the next cycle carry on. The sensor's slots keep whatever
+/// `read` had put in them, missing if nothing.
+async fn bounded_read(sensor: &str, read: impl Future<Output = Result<(), SensorError>>) {
+    match with_timeout(Duration::from_secs(SENSOR_READ_TIMEOUT_SECS), read).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => error!("{} read failed (non-fatal): {}", sensor, e),
+        Err(_) => error!(
+            "{} gave no answer in {} s; reading given up",
+            sensor, SENSOR_READ_TIMEOUT_SECS
+        ),
     }
 }
