@@ -37,12 +37,15 @@ PROBE_CHIP  := esp32s3
 DEVICE_SHOT ?= target/device-shots/device.png
 # Where `make device-pull` puts files copied off the device's SD card.
 DEVICE_FILES ?= target/device-files
+# What `make device-history` reads and how many of its newest records it prints.
+FILE        ?= roll_5m.bin
+LAST        ?= 12
 DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic device-ls device-pull
+.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic device-ls device-pull device-history
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -76,6 +79,10 @@ device-ls: ## Lists the files on the running device's SD card
 
 device-pull: ## Copies FILE=<name> off the running device's SD card into DEVICE_FILES/
 	$(DEVICE_CTL) pull $(FILE) $(DEVICE_FILES)/$(FILE)
+
+device-history: ## Copies FILE=<rollup or raw file> off the SD card and prints its last LAST records
+	$(DEVICE_CTL) pull $(FILE) $(DEVICE_FILES)/$(FILE)
+	python3 scripts/device_history.py --last $(LAST) $(DEVICE_FILES)/$(FILE)
 
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)
