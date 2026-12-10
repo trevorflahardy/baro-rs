@@ -431,13 +431,17 @@ cd baro-rs
 make fw-check          # Type-check firmware
 make fw                # Build firmware (debug)
 make fw-release        # Build firmware (release, LTO)
+make fw-release-check  # Build it and check it holds no debug mailbox, benchmark or profiler
+make fw-bench          # Release build with the debug mailbox and render profiler, for measuring
 make fw-clippy         # Lint firmware
 
 # --- Simulator (desktop) ---
 make sim-check         # Type-check simulator
 make sim               # Run the desktop simulator
 make sim-clippy        # Lint simulator
-make test              # Host unit tests (core + simulator)
+make test              # Host unit tests (core + simulator + scripts)
+make sim-shots-baseline  # Render the regression screenshots before a change...
+make sim-shots-compare   # ...and fail if any differs after it
 
 # --- Both ---
 make check-all         # Type-check everything
@@ -496,6 +500,8 @@ make device-tap X=233 Y=90                # Tap, through the firmware's own touc
 make device-swipe X1=340 Y1=233 X2=120 Y2=233
 make device-panic                         # Panic and reboot on purpose, to check panic handling
 make device-bench FRAMES=16               # Time the stages of redrawing the page on screen
+make device-bench-pages LABEL=before      # Time several pages (PAGES=...), save target/device-bench/before.json
+make device-bench-compare BEFORE=before AFTER=after  # Two saved runs side by side, with ratios
 make device-last-frame                    # Draw and flush time of the last frame drawn
 make device-ls                            # List the files on the SD card
 make device-pull FILE=roll_5m.bin         # Copy a file off the SD card into target/device-files/
@@ -505,6 +511,12 @@ make device-history                       # Print the newest stored 5-minute rea
 The screenshot is the frame the firmware last sent to the panel, not a photo
 of the glass. Navigation and touches need the `debug-mailbox` feature, which
 debug builds have and release builds leave out.
+
+To measure drawing at release speed, build `make fw-bench` (release, plus the
+mailbox and a per-section cycle profile of every frame) and flash it with
+`make device-flash FW_PROFILE=fw-bench`, which waits until the firmware
+answers. Then pass `FW_PROFILE=fw-bench` to the `device-*` targets; the bench
+reports also show where the cycles went, per section of drawing.
 
 ### Voice wiring (Waveshare board)
 
