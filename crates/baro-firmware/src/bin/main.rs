@@ -47,7 +47,7 @@ use baro_firmware::wifi_secrets;
 use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use esp_hal::system::{reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::sta::StationConfig;
@@ -121,6 +121,9 @@ const TOUCH_POLL_INTERVAL_MS: u64 = 5;
 /// touch lifted is ignored entirely, so dismissing a popup cannot immediately
 /// trigger whatever sits underneath it. Makes tapping feel intentional.
 const TOUCH_DEBOUNCE_MS: u64 = 250;
+/// Longest a touch poll may take before it is given up, so a transaction
+/// that never finishes does not hold the shared I2C bus for ever.
+const TOUCH_POLL_TIMEOUT_MS: u64 = 500;
 
 /// How long a panic stays on the log before the device reboots.
 const PANIC_REBOOT_DELAY_MS: u32 = 3_000;
@@ -669,10 +672,15 @@ async fn background_sensor_reading_task(
         initial_unix_time
     );
 
-    let mut timestamp: u32 = initial_unix_time;
+    let started = Instant::now();
+    let mut ticker = Ticker::every(Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS)));
 
     loop {
         let values = sensors.read_all().await;
+        // From the clock, not a count of cycles: a cycle lasts as long as
+        // the slowest sensor takes, which can be more than the interval.
+        let elapsed_secs = u32::try_from(started.elapsed().as_secs()).unwrap_or(u32::MAX);
+        let timestamp = initial_unix_time.wrapping_add(elapsed_secs);
         debug!(
             "Sensor readings at {} (unix time): {:?}",
             timestamp,
@@ -688,8 +696,7 @@ async fn background_sensor_reading_task(
             }
         }
 
-        timestamp = timestamp.wrapping_add(SENSOR_READ_INTERVAL_SECS);
-        Timer::after(Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS))).await;
+        ticker.next().await;
     }
 }
 
@@ -802,7 +809,16 @@ async fn touch_polling_task(mut touch: Touch) {
     let mut ignoring_touch = false;
 
     loop {
-        match touch.poll().await {
+        let Ok(polled) =
+            with_timeout(Duration::from_millis(TOUCH_POLL_TIMEOUT_MS), touch.poll()).await
+        else {
+            error!(
+                "Touch controller gave no answer in {} ms",
+                TOUCH_POLL_TIMEOUT_MS
+            );
+            continue;
+        };
+        match polled {
             Ok(Some(point)) => {
                 let first_contact = !was_touching;
                 if first_contact {
