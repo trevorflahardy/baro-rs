@@ -51,7 +51,7 @@ jobs:
       matrix:
         action:
           - name: Build (Waveshare AMOLED 1.43)
-            target: fw-release BOARD=amoled-143
+            target: fw-release-check BOARD=amoled-143
           - name: Clippy
             target: fw-clippy-boards
     steps:
