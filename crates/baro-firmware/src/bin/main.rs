@@ -47,7 +47,7 @@ use baro_firmware::wifi_secrets;
 use embassy_executor::Spawner;
 use embassy_net::{Config as EmbassyNetConfig, Runner, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
-use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::system::{reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::sta::StationConfig;
@@ -122,8 +122,9 @@ const TOUCH_POLL_INTERVAL_MS: u64 = 5;
 /// trigger whatever sits underneath it. Makes tapping feel intentional.
 const TOUCH_DEBOUNCE_MS: u64 = 250;
 /// Longest a touch poll may take before it is given up, so a transaction
-/// that never finishes does not hold the shared I2C bus for ever.
-const TOUCH_POLL_TIMEOUT_MS: u64 = 500;
+/// that never finishes does not hold the shared I2C bus for ever. Well above
+/// a page draw plus a card write, which keep the poll from running at all.
+const TOUCH_POLL_TIMEOUT_MS: u64 = 3_000;
 
 /// How long a panic stays on the log before the device reboots.
 const PANIC_REBOOT_DELAY_MS: u32 = 3_000;
@@ -673,7 +674,8 @@ async fn background_sensor_reading_task(
     );
 
     let started = Instant::now();
-    let mut ticker = Ticker::every(Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS)));
+    let interval = Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS));
+    let mut next_start = started + interval;
 
     loop {
         let values = sensors.read_all().await;
@@ -696,7 +698,10 @@ async fn background_sensor_reading_task(
             }
         }
 
-        ticker.next().await;
+        // A cycle that overran starts the next one at once and owes nothing:
+        // missed starts are dropped, never made up by reading back to back.
+        Timer::at(next_start).await;
+        next_start = (next_start + interval).max(Instant::now());
     }
 }
 
