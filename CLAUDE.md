@@ -32,7 +32,7 @@ make fmt-check       # cargo fmt --all -- --check
 espflash flash --monitor target/xtensa-esp32s3-none-elf/release/baro-firmware
 ```
 
-**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.95. CI pins Xtensa Rust via `ESP_RUST_VERSION` in `.github/workflows/rust_ci.yml` and `firmware_release.yml` (bump both together); keep the local `esp` toolchain (`espup`) on the same version.
+**Toolchain:** `esp` channel pinned in `rust-toolchain.toml`. `build-std = ["alloc", "core"]` for firmware only. Rust edition 2024, MSRV 1.95. CI pins Xtensa Rust via `ESP_RUST_VERSION` in `.github/workflows/rust_ci.yml` and `firmware_release.yml` (bump both together); keep the local `esp` toolchain on the same version (`espup install --toolchain-version 1.98.1.0`). Stay below Xtensa Rust 1.99 while `xtensa-lx-rt` is 0.23 (esp-hal 1.2): from 1.99 on its reset routine is assembled out of order, the image builds, and the firmware dies before `main` (`probe-rs` reports `Breakpoint(Software)` in ROM at `0x400003c0`). `xtensa-lx-rt` 0.24 fixes it and needs esp-hal 1.3.
 
 **Versions & releases:** the firmware/software version is `[workspace.package] version` in the root `Cargo.toml` (every crate inherits it); never bump it by hand, release-please does it in its release PR. Hardware revisions are `hw-<board>-<N>` tags. PR titles must be conventional commits, they drive the version and `CHANGELOG.md`. See [RELEASING.md](RELEASING.md).
 
@@ -181,7 +181,7 @@ type BMP388Indexed<I> = IndexedSensor<BMP388Sensor<I>, 4, 1>;  // pressure      
 | —             | —     | DS3231 | 0x68        | time     |
 
 Every I2C device has its own address and sits directly on one shared bus, together with each board's own touch controller (and, on the
-Waveshare board, its QMI8658 IMU at 0x6A and PCF85063 RTC at 0x51).
+Waveshare board, its QMI8658 IMU at 0x6B and PCF85063 RTC at 0x51).
 
 Right after board bring-up, before any task uses the bus, the firmware scans it once (`baro-firmware/src/i2c_scan.rs`): a zero-length write to every address 0x08..=0x77, each probe bounded by a timeout, logging one line per responder (`0x44 SHT40` / `unknown device`), a summary, and a WARN per expected device that did not answer. Device names, addresses and classification live in `baro-core/src/i2c_scan.rs`; the firmware marks external sensors expected from its own cargo features (`KnownDevice::expected_if`), and the board's own parts come from its `I2C_DEVICES`.
 
@@ -204,7 +204,7 @@ Custom UI kit in `ui/`, drawn onto an `embedded-graphics` target with its own an
 - **Fonts** — Figtree Medium and Bold (SIL OFL 1.1, `crates/baro-core/assets/fonts/`, licence alongside). `crates/baro-core/build.rs` rasterises them with `fontdue` (a build dependency, never in the firmware) into 4-bit coverage atlases; the sizes are listed there. Add a size or a character in `build.rs`, not at run time. The large numeral atlases hold only digits and the characters readings use.
 - **Look** (`ui/kit.rs`) — `Look::new(profile)` picks a `TypeScale` (`LARGE` from 400 px on the shortest side, else `SMALL`) and scales dimensions written for the 466 px reference panel: `look.px(116)`. Name every such dimension as a `*_REF_PX` constant. `DisplayProfile::safe_band(top, height, margin)` gives the widest rectangle inside the glass for a row. Shared pieces: `draw_header`, `draw_chip`, chevrons, `draw_more_dots`. `look.header_zone()` is the back target on pages with a header.
 - **Styling** — palette (`colors.rs`: true-black background, one accent per quality level), `TypeScale` (`typography.rs`), `Style`. The quality ramp is cyan (Excellent), green (Good), amber (Poor), red (Bad); each level's background is its foreground at `STATUS_TINT_ALPHA` over black. Colour carries quality only. Numeral atlases have tabular digits, so a changing reading does not shift.
-- **Redraw** — a page clears its area and redraws it whole. `FrameBuffer` keeps a copy of what the panel shows and `flush` sends only the bounding box of pixels that differ (2 px aligned), so pages do not track dirty sub-regions. This costs a second frame of PSRAM (434 KB at 466×466).
+- **Redraw** — a page clears its area and redraws it whole. `FrameBuffer` keeps a copy of what the panel shows and `flush` sends only the bounding box of pixels that differ (2 px aligned), so pages do not track dirty sub-regions. The first flush sends the whole frame, because a panel powers up showing whatever its memory held. This costs a second frame of PSRAM (434 KB at 466×466).
 - **Touch targets** — at least 9 mm, which is `TOUCH_TARGET_REF_PX` (116 px) on the 466 px panel.
 
 ### Pages
