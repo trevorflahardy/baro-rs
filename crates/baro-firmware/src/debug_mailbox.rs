@@ -28,6 +28,9 @@ const MAILBOX_POLL_INTERVAL_MS: u64 = 50;
 /// swipe moves about as long as a finger's would.
 const GESTURE_EVENT_INTERVAL_MS: u64 = 20;
 
+/// What the panic record reads after a host asks for a panic.
+const REQUESTED_PANIC_MESSAGE: &str = "requested through the debug mailbox";
+
 /// The mailbox words; the first is the magic the host checks before writing.
 ///
 /// The name is read by `scripts/device_ctl.py`.
@@ -64,6 +67,12 @@ pub async fn run(profile: DisplayProfile) -> ! {
         });
 
         let result = match decode(code, args, &profile) {
+            Ok(DebugCommand::Panic) => {
+                // Acknowledged first: nothing runs after the panic.
+                BARO_DEBUG_MAILBOX[WORD_RESULT].store(RESULT_DONE, Ordering::SeqCst);
+                BARO_DEBUG_MAILBOX[WORD_ACK_ID].store(request_id, Ordering::SeqCst);
+                panic!("{}", REQUESTED_PANIC_MESSAGE);
+            }
             Ok(command) => {
                 info!("Debug mailbox: {:?}", command);
                 carry_out(command).await;
@@ -95,6 +104,8 @@ async fn carry_out(command: DebugCommand) {
                 .send(DisplayRequest::NavigateToPage(page))
                 .await;
         }
+        // Handled in `run`, which must acknowledge before it panics.
+        DebugCommand::Panic => {}
         DebugCommand::Touch(gesture) => {
             for event in gesture.events() {
                 let request = DisplayRequest::HandleTouch(event);
