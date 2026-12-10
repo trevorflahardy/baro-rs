@@ -40,7 +40,7 @@ DEVICE_CTL  := python3 scripts/device_ctl.py --chip $(PROBE_CHIP) $(FW_ELF)
 # ----------------------------------------------------------------------------
 # Running on the actual ESP32-S3
 # ----------------------------------------------------------------------------
-.PHONY: run run-release attach device-shot device-goto device-tap device-swipe
+.PHONY: run run-release attach device-shot device-goto device-tap device-swipe device-panic
 
 run: ## Runs the firmware on the ESP32-S3 (debug), teeing output to .logs/
 	@mkdir -p $(LOG_DIR)
@@ -65,6 +65,9 @@ device-tap: ## Taps the running device's panel at X=<px> Y=<px>
 
 device-swipe: ## Swipes on the running device's panel from X1=<px> Y1=<px> to X2=<px> Y2=<px>
 	$(DEVICE_CTL) swipe $(X1) $(Y1) $(X2) $(Y2)
+
+device-panic: ## Makes the running device panic and reboot, to check its panic handling
+	$(DEVICE_CTL) panic
 
 # ---------------------------------------------------------------------------
 # Firmware (ESP32-S3)

@@ -487,6 +487,7 @@ make device-goto PAGE=diagnostics         # home, settings, display, diagnostics
                                           # wifi, dial-<sensor>, trend-<sensor>
 make device-tap X=233 Y=90                # Tap, through the firmware's own touch handling
 make device-swipe X1=340 Y1=233 X2=120 Y2=233
+make device-panic                         # Panic and reboot on purpose, to check panic handling
 ```
 
 The screenshot is the frame the firmware last sent to the panel, not a photo

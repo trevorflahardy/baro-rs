@@ -33,6 +33,7 @@ COMMAND_NONE = 0
 COMMAND_GO_TO = 1
 COMMAND_TAP = 2
 COMMAND_SWIPE = 3
+COMMAND_PANIC = 4
 
 RESULT_DONE = 1
 REJECTIONS = {
@@ -104,6 +105,9 @@ def parse_arguments() -> argparse.Namespace:
     for name in ("x1", "y1", "x2", "y2"):
         swipe.add_argument(name, type=word)
     swipe.set_defaults(words=lambda a: (COMMAND_SWIPE, [a.x1, a.y1, a.x2, a.y2]))
+
+    panic = commands.add_parser("panic", help="make the firmware panic, to test its panic handling")
+    panic.set_defaults(words=lambda a: (COMMAND_PANIC, []))
 
     raw = commands.add_parser("raw", help="send a command code and argument words as they are")
     raw.add_argument("code", type=word)

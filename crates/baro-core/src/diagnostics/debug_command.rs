@@ -46,6 +46,8 @@ pub const COMMAND_GO_TO: u32 = 1;
 pub const COMMAND_TAP: u32 = 2;
 /// Swipe from (argument 0, argument 1) to (argument 2, argument 3).
 pub const COMMAND_SWIPE: u32 = 3;
+/// Panic on purpose, to exercise the panic handler; takes no arguments.
+pub const COMMAND_PANIC: u32 = 4;
 
 /// The command was carried out.
 pub const RESULT_DONE: u32 = 1;
@@ -134,6 +136,9 @@ pub enum DebugCommand {
     GoTo(PageId),
     /// Touch the panel, as a finger would.
     Touch(Gesture),
+    /// Panic on purpose, so the panic record, the reboot and the reset cause
+    /// can be checked on hardware.
+    Panic,
 }
 
 /// Turn a command code and its argument words into a command for a panel
@@ -157,6 +162,7 @@ pub fn decode(
             let to = panel_point(third, fourth, profile)?;
             Ok(DebugCommand::Touch(Gesture { from, to }))
         }
+        COMMAND_PANIC => Ok(DebugCommand::Panic),
         _ => Err(Rejection::UnknownCommand),
     }
 }
@@ -270,8 +276,16 @@ mod tests {
     }
 
     #[test]
+    fn the_panic_command_takes_no_arguments() {
+        assert_eq!(
+            decode(COMMAND_PANIC, NO_ARGS, &ROUND),
+            Ok(DebugCommand::Panic)
+        );
+    }
+
+    #[test]
     fn unknown_commands_are_rejected() {
-        for code in [COMMAND_NONE, COMMAND_SWIPE + 1, u32::MAX] {
+        for code in [COMMAND_NONE, COMMAND_PANIC + 1, u32::MAX] {
             assert_eq!(
                 decode(code, NO_ARGS, &ROUND),
                 Err(Rejection::UnknownCommand)
