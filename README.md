@@ -188,6 +188,7 @@ One board, one enclosure, everything on it.
 | CO₂ | SCD41 | Stuffiness and ventilation |
 | Pressure | BMP388 | Altitude, rate of climb, incoming weather |
 | Light | BH1750 | Sleep and wake, light exposure |
+| Lightning | AS3935 Franklin lightning sensor with its 500 kHz coil antenna | A storm closing in on the trail, with an estimated distance |
 | Air quality | VOC/NOx sensor; particulates as an option | Cooking, fumes, smoke |
 | Motion | QMI8658 accelerometer + gyroscope | Shake, tilt, drop, bump side; lets the device sleep until it is moved |
 | Heading | Magnetometer | Compass, "look toward home" |
@@ -220,6 +221,7 @@ tested on this bench, which stands in for it:
 |---|---|
 | Waveshare ESP32-S3-Touch-AMOLED-1.43 | Brain, display, touch, motion sensor, microSD |
 | SHT40, SCD41, BMP388, BH1750 and DS3231 breakouts | Sensors and clock |
+| GY-AS3935 breakout (AS3935 with an MA5532-AE coil) | Lightning sensor |
 | MAX98357A amplifier breakout, small 8 Ω speaker | Voice |
 | Breadboard and 22 AWG solid-core wire | The PCB's traces |
 
@@ -245,6 +247,18 @@ Some breakouts label their pins for SPI or have an address pin:
 | BMP388 | SDO | GND (address 0x76; high gives 0x77, which the firmware does not read) |
 | BMP388 | CS | 3V3 or left open (high selects I²C) |
 | BH1750 | ADDR | GND (address 0x23; high gives 0x5C, which the firmware does not read) |
+| AS3935 | SI | 3V3 (high selects I²C; low selects SPI) |
+| AS3935 | A0, A1 | 3V3 (address 0x03; both low gives 0x00, which does not work over I²C) |
+| AS3935 | CS, MISO | Left open (SPI only) |
+| AS3935 | IRQ | A free header GPIO, assigned when the sensor is brought up (#129) |
+
+The addresses on the bus are SHT40 0x44, SCD41 0x62, BH1750 0x23, BMP388 0x76,
+DS3231 0x68 and AS3935 0x03, with the board's own touch controller, IMU
+(0x6B) and RTC (0x51); none collide. The AS3935's address is below 0x08, where
+the boot bus scan starts, so the scan does not list it.
+
+Keep the AS3935 breakout a hand's width from the board: its coil listens at
+500 kHz and reads the display's and the amplifier's switching as disturbers.
 
 On a breadboard, the five holes of a row are joined only on their own side of
 the centre gap, and the long power rails are often split halfway along. A
