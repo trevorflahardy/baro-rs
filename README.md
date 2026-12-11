@@ -305,7 +305,7 @@ crates/
 │       └── ui/                # Rendering, shared look, styling
 ├── baro-firmware/    # ESP32-S3 binary (production firmware)
 │   └── src/
-│       ├── app_state/         # Concrete sensor state
+│       ├── app_state/         # Concrete app state
 │       ├── board/             # Per-board bring-up (Waveshare AMOLED 1.43)
 │       ├── drivers/           # Small device drivers (QSPI AMOLED, FT3168, QMI8658, MAX98357A)
 │       ├── ntp.rs             # NTP time sync

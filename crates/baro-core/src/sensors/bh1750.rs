@@ -3,7 +3,7 @@ use crate::sensors::{SensorError, SensorReadings};
 use super::Sensor;
 use bh1750_embedded::{Address, Resolution, r#async::Bh1750Async};
 use embedded_hal_async::i2c::I2c;
-use log::{error, info};
+use log::{debug, error};
 
 pub struct BH1750Readings {
     pub milli_lux: i32,
@@ -42,7 +42,7 @@ impl<I: I2c> Sensor<1> for BH1750Sensor<I> {
                 // The BH1750 gives us the lux value as f32, but we want to store it as i32 in our values array.
                 // We can multiply by 1000 to preserve three decimal places of precision, and then convert to i32.
                 let lux_i32 = (lux * 1000.0) as i32;
-                info!("BH1750: Measured lux = {} (stored as {})", lux, lux_i32);
+                debug!("BH1750: Measured lux = {} (stored as {})", lux, lux_i32);
 
                 BH1750Readings { milli_lux: lux_i32 }
             })

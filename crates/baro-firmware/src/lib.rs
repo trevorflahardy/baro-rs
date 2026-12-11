@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod app_state;
 pub mod board;
+pub mod bus_report;
 pub mod clock;
 pub mod crash;
 #[cfg(feature = "render-profile")]
@@ -20,6 +21,7 @@ pub mod drivers;
 pub mod frame_dump;
 pub mod i2c_scan;
 pub mod ntp;
+pub mod sensing;
 pub mod time_source;
 pub mod timekeeping;
 pub mod touch;

@@ -110,7 +110,7 @@ pub struct HeapUsage {
     pub internal_free_bytes: u32,
 }
 
-/// How many sensors delivered a reading in the last read cycle.
+/// How many sensors had a current reading in the last sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SensorCount {
     pub answering: u8,
