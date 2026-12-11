@@ -90,7 +90,7 @@ export const P = {
   R3: { pcbX: -33.8, pcbY: 11.2, pcbRotation: 180 },
   R4: { pcbX: -33.8, pcbY: 6.4, pcbRotation: 180 },
   D2: { pcbX: -33.8, pcbY: 8.9, pcbRotation: 180 },
-  J2: { pcbX: -34.5, pcbY: -12, pcbRotation: 90 },
+  J2: { pcbX: -28.85, pcbY: -12, pcbRotation: 270 }, // mouth faces the left edge, see Power.tsx
   D1: { pcbX: -31.4, pcbY: 24.4 },
   Q1: { pcbX: -31.4, pcbY: 20.4 },
   R5: { pcbX: -17.5, pcbY: -16.5 },

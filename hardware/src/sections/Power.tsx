@@ -14,6 +14,19 @@ import { P } from "../placement"
  *   VBAT --Q1--> VSYS   (Q1 conducts only when VBUS is absent)
  *
  * Charge current = 1000 V / R_PROG. 3.3 kOhm gives about 300 mA.
+ *
+ * J2 orientation, checked against JST's PH catalogue drawing of the S2B-PH-SM4-TB
+ * (LCSC C295747) and the part's 3D model: the contact tails leave the back of the
+ * housing at signal pads 1 and 2, and the reinforcement tabs (pads 3 and 4) sit at the
+ * front beside the mouth, so the plug enters from the tab side. In the footprint's own
+ * frame that is -y (`insertionDirection="from_bottom"` in the import). Placed at 270
+ * degrees, local -y becomes board -x (tscircuit reports `from_left`): the mouth faces the
+ * left board edge, with the tab pads 0.6 mm inside it.
+ *
+ * J2 polarity: pin1 (VBAT, silkscreen +) is the upper signal pad and pin2 (GND, -) the
+ * lower. Looking into the mouth, + is on the left, which is JST's circuit 1 and the side
+ * Adafruit's Feather boards put VBAT on (their package JSTPH2_BATT), so a standard JST PH
+ * LiPo lead of that polarity plugs in the right way round.
  */
 export const Power = () => (
   <>
