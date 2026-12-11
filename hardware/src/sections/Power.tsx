@@ -56,8 +56,10 @@ export const Power = () => (
       name="U3" {...P.U3}
       connections={{ VDD: "net.VBUS", VSS: "net.GND", VBAT: "net.VBAT" }}
     />
-    <capacitor name="C1" {...P.C1} capacitance="4.7uF" footprint="0603" supplierPartNumbers={PASSIVES.C_4U7_0603} connections={{ pin1: "net.VBUS", pin2: "net.GND" }} />
-    <capacitor name="C2" {...P.C2} capacitance="4.7uF" footprint="0603" supplierPartNumbers={PASSIVES.C_4U7_0603} connections={{ pin1: "net.VBAT", pin2: "net.GND" }} />
+    {/* The MCP73831 needs at least 4.7 uF on VBAT to stay stable with no battery
+        attached. X5R loses capacitance under bias, so both sides get 10 uF. */}
+    <capacitor name="C1" {...P.C1} capacitance="10uF" footprint="0603" supplierPartNumbers={PASSIVES.C_10U_0603} connections={{ pin1: "net.VBUS", pin2: "net.GND" }} />
+    <capacitor name="C2" {...P.C2} capacitance="10uF" footprint="0603" supplierPartNumbers={PASSIVES.C_10U_0603} connections={{ pin1: "net.VBAT", pin2: "net.GND" }} />
     <resistor name="R3" {...P.R3} resistance="3.3k" footprint="0402" supplierPartNumbers={PASSIVES.R_3K3_0402} connections={{ pin1: "U3.PROG", pin2: "net.GND" }} />
     <resistor name="R4" {...P.R4} resistance="1k" footprint="0402" supplierPartNumbers={PASSIVES.R_1K_0402} connections={{ pin1: "net.VBUS", pin2: "D2.anode" }} />
     <KT_0603R name="D2" {...P.D2} connections={{ cathode: "U3.STAT" }} />
