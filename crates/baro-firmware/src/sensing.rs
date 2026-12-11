@@ -123,9 +123,9 @@ macro_rules! spawn_task {
     };
 }
 
-/// Start a reading task for every sensor this firmware is built with, and
-/// the sampling task.
-pub fn spawn(spawner: &Spawner, bus: &'static I2cBus, app_state: &'static FirmwareState) {
+/// Start a reading task for every sensor this firmware is built with. They
+/// belong on the bus executor, which work in thread mode cannot hold up.
+pub fn spawn_readers(spawner: &Spawner, bus: &'static I2cBus) {
     #[cfg(feature = "sensor-sht40")]
     spawn_task!(spawner, "SHT40", sht40_task(bus));
     #[cfg(feature = "sensor-scd41")]
@@ -135,7 +135,12 @@ pub fn spawn(spawner: &Spawner, bus: &'static I2cBus, app_state: &'static Firmwa
     #[cfg(feature = "sensor-bmp388")]
     spawn_task!(spawner, "BMP388", bmp388_task(bus));
     // Unused only when the firmware is built with every sensor feature off.
-    let _ = bus;
+    let _ = (spawner, bus);
+}
+
+/// Start the sampling task. It takes the application state's lock, which a
+/// card write holds, so it runs in thread mode with the storage task.
+pub fn spawn_sampler(spawner: &Spawner, app_state: &'static FirmwareState) {
     spawn_task!(spawner, "sampling", sampling_task(app_state));
 }
 
