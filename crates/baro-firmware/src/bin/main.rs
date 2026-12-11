@@ -390,6 +390,9 @@ async fn main(spawner: Spawner) -> ! {
         touch: board.touch,
         imu: board.imu,
     };
+    // The bus tasks start at once, in the interrupt; the sampling task is
+    // started further down and keeps in step with them from this.
+    let readers_started = Instant::now();
     start_bus_executor(peripherals.FROM_CPU_INTR2, bus_tasks);
 
     // === Display ===
@@ -464,7 +467,7 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     info!("Starting sampling and storage tasks...");
-    sensing::spawn_sampler(&spawner, app_state_ref);
+    sensing::spawn_sampler(&spawner, app_state_ref, readers_started);
     spawn_task!(
         spawner,
         "storage event processing",
