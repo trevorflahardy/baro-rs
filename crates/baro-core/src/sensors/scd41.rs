@@ -5,8 +5,6 @@ use embedded_hal_async::i2c::I2c;
 use log::{error, info};
 use scd41_embedded::r#async::Scd41Async;
 
-const CO2_MEASUREMENT_INTERVAL_MS: u32 = 5000;
-
 /// Stored fixed-point steps per ppm: like every reading but pressure, CO2 is
 /// stored in milli-units.
 const MILLI_PPM_PER_PPM: i32 = 1_000;
@@ -76,13 +74,12 @@ impl<I: I2c> Sensor<1> for SCD41Sensor<I> {
             self.initialize().await?;
         }
 
+        // The driver waits out the five-second measurement after sending
+        // the command, with the bus free for other devices.
         self.sensor.measure_single_shot().await.map_err(|e| {
             error!("SCD41 single shot measurement failed: {:?}", e);
             SensorError::read("SCD41", "measure_single_shot", &e)
         })?;
-
-        // Wait for 5s to allow measurement to complete
-        embassy_time::Timer::after_millis(CO2_MEASUREMENT_INTERVAL_MS as u64).await;
 
         // While the sensor data is not ready, continue waiting for it, max of 5 times.
         // If we exceed this, return a timeout error.

@@ -19,20 +19,19 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use baro_core::audio::{Sound, request_sound};
 use baro_core::diagnostics::{
     DEVICE_STATUS, EARLIEST_PLAUSIBLE_UNIX_SECS, HeapUsage, Heartbeat, MotionReading, PanicMessage,
-    PanicText, ResetCause, SdCardState, SensorCount, TimeSource, WifiLink,
+    PanicText, ResetCause, SdCardState, TimeSource, WifiLink,
 };
 use baro_core::display_manager::{
     DisplayManager, DisplayRequest, get_display_receiver, get_display_sender,
 };
-use baro_core::sensors::SensorType;
 use baro_core::storage::accumulator::RollupEvent;
-use baro_core::storage::{MAX_SENSORS, RawSample, manager::StorageManager, sd_card::SdCardManager};
+use baro_core::storage::{manager::StorageManager, sd_card::SdCardManager};
 use baro_core::ui::core::PageId;
 use baro_core::ui::{TouchEvent, TouchPoint};
-use baro_firmware::app_state::{AppState, FirmwareState, ROLLUP_CHANNEL, SensorsState};
+use baro_firmware::app_state::{AppState, FirmwareState, ROLLUP_CHANNEL};
 use baro_firmware::board::{self, BatteryGauge, DISPLAY_PROFILE, Imu, SdCardSpi, Touch};
 use baro_firmware::board_resources;
-use baro_firmware::clock;
+use baro_firmware::bus_report::BusReporter;
 use baro_firmware::crash;
 #[cfg(feature = "render-profile")]
 use baro_firmware::cycle_counter;
@@ -41,6 +40,7 @@ use baro_firmware::debug_mailbox;
 use baro_firmware::drivers::max98357a::Max98357a;
 use baro_firmware::frame_dump;
 use baro_firmware::i2c_scan;
+use baro_firmware::sensing;
 use baro_firmware::time_source::SimpleTimeSource;
 use baro_firmware::timekeeping::TimeKeeper;
 use baro_firmware::touch::TouchInput;
@@ -85,9 +85,6 @@ const INTERNAL_FREE_MINIMUM_BYTES: u32 = 24 * 1024;
 
 /// Sockets available to the network stack.
 const NET_SOCKET_COUNT: usize = 8;
-
-/// Period of the sensor read cycle; also the timestamp step per sample.
-const SENSOR_READ_INTERVAL_SECS: u32 = 10;
 
 /// Period of the battery measurement.
 const BATTERY_POLL_INTERVAL_SECS: u64 = 30;
@@ -449,12 +446,7 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     info!("Starting sensor and storage tasks...");
-    let sensors = SensorsState::new(board.i2c_bus);
-    spawn_task!(
-        spawner,
-        "sensor reading",
-        background_sensor_reading_task(sensors, app_state_ref)
-    );
+    sensing::spawn(&spawner, board.i2c_bus, app_state_ref);
     spawn_task!(
         spawner,
         "storage event processing",
@@ -476,80 +468,19 @@ async fn task_wifi_runner(mut runner: Runner<'static, Interface>) {
     runner.run().await
 }
 
-/// Background task for reading sensors and publishing rollup events
-///
-/// Reads all sensors on a fixed period, stamps the sample from the clock (in
-/// seconds from boot while it is not set) and hands it to the accumulator
-/// via the app state.
-#[allow(clippy::large_stack_frames)]
-#[embassy_executor::task]
-async fn background_sensor_reading_task(
-    mut sensors: SensorsState,
-    app_state: &'static FirmwareState,
-) {
-    info!("Sensor reading task started");
-
-    let interval = Duration::from_secs(u64::from(SENSOR_READ_INTERVAL_SECS));
-    let mut next_start = Instant::now() + interval;
-    let mut clock_was_set = clock::unix_now().is_some();
-
-    loop {
-        let values = sensors.read_all().await;
-        // From the clock, not a count of cycles: a cycle lasts as long as
-        // the slowest sensor takes, which can be more than the interval.
-        let unix_now = clock::unix_now();
-        let timestamp = unix_now.unwrap_or_else(clock::uptime_secs);
-        debug!(
-            "Sensor readings at {} (unix time): {:?}",
-            timestamp,
-            &values[..MAX_SENSORS]
-        );
-        let sensors = answering_sensors(&RawSample::new(timestamp, &values));
-        DEVICE_STATUS.update(|status| status.sensors = Some(sensors));
-
-        {
-            let mut state = app_state.lock().await;
-            if let Some(accumulator) = state.accumulator_mut() {
-                // Windows begun under seconds from boot cannot be continued
-                // in Unix time.
-                if unix_now.is_some() && !clock_was_set {
-                    accumulator.discard_partial_windows();
-                }
-                accumulator.add_sample(timestamp, &values).await;
-            }
-        }
-        clock_was_set = unix_now.is_some();
-
-        // A cycle that overran starts the next one at once and owes nothing:
-        // missed starts are dropped, never made up by reading back to back.
-        Timer::at(next_start).await;
-        next_start = (next_start + interval).max(Instant::now());
-    }
-}
-
-/// How many of the sensors delivered a reading in `sample`.
-fn answering_sensors(sample: &RawSample) -> SensorCount {
-    let answering = SensorType::ALL
-        .iter()
-        .filter(|sensor| sample.value(sensor.index()).is_some())
-        .count();
-    SensorCount {
-        answering: u8::try_from(answering).unwrap_or(u8::MAX),
-        total: u8::try_from(SensorType::ALL.len()).unwrap_or(u8::MAX),
-    }
-}
-
 /// Keep the device status current and tell the display when it changed.
 #[embassy_executor::task]
 async fn status_task() {
     let display_sender = get_display_sender();
     let mut next_heartbeat_secs = 0;
+    let mut bus_reporter = BusReporter::new();
     loop {
         refresh_device_status();
         let _ = display_sender.try_send(DisplayRequest::RefreshStatus);
         if uptime_secs() >= next_heartbeat_secs {
             info!("Heartbeat: {}", Heartbeat(&DEVICE_STATUS.snapshot()));
             warn_when_internal_ram_is_low();
+            bus_reporter.log().await;
             next_heartbeat_secs = uptime_secs() + HEARTBEAT_INTERVAL_SECS;
         }
         Timer::after(Duration::from_secs(STATUS_REFRESH_INTERVAL_SECS)).await;

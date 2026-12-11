@@ -244,8 +244,9 @@ At 30 MB/year, a 16 GB card lasts **467 years**. Even after 10 years of continuo
 2. Append 1 record to `roll_5m.bin` and rewrite `lifetime.bin`
 
 The accumulator counts samples, not time: a record covers 30 samples, which
-is a little over 5 minutes because a read cycle with the SCD41 takes a little
-over 10 seconds. Each record carries the timestamp of its window.
+is 5 minutes while a sample is taken every 10 seconds, and longer when
+samples were dropped because sampling fell behind. Each record carries the
+timestamp of its window.
 
 ```rust
 file.seek(SeekFrom::End(0))?;
@@ -320,8 +321,9 @@ bytes `00 00 00 80`) instead of a value. It applies to every `[i32; 20]`
 field above, so record sizes and layouts are the same with or without
 missing readings.
 
-- **Raw samples:** a slot is `MISSING_READING` when its sensor was not read
-  in that cycle (absent, failed, or not fitted).
+- **Raw samples:** a slot is `MISSING_READING` when its sensor had no
+  current reading as the sample was taken (absent, not fitted, its last read
+  failed, or its last reading older than its read schedule allows).
 - **Rollups:** `avg`, `min` and `max` cover only the valid readings in the
   window. A slot with no valid reading in the window stores
   `MISSING_READING` in all three.

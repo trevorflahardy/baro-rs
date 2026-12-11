@@ -40,6 +40,10 @@ const EXTERNAL_DEVICES: &[KnownDevice] = &[
     i2c_scan::DS3231_MODULE_EEPROM,
 ];
 
+/// Every part the firmware can name on the bus: the external devices and
+/// the board's own.
+pub const DEVICE_GROUPS: [&[KnownDevice]; 2] = [EXTERNAL_DEVICES, board::I2C_DEVICES];
+
 /// Outcome of probing one address.
 enum Probe {
     Acknowledged,
@@ -108,7 +112,7 @@ pub async fn log_bus_scan(bus: &I2cBus) -> ExpectedDevices {
         "I2C scan: probing 0x{:02X}..=0x{:02X}",
         FIRST_PROBE_ADDRESS, LAST_PROBE_ADDRESS
     );
-    let device_groups: [&[KnownDevice]; 2] = [EXTERNAL_DEVICES, board::I2C_DEVICES];
+    let device_groups = DEVICE_GROUPS;
     let result = scan(bus).await;
     let report = ScanReport::new(result, &device_groups);
 

@@ -4,10 +4,15 @@ mod bh1750;
 mod bmp388;
 #[cfg(feature = "rtc-ds3231")]
 mod ds3231;
+mod latest;
 #[cfg(feature = "sensor-scd41")]
 mod scd41;
+mod schedule;
 #[cfg(feature = "sensor-sht40")]
 mod sht40;
+
+pub use latest::{LATEST_READINGS, LatestReadings, LatestReadingsStore};
+pub use schedule::ReadSchedule;
 
 #[cfg(feature = "sensor-bh1750")]
 pub use bh1750::*;
@@ -20,8 +25,8 @@ pub use scd41::*;
 #[cfg(feature = "sensor-sht40")]
 pub use sht40::*;
 
-use super::storage::MAX_SENSORS;
 use core::{future::Future, marker::PhantomData};
+use embassy_time::{Duration, Instant};
 use embedded_hal::i2c::{Error as I2cError, ErrorKind};
 use thiserror_no_std::Error;
 
@@ -234,13 +239,25 @@ where
         }
     }
 
-    /// Read and write to the values array at the correct indices.
+    /// Read the sensor's values, in the order its slots hold them.
+    pub async fn read_values(&mut self) -> Result<[i32; COUNT], SensorError> {
+        Ok(self.sensor.read().await?.to_array())
+    }
+
+    /// Store a reading in this sensor's slots of `latest`.
     /// Type safety ensures the readings are stored at the declared START position.
-    pub async fn read_into(&mut self, values: &mut [i32; MAX_SENSORS]) -> Result<(), SensorError> {
-        let readings = self.sensor.read().await?;
-        let data = readings.to_array();
-        values[START..START + COUNT].copy_from_slice(&data);
-        Ok(())
+    pub fn record(
+        latest: &LatestReadingsStore,
+        values: [i32; COUNT],
+        read_at: Instant,
+        max_age: Duration,
+    ) {
+        latest.record(START, &values, read_at, max_age);
+    }
+
+    /// Mark this sensor's slots of `latest` missing.
+    pub fn forget(latest: &LatestReadingsStore) {
+        latest.forget(START, COUNT);
     }
 
     /// Get the starting index where this sensor's data is stored.
