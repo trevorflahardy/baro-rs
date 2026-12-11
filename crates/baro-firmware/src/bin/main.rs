@@ -544,15 +544,12 @@ async fn storage_event_processing_task(app_state: &'static FirmwareState) {
                 && is_dated(&event)
                 && let Some(storage) = state.storage_manager_mut()
             {
-                if let Err(e) = storage.process_event(event).await {
-                    error!("Storage write failed: {:?}", e);
-                }
-                if let Some(kind) = rollup_kind(&event) {
-                    info!(
-                        "Stored {} rollup in {} ms",
-                        kind,
-                        started.elapsed().as_millis()
-                    );
+                let stored = storage.process_event(event).await;
+                let took_ms = started.elapsed().as_millis();
+                match (stored, rollup_kind(&event)) {
+                    (Ok(()), Some(kind)) => info!("Stored {} rollup in {} ms", kind, took_ms),
+                    (Ok(()), None) => {}
+                    (Err(e), _) => error!("Storage write failed after {} ms: {:?}", took_ms, e),
                 }
             }
         }
