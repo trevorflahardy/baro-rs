@@ -2,14 +2,14 @@
  * PCB placement, in millimetres from the board centre (+x right, +y up).
  * Every part sits on the side of the module where its pins are, so no bus crosses another:
  * - top-left: power path, regulator, reset switch, module decoupling, battery divider at IO4;
- * - left: speaker amplifier and its connector beside the I2S pins, charger on the left edge;
+ * - left: speaker amplifier beside the I2S pins, charger and speaker connector on the left edge;
  * - bottom-left: USB-C under the USB pins, battery connector on the left edge;
  * - bottom-centre and bottom-right: the I2C bus from IO47/IO48 through the IMU and the sensors
  *   to the RTC and its coin cell, away from regulator and charger heat;
  * - right: BOOT switch, UART header, microSD on the right edge beside the SPI pins.
  *
  * Spacing rule: a part moved 1 mm in any direction still clears its neighbours and the outline.
- * The parts mounted on an edge (U1 antenna, J1, J2, J5) and BT1 are the exceptions.
+ * The parts mounted on an edge (U1 antenna, J1, J2, J4, J5) and BT1 are the exceptions.
  */
 type Placement = { pcbX: number; pcbY: number; pcbRotation?: number }
 
@@ -74,7 +74,7 @@ export const P = {
   C19: { pcbX: -24.3, pcbY: 9.75, pcbRotation: 180 },
   C20: { pcbX: -23.8, pcbY: 7.05, pcbRotation: 180 },
   R14: { pcbX: -12.5, pcbY: 11.0 },
-  J4: { pcbX: -20.5, pcbY: 2 },
+  J4: { pcbX: -33.6, pcbY: -0.8, pcbRotation: 270 }, // mouth faces the left edge, see Voice.tsx
   // Storage
   J5: { pcbX: 27.2, pcbY: 15, pcbRotation: 90 },
   C16: { pcbX: 17.8, pcbY: 19.7 },
