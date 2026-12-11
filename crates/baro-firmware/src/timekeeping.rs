@@ -4,7 +4,9 @@
 //! The first time sets the [`clock`] and starts storage on the SD card,
 //! which waits for a time because a reading stored under a made-up time
 //! could never be placed. A time from NTP is also written to the DS3231,
-//! so the next boot has it without a network.
+//! so the next boot has it without a network: [`RtcWriter`] does that on the
+//! bus executor, then hands the time to the [`TimeKeeper`], which starts
+//! storage and so stays in thread mode.
 
 #[cfg(feature = "rtc-ds3231")]
 use baro_core::async_i2c_bus::AsyncI2cDevice;
@@ -13,11 +15,76 @@ use baro_core::diagnostics::{
 };
 #[cfg(feature = "rtc-ds3231")]
 use baro_core::sensors::Ds3231Rtc;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+#[cfg(feature = "rtc-ds3231")]
+use embassy_time::{Duration, with_timeout};
 use log::{error, info, warn};
 
 use crate::app_state::FirmwareState;
 use crate::board::I2cBus;
 use crate::clock::{self, ClockChange};
+
+/// Longest writing a time to the DS3231 may take before it is given up, so
+/// a write that never finishes keeps neither the bus nor the time from the
+/// time keeper. A write takes a few milliseconds.
+#[cfg(feature = "rtc-ds3231")]
+const RTC_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A time NTP gave, once the DS3231 was given it, for the time keeper.
+static RTC_HOLDS_NETWORK_TIME: Signal<CriticalSectionRawMutex, u32> = Signal::new();
+
+/// Writes every time NTP gives to the DS3231. It runs on the bus executor:
+/// in thread mode a write that had to wait for a card write or a frame
+/// would hold the bus, and every sensor off it, for that long.
+pub struct RtcWriter {
+    // Only the DS3231 is reached through the bus.
+    #[cfg_attr(not(feature = "rtc-ds3231"), allow(dead_code))]
+    i2c_bus: &'static I2cBus,
+}
+
+impl RtcWriter {
+    pub fn new(i2c_bus: &'static I2cBus) -> Self {
+        Self { i2c_bus }
+    }
+
+    /// Write every time NTP gives to the DS3231, then hand it to the time
+    /// keeper. `ntp` hands over only plausible times; the check is repeated
+    /// here so nothing else can put a wrong time in the DS3231.
+    pub async fn run(self) -> ! {
+        loop {
+            let unix_secs = clock::next_network_time().await;
+            if !is_plausible_unix_time(unix_secs) {
+                warn!("Implausible network time ignored: {}", unix_secs);
+                continue;
+            }
+            self.write_rtc(unix_secs).await;
+            RTC_HOLDS_NETWORK_TIME.signal(unix_secs);
+        }
+    }
+
+    /// Store `unix_secs` in the DS3231 for the next boot.
+    #[cfg(feature = "rtc-ds3231")]
+    async fn write_rtc(&self, unix_secs: u32) {
+        let write = async {
+            match Ds3231Rtc::new(AsyncI2cDevice::new(self.i2c_bus)).await {
+                Ok(mut rtc) => rtc.set_unix(unix_secs).await,
+                Err(e) => Err(e),
+            }
+        };
+        match with_timeout(RTC_WRITE_TIMEOUT, write).await {
+            Ok(Ok(())) => info!("RTC updated from NTP: {}", unix_secs),
+            Ok(Err(e)) => error!("Failed to set RTC from NTP: {:?}", e),
+            Err(_) => error!(
+                "RTC gave no answer in {} ms; time from NTP not written to it",
+                RTC_WRITE_TIMEOUT.as_millis()
+            ),
+        }
+    }
+
+    #[cfg(not(feature = "rtc-ds3231"))]
+    async fn write_rtc(&self, _unix_secs: u32) {}
+}
 
 /// Sets the clock and starts storage when a time becomes known.
 pub struct TimeKeeper {
@@ -79,22 +146,6 @@ impl TimeKeeper {
         None
     }
 
-    /// Store `unix_secs` in the DS3231 for the next boot.
-    #[cfg(feature = "rtc-ds3231")]
-    async fn write_rtc(&self, unix_secs: u32) {
-        let written = match Ds3231Rtc::new(AsyncI2cDevice::new(self.i2c_bus)).await {
-            Ok(mut rtc) => rtc.set_unix(unix_secs).await,
-            Err(e) => Err(e),
-        };
-        match written {
-            Ok(()) => info!("RTC updated from NTP: {}", unix_secs),
-            Err(e) => error!("Failed to set RTC from NTP: {:?}", e),
-        }
-    }
-
-    #[cfg(not(feature = "rtc-ds3231"))]
-    async fn write_rtc(&self, _unix_secs: u32) {}
-
     /// Take up a time from `source`. The first one sets the clock and
     /// starts storage; a later one only moves the clock forward.
     pub async fn adopt(&self, unix_secs: u32, source: TimeSource) {
@@ -136,17 +187,11 @@ impl TimeKeeper {
         DEVICE_STATUS.update(|status| status.sd_card = Some(sd_card));
     }
 
-    /// Take up every time NTP gives, writing it to the DS3231 as well.
-    /// `ntp` hands over only plausible times; the check is repeated here so
-    /// nothing else can put a wrong time in the DS3231.
+    /// Take up every time NTP gives, once [`RtcWriter`] has tried to write
+    /// it to the DS3231.
     pub async fn run(self) -> ! {
         loop {
-            let unix_secs = clock::next_network_time().await;
-            if !is_plausible_unix_time(unix_secs) {
-                warn!("Implausible network time ignored: {}", unix_secs);
-                continue;
-            }
-            self.write_rtc(unix_secs).await;
+            let unix_secs = RTC_HOLDS_NETWORK_TIME.wait().await;
             self.adopt(unix_secs, TimeSource::Ntp).await;
         }
     }

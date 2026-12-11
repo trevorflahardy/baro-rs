@@ -42,20 +42,21 @@ use baro_firmware::frame_dump;
 use baro_firmware::i2c_scan;
 use baro_firmware::sensing;
 use baro_firmware::time_source::SimpleTimeSource;
-use baro_firmware::timekeeping::TimeKeeper;
+use baro_firmware::timekeeping::{RtcWriter, TimeKeeper};
 use baro_firmware::touch::TouchInput;
 use baro_firmware::voice;
 use baro_firmware::wifi::Radio;
-use embassy_executor::Spawner;
+use embassy_executor::{SendSpawner, Spawner};
 use embassy_net::{Config as EmbassyNetConfig, Runner, Stack, StackResources};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use esp_hal::peripherals::{CPU_CTRL, FROM_CPU_INTR1};
+use esp_hal::interrupt::Priority;
+use esp_hal::peripherals::{CPU_CTRL, FROM_CPU_INTR1, FROM_CPU_INTR2};
 use esp_hal::rtc_cntl::SocResetReason;
 use esp_hal::system::{Cpu, Stack as CoreStack, is_running, reset_reason, software_reset};
 use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::{Interface, WifiController};
-use esp_rtos::embassy::Executor;
+use esp_rtos::embassy::{Executor, InterruptExecutor};
 use log::{debug, error, info, warn};
 use static_cell::StaticCell;
 
@@ -113,9 +114,18 @@ const MOTION_READ_TIMEOUT_MS: u64 = 1_000;
 /// trigger whatever sits underneath it. Makes tapping feel intentional.
 const TOUCH_DEBOUNCE_MS: u64 = 250;
 /// Longest a touch poll may take before it is given up, so a transaction
-/// that never finishes does not hold the shared I2C bus for ever. Well above
-/// a page draw plus a card write, which keep the poll from running at all.
+/// that never finishes does not hold the shared I2C bus for ever.
 const TOUCH_POLL_TIMEOUT_MS: u64 = 3_000;
+
+/// Software interrupt the bus executor runs on. The scheduler takes the
+/// first and the second core's start the second.
+const BUS_EXECUTOR_INTERRUPT: u8 = 2;
+
+/// Interrupt level of the bus executor: above every thread, so a task in
+/// thread mode that blocks (a card write, a page draw on this core) cannot
+/// hold its tasks up. Not above level 1, which the scheduler's own locks
+/// mask, so its tasks can use timers safely.
+const BUS_EXECUTOR_PRIORITY: Priority = Priority::Priority1;
 
 /// How long a panic stays on the log before the device reboots.
 const PANIC_REBOOT_DELAY_MS: u32 = 3_000;
@@ -368,9 +378,25 @@ async fn main(spawner: Spawner) -> ! {
     // from NTP.
     let app_state_ref = setup_app_state(sd_card_present.then_some(board.sd_card));
 
-    // === Display + Touch ===
+    // The DS3231 is read from thread mode, before anything else uses the bus
+    // or draws on this core: a frame drawn while the read held the bus would
+    // keep the bus tasks off it.
+    let time_keeper = TimeKeeper::new(app_state_ref, board.i2c_bus, board.sd_card_size_bytes);
+    let rtc_time = time_keeper.read_rtc().await;
+
+    // === Touch, motion and sensors ===
+    let bus_tasks = BusTasks {
+        bus: board.i2c_bus,
+        touch: board.touch,
+        imu: board.imu,
+    };
+    // The bus tasks start at once, in the interrupt; the sampling task is
+    // started further down and keeps in step with them from this.
+    let readers_started = Instant::now();
+    start_bus_executor(peripherals.FROM_CPU_INTR2, bus_tasks);
+
+    // === Display ===
     // The display starts on the home page and never waits for the network.
-    spawn_task!(spawner, "touch polling", touch_polling_task(board.touch));
 
     let mut display_manager = DisplayManager::new(board.display, DISPLAY_PROFILE, uptime_micros);
     display_manager.apply_config(app_state_ref.lock().await.device_config);
@@ -398,10 +424,6 @@ async fn main(spawner: Spawner) -> ! {
         spawn_task!(spawner, "battery", battery_task(gauge));
     }
 
-    if let Some(imu) = board.imu {
-        spawn_task!(spawner, "motion", motion_task(imu));
-    }
-
     match board.speaker {
         Some(speaker) => {
             spawn_task!(spawner, "audio", audio_task(speaker));
@@ -413,8 +435,7 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     // === Time and network ===
-    let time_keeper = TimeKeeper::new(app_state_ref, board.i2c_bus, board.sd_card_size_bytes);
-    match time_keeper.read_rtc().await {
+    match rtc_time {
         Some(unix_secs) => time_keeper.adopt(unix_secs, TimeSource::Rtc).await,
         None if sd_card_present => {
             // Readings are always taken and shown. Without a time they are
@@ -445,14 +466,14 @@ async fn main(spawner: Spawner) -> ! {
             .await;
     }
 
-    info!("Starting sensor and storage tasks...");
-    sensing::spawn(&spawner, board.i2c_bus, app_state_ref);
+    info!("Starting sampling and storage tasks...");
+    sensing::spawn_sampler(&spawner, app_state_ref, readers_started);
     spawn_task!(
         spawner,
         "storage event processing",
         storage_event_processing_task(app_state_ref)
     );
-    info!("Sensor and storage tasks started");
+    info!("Sampling and storage tasks started");
 
     info!("All tasks spawned\n");
 
@@ -521,17 +542,34 @@ async fn storage_event_processing_task(app_state: &'static FirmwareState) {
 
         {
             let mut state = app_state.lock().await;
+            let started = Instant::now();
             if state.time_known
                 && is_dated(&event)
                 && let Some(storage) = state.storage_manager_mut()
-                && let Err(e) = storage.process_event(event).await
             {
-                error!("Storage write failed: {:?}", e);
+                let stored = storage.process_event(event).await;
+                let took_ms = started.elapsed().as_millis();
+                match (stored, rollup_kind(&event)) {
+                    (Ok(()), Some(kind)) => info!("Stored {} rollup in {} ms", kind, took_ms),
+                    (Ok(()), None) => {}
+                    (Err(e), _) => error!("Storage write failed after {} ms: {:?}", took_ms, e),
+                }
             }
         }
 
         // Forward to display
         let _ = display_sender.try_send(DisplayRequest::UpdateData(Box::new(event)));
+    }
+}
+
+/// Which rollup `event` is, or `None` for a raw sample, which is kept in RAM
+/// only.
+fn rollup_kind(event: &RollupEvent) -> Option<&'static str> {
+    match event {
+        RollupEvent::RawSample(_) => None,
+        RollupEvent::Rollup5m(_) => Some("5-minute"),
+        RollupEvent::Rollup1h(_) => Some("hourly"),
+        RollupEvent::RollupDaily(_) => Some("daily"),
     }
 }
 
@@ -716,6 +754,77 @@ fn restart_if_second_core_is_left_running() {
         warn!("Second core still running after this reset; restarting the chip");
         software_reset();
     }
+}
+
+/// Start the executor for the tasks that use the shared I2C bus: the sensors,
+/// touch and the motion sensor. It runs on this core in an interrupt, so it
+/// takes over from any thread at once. A card write is blocking SPI and holds
+/// the thread executor for up to half a second (a new FAT cluster); reads on
+/// a fixed timeline must not wait that long, and neither may a task that
+/// holds the bus mid-transfer, which would keep every sensor off it.
+///
+/// The DS3231 is read once at boot from thread mode, before anything else
+/// uses the bus or draws on this core; the time keeper, which starts storage
+/// and so reads the card, stays in thread mode and leaves writing the time
+/// NTP gives to the bus executor's [`RtcWriter`].
+///
+/// Call it from the first core, where `tasks` were made: the executor's
+/// interrupt is bound to the core this runs on, and the tasks may run on no
+/// other. This is the one place they are handed over, so they cannot reach
+/// another executor.
+fn start_bus_executor(software_interrupt: FROM_CPU_INTR2<'static>, tasks: BusTasks) {
+    static EXECUTOR: StaticCell<InterruptExecutor<BUS_EXECUTOR_INTERRUPT>> = StaticCell::new();
+    let spawner: SendSpawner = EXECUTOR
+        .init(InterruptExecutor::new(software_interrupt))
+        .start(BUS_EXECUTOR_PRIORITY);
+    spawn_task!(
+        spawner,
+        "bus task launcher",
+        start_bus_tasks(MadeOnThisCore(tasks))
+    );
+}
+
+/// What the bus executor's tasks are started with.
+struct BusTasks {
+    bus: &'static board::I2cBus,
+    touch: Touch,
+    imu: Option<Imu>,
+}
+
+/// Values made on the first core, to be handed to the bus executor. Only
+/// [`start_bus_executor`] makes one.
+struct MadeOnThisCore<T>(T);
+
+// SAFETY: esp-hal's async drivers are not `Send` because their interrupt
+// handlers are bound to the core that made them, and the bus is not `Sync`
+// because its driver is not `Send`. These were made on the first core and
+// go only to the bus executor, which `start_bus_executor` starts on the
+// first core as well, so they never leave it. The bus executor interrupts
+// the thread that made them, but does not run alongside it: the driver is
+// reached only through the bus's lock, whose state a critical section
+// guards, and thread mode uses the bus only before the executor starts
+// (the bus scan and the DS3231 read at boot).
+unsafe impl Send for MadeOnThisCore<BusTasks> {}
+
+/// Start the touch, motion and sensor tasks on the executor this runs on.
+#[embassy_executor::task]
+async fn start_bus_tasks(tasks: MadeOnThisCore<BusTasks>) {
+    // SAFETY: this runs as an Embassy task, polled with the context the
+    // executor made; the only way to the `Spawner` of an interrupt executor.
+    let spawner = unsafe { Spawner::for_current_executor() }.await;
+    let BusTasks { bus, touch, imu } = tasks.0;
+    spawn_task!(spawner, "touch polling", touch_polling_task(touch));
+    if let Some(imu) = imu {
+        spawn_task!(spawner, "motion", motion_task(imu));
+    }
+    spawn_task!(spawner, "RTC writer", rtc_writer_task(RtcWriter::new(bus)));
+    sensing::spawn_readers(&spawner, bus);
+}
+
+/// Writes the time NTP gives to the DS3231.
+#[embassy_executor::task]
+async fn rtc_writer_task(rtc_writer: RtcWriter) {
+    rtc_writer.run().await
 }
 
 /// Start the second core with an executor of its own that runs the display

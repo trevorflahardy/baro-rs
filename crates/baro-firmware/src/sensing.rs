@@ -49,10 +49,12 @@ use crate::clock;
 pub const SAMPLE_INTERVAL_SECS: u64 = 10;
 
 /// How long after the sensors' timelines begin the sampling timeline does.
-/// Every sensor's first read starts at boot, so without it a sample would be
-/// taken just as the ten-second sensors begin their next read, from values
-/// ten seconds old; a second later their reads (a few hundred milliseconds)
-/// have finished.
+/// Every sensor's first read starts when the readers do, so without it a
+/// sample would be taken just as the ten-second sensors begin their next
+/// read, from values ten seconds old; a second later their reads (a few
+/// hundred milliseconds) have finished. The sampling task starts later in
+/// boot than the readers (storage is loaded from the card in between), so
+/// it is told when they started.
 const SAMPLE_PHASE_OFFSET: Duration = Duration::from_secs(1);
 
 /// When and for how long one sensor is read.
@@ -123,9 +125,9 @@ macro_rules! spawn_task {
     };
 }
 
-/// Start a reading task for every sensor this firmware is built with, and
-/// the sampling task.
-pub fn spawn(spawner: &Spawner, bus: &'static I2cBus, app_state: &'static FirmwareState) {
+/// Start a reading task for every sensor this firmware is built with. They
+/// belong on the bus executor, which work in thread mode cannot hold up.
+pub fn spawn_readers(spawner: &Spawner, bus: &'static I2cBus) {
     #[cfg(feature = "sensor-sht40")]
     spawn_task!(spawner, "SHT40", sht40_task(bus));
     #[cfg(feature = "sensor-scd41")]
@@ -135,8 +137,24 @@ pub fn spawn(spawner: &Spawner, bus: &'static I2cBus, app_state: &'static Firmwa
     #[cfg(feature = "sensor-bmp388")]
     spawn_task!(spawner, "BMP388", bmp388_task(bus));
     // Unused only when the firmware is built with every sensor feature off.
-    let _ = bus;
-    spawn_task!(spawner, "sampling", sampling_task(app_state));
+    let _ = (spawner, bus);
+}
+
+/// Start the sampling task. It takes the application state's lock, which a
+/// card write holds, so it runs in thread mode with the storage task.
+/// `readers_started` is when [`spawn_readers`] ran; samples are taken
+/// [`SAMPLE_PHASE_OFFSET`] after the sensors' starts however much later
+/// this is called.
+pub fn spawn_sampler(
+    spawner: &Spawner,
+    app_state: &'static FirmwareState,
+    readers_started: Instant,
+) {
+    spawn_task!(
+        spawner,
+        "sampling",
+        sampling_task(app_state, readers_started)
+    );
 }
 
 #[cfg(feature = "sensor-sht40")]
@@ -284,11 +302,14 @@ fn log_failure(answering: bool, name: &str, error: &SensorError) {
 /// hand it to the accumulator.
 #[allow(clippy::large_stack_frames)]
 #[embassy_executor::task]
-async fn sampling_task(app_state: &'static FirmwareState) {
+async fn sampling_task(app_state: &'static FirmwareState, readers_started: Instant) {
     info!("Sampling every {} s", SAMPLE_INTERVAL_SECS);
     let interval = Duration::from_secs(SAMPLE_INTERVAL_SECS);
-    let mut timeline =
-        ReadSchedule::starting_at(Instant::now() + interval + SAMPLE_PHASE_OFFSET, interval);
+    // The first sample is the first one on the readers' timeline, moved by
+    // the offset, that is still to come and at least one read after their
+    // start.
+    let mut timeline = ReadSchedule::starting_at(readers_started + SAMPLE_PHASE_OFFSET, interval);
+    timeline.advance(Instant::now());
     let mut clock_was_set = clock::unix_now().is_some();
 
     loop {
