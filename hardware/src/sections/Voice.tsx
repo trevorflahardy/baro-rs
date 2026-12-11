@@ -22,6 +22,19 @@ import { P } from "../placement"
  *
  * J4 is a 1.25 mm pitch connector so the 2.0 mm pitch battery plug (J2) cannot
  * be inserted into the amplifier output.
+ *
+ * J4 orientation, checked against the manufacturer's symbol, footprint and product
+ * photo of the M1250RS-02P (LCSC C481424): the contacts leave the back of the housing
+ * at signal pads 1 and 2, and the plug enters from the opposite side. In the
+ * footprint's own frame the signal pads sit at +y (y = 1.8 mm, pin-1 marker beside
+ * pad 1 at -x) and the housing front at y = -3.05 mm, so the mouth faces -y
+ * (`insertionDirection="from_bottom"` in the import). The two mounting pads ("0" on
+ * the drawing, y = -1.1 mm) are pin3 and go to GND.
+ * Placed at 270 degrees, local -y becomes board -x (tscircuit reports `from_left`):
+ * the mouth faces the left board edge with the housing front 0.35 mm inside it, so
+ * the mated plug overhangs the edge and the lead leaves without crossing a part.
+ * Pin 1 (SPK_P) is the upper signal pad. U11 to J4 is about 15 mm of top-layer trace
+ * over the ground pour, in place of the same length of loose speaker lead.
  */
 export const Voice = () => (
   <>

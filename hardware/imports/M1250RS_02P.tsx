@@ -16,7 +16,7 @@ export const M1250RS_02P = (props: ChipProps<typeof pinLabels>) => {
   ]
 }}
       manufacturerPartNumber="M1250RS-02P"
-      footprint={<footprint>
+      footprint={<footprint insertionDirection="from_bottom">
         <smtpad portHints={["pin3"]} pcbX="3.175mm" pcbY="-1.0999597mm" width="2.0999958mm" height="2.999994mm" shape="rect" />
 <smtpad portHints={["pin3"]} pcbX="-3.175mm" pcbY="-1.0999597mm" width="2.0999958mm" height="2.999994mm" shape="rect" />
 <smtpad portHints={["pin1"]} pcbX="-0.625094mm" pcbY="1.7999583mm" width="0.7999984mm" height="1.5999968mm" shape="rect" />
