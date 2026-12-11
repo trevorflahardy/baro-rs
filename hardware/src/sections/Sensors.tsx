@@ -4,6 +4,7 @@ import { DS3231SN_T_R } from "../../imports/DS3231SN_T_R"
 import { MY_1220_03 } from "../../imports/MY_1220_03"
 import { SHT40_AD1B_R3 } from "../../imports/SHT40_AD1B_R3"
 import { SCD41 } from "../parts/SCD41"
+import { PASSIVES } from "../passives"
 import { P } from "../placement"
 
 const I2C = { SDA: "net.I2C_SDA", SCL: "net.I2C_SCL" } as const
@@ -14,11 +15,11 @@ const I2C = { SDA: "net.I2C_SDA", SCL: "net.I2C_SCL" } as const
  */
 export const Sensors = () => (
   <>
-    <resistor name="R10" {...P.R10} resistance="4.7k" footprint="0402" connections={{ pin1: "net.V3V3", pin2: I2C.SDA }} />
-    <resistor name="R11" {...P.R11} resistance="4.7k" footprint="0402" connections={{ pin1: "net.V3V3", pin2: I2C.SCL }} />
+    <resistor name="R10" {...P.R10} resistance="4.7k" footprint="0402" supplierPartNumbers={PASSIVES.R_4K7_0402} connections={{ pin1: "net.V3V3", pin2: I2C.SDA }} />
+    <resistor name="R11" {...P.R11} resistance="4.7k" footprint="0402" supplierPartNumbers={PASSIVES.R_4K7_0402} connections={{ pin1: "net.V3V3", pin2: I2C.SCL }} />
 
     <SHT40_AD1B_R3 name="U5" {...P.U5} connections={{ VDD: "net.V3V3", VSS: "net.GND", ...I2C }} />
-    <capacitor name="C9" {...P.C9} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C9" {...P.C9} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
 
     <SCD41
       name="U6" {...P.U6}
@@ -31,8 +32,8 @@ export const Sensors = () => (
         ...I2C,
       }}
     />
-    <capacitor name="C10" {...P.C10} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
-    <capacitor name="C11" {...P.C11} capacitance="10uF" footprint="0603" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C10" {...P.C10} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C11" {...P.C11} capacitance="10uF" footprint="0603" supplierPartNumbers={PASSIVES.C_10U_0603} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
 
     <BH1750FVI_TR
       name="U7" {...P.U7}
@@ -45,10 +46,10 @@ export const Sensors = () => (
         ...I2C,
       }}
     />
-    <capacitor name="C12" {...P.C12} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C12" {...P.C12} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
     {/* DVI must stay low briefly after power-up: RC delay from the rail. */}
-    <resistor name="R12" {...P.R12} resistance="1k" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.LUX_DVI" }} />
-    <capacitor name="C13" {...P.C13} capacitance="1uF" footprint="0402" connections={{ pin1: "net.LUX_DVI", pin2: "net.GND" }} />
+    <resistor name="R12" {...P.R12} resistance="1k" footprint="0402" supplierPartNumbers={PASSIVES.R_1K_0402} connections={{ pin1: "net.V3V3", pin2: "net.LUX_DVI" }} />
+    <capacitor name="C13" {...P.C13} capacitance="1uF" footprint="0402" supplierPartNumbers={PASSIVES.C_1U_0402} connections={{ pin1: "net.LUX_DVI", pin2: "net.GND" }} />
 
     <BMP388
       name="U8" {...P.U8}
@@ -64,7 +65,7 @@ export const Sensors = () => (
         SCK: I2C.SCL,
       }}
     />
-    <capacitor name="C14" {...P.C14} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C14" {...P.C14} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
 
     <DS3231SN_T_R
       name="U9" {...P.U9}
@@ -83,7 +84,7 @@ export const Sensors = () => (
         ...I2C,
       }}
     />
-    <capacitor name="C15" {...P.C15} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C15" {...P.C15} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
     <MY_1220_03
       name="BT1" {...P.BT1}
       connections={{ _POS1: "net.RTC_VBAT", _POS2: "net.RTC_VBAT", _NEG: "net.GND" }}

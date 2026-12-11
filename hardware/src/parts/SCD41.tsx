@@ -28,6 +28,7 @@ export const SCD41 = (props: ChipProps<typeof pinLabels>) => (
     pinLabels={pinLabels}
     pinAttributes={pinAttributes}
     manufacturerPartNumber="SCD41-D-R2"
+    supplierPartNumbers={{ jlcpcb: ["C3659294"] }}
     footprint="kicad:Sensor/Sensirion_SCD4x-1EP_10.1x10.1mm_P1.25mm_EP4.8x4.8mm"
     schPinArrangement={{
       leftSide: ["SDA", "SCL"],

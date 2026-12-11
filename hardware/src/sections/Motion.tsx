@@ -1,4 +1,5 @@
 import { QMI8658A } from "../../imports/QMI8658A"
+import { PASSIVES } from "../passives"
 import { P } from "../placement"
 
 /**
@@ -31,7 +32,7 @@ export const Motion = () => (
         INT1: "net.IMU_INT",
       }}
     />
-    <capacitor name="C17" {...P.C17} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
-    <capacitor name="C18" {...P.C18} capacitance="100nF" footprint="0402" connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C17" {...P.C17} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
+    <capacitor name="C18" {...P.C18} capacitance="100nF" footprint="0402" supplierPartNumbers={PASSIVES.C_100N_0402} connections={{ pin1: "net.V3V3", pin2: "net.GND" }} />
   </>
 )
