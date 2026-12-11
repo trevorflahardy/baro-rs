@@ -43,7 +43,13 @@ export const GPIO = {
  *  - the controller IC is a CO5300;
  *  - FPC pin count and pinout, from the panel's own datasheet;
  *  - the touch controller IC and its INT and RST pins;
- *  - the supply rails and any enable pin.
+ *  - the supply rails, and the polarity of the supply enable.
+ *
+ * GPIO1 and GPIO2 are not strapping pins. They float (input, no pull) from
+ * reset until the firmware claims them, and are driven low for ~60 us at
+ * power-up (ESP32-S3 datasheet, table 2-2). The board must therefore pull
+ * VCI_EN to the panel supply's off state and TP_RST up (unless the panel
+ * already does): see `sections/Display.tsx`.
  */
 export const RESERVED_GPIO = {
   /** Touch controller interrupt. */
@@ -61,6 +67,10 @@ export const RESERVED_GPIO = {
   LCD_RST: 21,
   /** Panel tearing-effect output. */
   LCD_TE: 42,
+  /** Touch controller reset (candidate panel FPC pin 3, TP_RST, expected active low). */
+  TOUCH_RST: 1,
+  /** Panel supply enable (candidate panel FPC pin 11, VCI_EN, "enable for VBAT"). */
+  LCD_VCI_EN: 2,
 } as const
 
 export type SignalName = keyof typeof GPIO

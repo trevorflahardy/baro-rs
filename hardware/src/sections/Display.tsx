@@ -10,6 +10,17 @@
  * Reserved module pads (`RESERVED_GPIO` in `src/pins.ts`), all unconnected:
  *
  *   TOUCH_INT 7 | LCD_CS 9 | LCD_CLK 10 | LCD_D0..D3 11..14 | LCD_RST 21 | LCD_TE 42
+ *   TOUCH_RST 1 | LCD_VCI_EN 2
+ *
+ * On the candidate panel below, TOUCH_RST goes to FPC pin 3 (TP_RST) and
+ * LCD_VCI_EN to FPC pin 11 (VCI_EN). GPIO1 and GPIO2 float from reset until
+ * the firmware claims them and are driven low for ~60 us at power-up, so when
+ * the connector is drawn:
+ *  - VCI_EN needs a pull resistor to its off state, so the panel's VBAT supply
+ *    stays off through reset and boot (a pull-down if it is active high);
+ *  - TP_RST (expected active low) needs a pull-up, unless the panel has its
+ *    own; the power-up low pulse then only resets the touch controller, which
+ *    is harmless.
  *
  * The touch controller shares the I2C bus (SDA 47, SCL 48).
  *
@@ -19,10 +30,10 @@
  *  - FPC pin count, pitch, contact side and pinout, from that panel's own
  *    datasheet;
  *  - the touch controller IC, its I2C address, and whether its INT and RST are
- *    separate pins (a separate touch reset needs one more GPIO; none is
- *    reserved for it);
- *  - the supply rails, their currents, and any enable pin that needs a GPIO or
- *    a strap.
+ *    separate pins, TP_RST's polarity and whether it has a pull-up on the
+ *    panel;
+ *  - the supply rails, their currents, and VCI_EN's polarity and whether the
+ *    panel pulls it to a default state.
  *
  * Candidate panel: Tailor Pixels TOH143XRT-01C. From its datasheet (rev V0):
  *  - 1.43", 466RGB x 466, AMOLED, active area 36.35 mm diameter, module outline

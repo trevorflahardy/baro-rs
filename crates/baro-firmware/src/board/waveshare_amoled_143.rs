@@ -5,6 +5,8 @@
 //!
 //! | Signal       | GPIO   | Notes                                          |
 //! |--------------|--------|------------------------------------------------|
+//! | PANEL_TP_RST | 1      | reserved for the main board; header J1 here    |
+//! | PANEL_VCI_EN | 2      | reserved for the main board; header J1 here    |
 //! | BAT_ADC      | 4      | ADC1 channel 3, 200k/100k divider (R12/R17)    |
 //! | SPK_SD       | 6      | MAX98357A SD_MODE (header), low = shut down    |
 //! | TP_INT       | 7      | FT3168 interrupt (R38), not used: touch polled |
@@ -28,6 +30,12 @@
 //! Waveshare's pin table names GPIO42 `AMOLED_EN`; schematic V1.2 routes it
 //! to the panel's TE output and ties the panel's OL_EN to 3V3 (R34). It is
 //! therefore claimed as an input and never driven.
+//!
+//! GPIO1 and GPIO2 are reserved for the main board's bare panel
+//! (`RESERVED_GPIO` in `hardware/src/pins.ts`), which has a touch reset and a
+//! supply enable of its own. On this board they only reach header J1. They
+//! are claimed so nothing else takes them, pulled down so the open header
+//! pins do not float, and never driven.
 //!
 //! Every I2C device has its own address (FT3168 0x38, QMI8658 0x6B,
 //! PCF85063 0x51, plus SHT40 0x44, SCD41 0x62, BH1750 0x23, BMP388 0x76,
@@ -53,9 +61,9 @@ use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::i2s::master::I2s;
 use esp_hal::peripherals::{
-    ADC1, DMA_CH0, DMA_CH1, GPIO4, GPIO6, GPIO7, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO13,
-    GPIO14, GPIO15, GPIO16, GPIO17, GPIO18, GPIO21, GPIO38, GPIO39, GPIO40, GPIO41, GPIO42, GPIO47,
-    GPIO48, I2C0, I2S0, SPI2, SPI3,
+    ADC1, DMA_CH0, DMA_CH1, GPIO1, GPIO2, GPIO4, GPIO6, GPIO7, GPIO8, GPIO9, GPIO10, GPIO11,
+    GPIO12, GPIO13, GPIO14, GPIO15, GPIO16, GPIO17, GPIO18, GPIO21, GPIO38, GPIO39, GPIO40, GPIO41,
+    GPIO42, GPIO47, GPIO48, I2C0, I2S0, SPI2, SPI3,
 };
 use esp_hal::spi::Mode as SpiMode;
 use esp_hal::spi::master::{Config as SpiConfig, Spi};
@@ -150,6 +158,8 @@ pub struct Resources {
     pub qspi_d3: GPIO14<'static>,
     pub amoled_rst: GPIO21<'static>,
     pub amoled_te: GPIO42<'static>,
+    pub panel_touch_rst: GPIO1<'static>,
+    pub panel_vci_en: GPIO2<'static>,
     pub sd_spi: SPI3<'static>,
     pub sd_cs: GPIO38<'static>,
     pub sd_mosi: GPIO39<'static>,
@@ -186,6 +196,8 @@ macro_rules! board_resources {
             qspi_d3: $peripherals.GPIO14,
             amoled_rst: $peripherals.GPIO21,
             amoled_te: $peripherals.GPIO42,
+            panel_touch_rst: $peripherals.GPIO1,
+            panel_vci_en: $peripherals.GPIO2,
             sd_spi: $peripherals.SPI3,
             sd_cs: $peripherals.GPIO38,
             sd_mosi: $peripherals.GPIO39,
@@ -250,12 +262,14 @@ pub async fn init(resources: Resources) -> Result<Board, BoardError> {
         shutdown: resources.speaker_sd,
     });
     let i2c_bus = init_i2c_bus(resources.i2c0, resources.i2c_sda, resources.i2c_scl)?;
-    park_unused_inputs(
-        resources.amoled_te,
-        resources.touch_int,
-        resources.imu_int,
-        resources.rtc_int,
-    );
+    park_unused_inputs(UnusedPins {
+        amoled_te: resources.amoled_te,
+        touch_int: resources.touch_int,
+        imu_int: resources.imu_int,
+        rtc_int: resources.rtc_int,
+        panel_touch_rst: resources.panel_touch_rst,
+        panel_vci_en: resources.panel_vci_en,
+    });
 
     // The display reset also resets the touch controller, so it comes first.
     let display = init_display(AmoledPins {
@@ -319,23 +333,33 @@ fn init_i2c_bus(
     Ok(I2C_BUS.init(AsyncMutex::new(i2c)))
 }
 
-/// Claim the interrupt and TE lines as plain inputs so they are never driven.
-/// They are leaked on purpose: dropping them would return the GPIOs to their
-/// reset state.
-fn park_unused_inputs(
+/// Pins this board claims but does not use.
+struct UnusedPins {
     amoled_te: GPIO42<'static>,
     touch_int: GPIO7<'static>,
     imu_int: GPIO8<'static>,
     rtc_int: GPIO15<'static>,
-) {
-    static PARKED: StaticCell<[Input<'static>; 4]> = StaticCell::new();
+    panel_touch_rst: GPIO1<'static>,
+    panel_vci_en: GPIO2<'static>,
+}
+
+/// Claim the interrupt and TE lines, and the pins reserved for the main
+/// board's panel reset and enable, as plain inputs so they are never driven.
+/// The reserved pins are only open header pins here, so they are pulled down
+/// rather than left floating. They are leaked on purpose: dropping them would
+/// return the GPIOs to their reset state.
+fn park_unused_inputs(pins: UnusedPins) {
+    static PARKED: StaticCell<[Input<'static>; 6]> = StaticCell::new();
     let floating = InputConfig::default();
     let pulled_up = InputConfig::default().with_pull(Pull::Up);
+    let pulled_down = InputConfig::default().with_pull(Pull::Down);
     PARKED.init([
-        Input::new(amoled_te, floating),
-        Input::new(touch_int, pulled_up),
-        Input::new(imu_int, floating),
-        Input::new(rtc_int, pulled_up),
+        Input::new(pins.amoled_te, floating),
+        Input::new(pins.touch_int, pulled_up),
+        Input::new(pins.imu_int, floating),
+        Input::new(pins.rtc_int, pulled_up),
+        Input::new(pins.panel_touch_rst, pulled_down),
+        Input::new(pins.panel_vci_en, pulled_down),
     ]);
 }
 
