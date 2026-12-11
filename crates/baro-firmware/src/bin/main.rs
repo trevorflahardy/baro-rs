@@ -390,11 +390,7 @@ async fn main(spawner: Spawner) -> ! {
         touch: board.touch,
         imu: board.imu,
     };
-    spawn_task!(
-        start_bus_executor(peripherals.FROM_CPU_INTR2),
-        "bus task launcher",
-        start_bus_tasks(MadeOnThisCore(bus_tasks))
-    );
+    start_bus_executor(peripherals.FROM_CPU_INTR2, bus_tasks);
 
     // === Display ===
     // The display starts on the home page and never waits for the network.
@@ -771,11 +767,21 @@ fn restart_if_second_core_is_left_running() {
 /// uses the bus or draws on this core; the time keeper, which starts storage
 /// and so reads the card, stays in thread mode and leaves writing the time
 /// NTP gives to the bus executor's [`RtcWriter`].
-fn start_bus_executor(software_interrupt: FROM_CPU_INTR2<'static>) -> SendSpawner {
+///
+/// Call it from the first core, where `tasks` were made: the executor's
+/// interrupt is bound to the core this runs on, and the tasks may run on no
+/// other. This is the one place they are handed over, so they cannot reach
+/// another executor.
+fn start_bus_executor(software_interrupt: FROM_CPU_INTR2<'static>, tasks: BusTasks) {
     static EXECUTOR: StaticCell<InterruptExecutor<BUS_EXECUTOR_INTERRUPT>> = StaticCell::new();
-    EXECUTOR
+    let spawner: SendSpawner = EXECUTOR
         .init(InterruptExecutor::new(software_interrupt))
-        .start(BUS_EXECUTOR_PRIORITY)
+        .start(BUS_EXECUTOR_PRIORITY);
+    spawn_task!(
+        spawner,
+        "bus task launcher",
+        start_bus_tasks(MadeOnThisCore(tasks))
+    );
 }
 
 /// What the bus executor's tasks are started with.
@@ -785,14 +791,20 @@ struct BusTasks {
     imu: Option<Imu>,
 }
 
-/// Values made on the first core, to be handed to the bus executor.
+/// Values made on the first core, to be handed to the bus executor. Only
+/// [`start_bus_executor`] makes one.
 struct MadeOnThisCore<T>(T);
 
 // SAFETY: esp-hal's async drivers are not `Send` because their interrupt
-// handlers are bound to the core that made them. These were made on the
-// first core and are used only by the bus executor, which runs in an
-// interrupt of the first core too.
-unsafe impl<T> Send for MadeOnThisCore<T> {}
+// handlers are bound to the core that made them, and the bus is not `Sync`
+// because its driver is not `Send`. These were made on the first core and
+// go only to the bus executor, which `start_bus_executor` starts on the
+// first core as well, so they never leave it. The bus executor interrupts
+// the thread that made them, but does not run alongside it: the driver is
+// reached only through the bus's lock, whose state a critical section
+// guards, and thread mode uses the bus only before the executor starts
+// (the bus scan and the DS3231 read at boot).
+unsafe impl Send for MadeOnThisCore<BusTasks> {}
 
 /// Start the touch, motion and sensor tasks on the executor this runs on.
 #[embassy_executor::task]
