@@ -275,6 +275,19 @@ impl LifetimeStats {
         }
     }
 
+    /// The record saved on the card, or a new one starting at `boot_time` when
+    /// the card holds no whole record (a new card).
+    ///
+    /// A new record must not start from zeros: a zero minimum or maximum would
+    /// stay the extreme ever seen for every sensor whose readings never cross
+    /// zero (CO2, humidity, pressure, an indoor temperature).
+    pub fn from_saved(saved: &[u8], boot_time: u32) -> Self {
+        if saved.len() < core::mem::size_of::<Self>() {
+            return Self::new(boot_time);
+        }
+        Self::from(saved)
+    }
+
     /// Update lifetime statistics with a new sample
     ///
     /// Slots without a valid reading leave their integral and extrema as
@@ -425,5 +438,34 @@ mod tests {
         assert_eq!(stats.sensor_max[TEMPERATURE], 20_000);
         assert_eq!(stats.sensor_integrals[CO2], 0);
         assert_eq!(stats.sensor_min[CO2], i32::MAX);
+    }
+
+    fn sample_with_co2(timestamp: u32, co2: i32) -> RawSample {
+        let mut values = [MISSING_READING; MAX_SENSORS];
+        values[CO2] = co2;
+        RawSample::new(timestamp, &values)
+    }
+
+    #[test]
+    fn lifetime_stats_on_a_new_card_start_without_extremes() {
+        let mut stats = LifetimeStats::from_saved(&[], 1_000);
+        stats.update(&sample_with_co2(1_010, 415_000));
+
+        assert_eq!(stats.sensor_min[CO2], 415_000);
+        assert_eq!(stats.sensor_max[CO2], 415_000);
+        assert_eq!(stats.boot_time, 1_000);
+    }
+
+    #[test]
+    fn lifetime_stats_saved_on_the_card_load_as_they_were() {
+        let mut saved = LifetimeStats::new(500);
+        saved.update(&sample_with_co2(510, 415_000));
+        saved.update(&sample_with_co2(520, 600_000));
+
+        let stats = LifetimeStats::from_saved(saved.as_ref(), 1_000);
+        assert_eq!(stats.boot_time, 500);
+        assert_eq!(stats.total_samples, 2);
+        assert_eq!(stats.sensor_min[CO2], 415_000);
+        assert_eq!(stats.sensor_max[CO2], 600_000);
     }
 }
