@@ -58,7 +58,7 @@ where
             rollups_5m: VecDeque::with_capacity(ROLLUPS_5M_CAPACITY),
             rollups_1h: VecDeque::with_capacity(ROLLUPS_1H_CAPACITY),
             rollups_daily: VecDeque::with_capacity(ROLLUPS_DAILY_CAPACITY),
-            lifetime_stats: LifetimeStats::default(),
+            lifetime_stats: LifetimeStats::new(0),
             sd_card_manager,
         }
     }
@@ -67,9 +67,11 @@ where
         info!(" Initializing storage manager, loading data from SD card...");
 
         let lifetime_data_buffer = &mut [0u8; core::mem::size_of::<LifetimeStats>()];
-        self.sd_card_manager
+        let lifetime_bytes = self
+            .sd_card_manager
             .read_lifetime_data(lifetime_data_buffer)?;
-        self.lifetime_stats = LifetimeStats::from(lifetime_data_buffer);
+        self.lifetime_stats =
+            LifetimeStats::from_saved(&lifetime_data_buffer[..lifetime_bytes], time);
 
         // Load 5-minute rollups (last 7 days)
         let window_5m = (time.saturating_sub(7 * 24 * 60 * 60), time);
